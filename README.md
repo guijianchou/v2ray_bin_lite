@@ -1,26 +1,34 @@
 # Shadowsocks for koolshare Merlin 380 ARM
 
-当前版本：**5.3.3** · 目标：网件 R7000 / 梅林 380 / Linux 2.6.36.4。
+当前版本：**5.3.6** · 目标：网件 R7000 / 梅林 380 / Linux 2.6.36.4。
 
-本次复核代理启动、TCP 规则失败路径和 QUIC 运行状态，保留此前退役功能清理、实机截图布局修复和 SSH、UDP/QUIC 分流。
+本次修复协议配置、节点保存、UDP 策略路由和名单 DNS 预解析问题。范围限于 IPv4，暂不新增 IPv6 支持。
 实现位于 `shadowsocks/`，上游参照及二进制来源位于 `Source/v2ray_bin-main/`。
 
 ## 本版变化
 
+- 5.3.6：AnyTLS 默认证书校验；正式运行和测速共用协议配置；修复节点保存污染、Fragment、Naive 转义和 Socks5 插件参数；明确拒绝当前核心不支持的旧 h2/mKCP 模板及 VMess REALITY。
+- 5.3.6：UDP 使用明确策略优先级并核验实际规则链；黑白名单预解析改为有预算的并发查询，遵循本机 DNS 分流；解析失败或节点切换不会误写旧结果并重启。
+- 5.3.6：整包使用本项目离线安装升级，阻止上游整包覆盖本地修复；规则和核心更新保留。详细处理及验证边界见 [5.3.6 修复记录](docs/review-5.3.6.md)。
+
+- Hysteria2 的 Brutal 上下行、fastOpen、lazy、混淆及拥塞控制按节点保存；主页面、节点编辑、启动和测速使用同一节点的设置。切换节点会加载各自的值，保存一个节点不再改变其它 HY2 节点。
+- 升级或恢复旧备份时，把原共享 HY2 设置复制到既有 HY2 节点，保留已保存的节点独立设置；新建节点使用独立默认值。迁移使用持久进度记录，异常中断后可继续完成。
+- 删除 `ss_online_update.sh` 整个退役脚本及其订阅下载、链接导入、自动删除/重排分支、隐藏入口和提示。安装/恢复精确清理旧订阅配置及定时任务；保留现有节点和分组、手动新增/编辑/删除、备份恢复、规则及核心更新。
+- HY2 启动和测速使用同一节点完整快照，避免旧服务器/认证与另一节点高级参数混用；同节点弹窗保存更新主页面未修改字段，并保留用户正在编辑的草稿。旧当前配置编号 0 可正常回显。
 - 核心启动等待本次进程拥有所需监听端口并稳定存活；进程刚出现就退出、缺少监听或端口被其它进程占用时，阻止代理规则下发并清理失败启动。
 - 关键 TCP NAT 规则写入失败时中止启动并撤销插件规则，向调用方返回失败；不再继续挂接拦截规则或显示启动成功。UDP 单独失败仍按既有逻辑降级。
 - QUIC 探针补查运行中新增的重叠 fwmark、table 310 混入其它路由和 TPROXY mark 错配，避免只凭规则存在就报告就绪。本地就绪和命中计数不代表远端连接成功。
 - SS2022 沿用“Xray DNS”配置时正确回退到 dns2socks，避免误认 type=3 已有 DNS 入站而漏启 DNS/7913。
 - 旧 koolgame 节点显示“已退役”，保留识别和删除；新增、编辑、应用及保存入口拒绝启用，仍可关闭插件或改选普通节点。移除旧编辑表单与负载均衡无调用提示/字段读取。
-- 订阅导入、更新和节点排序不再创建或搬迁旧 KCP/UDP 加速及负载均衡字段；安装和恢复配置清理精确旧键。保留 `ss_lb_port` 供旧节点拒绝、koolgame 身份、订阅分组及正常 Xray KCP 传输。
+- 安装和恢复配置清理旧 KCP/UDP 加速及负载均衡精确字段；保留 `ss_lb_port` 供旧节点拒绝、koolgame 身份、存量节点分组；旧 Xray KCP 模板由 5.3.6 明确拒绝，保留节点数据。
 - DNS 方案 8 正确显示“直连”，当前有效节点的 DNS 状态不再被旧 koolgame 字段隐藏。
 - 卸载清理指向插件文件的 Socks5 自启链接及五个二进制别名，保护同名外部文件/链接；移除无调用的 `ss_fix_conf.sh`。本地 builder 和路由器重打包均防止退役脚本/页面重新进入新包。
 - 移除 Xray 本地聚合页、导航、专用配置生成与测速补全代码；普通 Xray 自定义 JSON 出站仍可使用。
   旧聚合生成器导出的节点不再支持，应切换为普通节点；旧 JSON 的首个出站是元数据黑洞，不能直接作为普通节点继续使用。
   启动及测速会识别旧聚合标签并明确拒绝执行，保留原节点数据；开机复用配置时同样检查。
-- Hysteria2 设定拆成账号设置中 SNI 下方的独立标签/控件行，仅选择 Hysteria2 时显示，并随混淆、拥塞控制选项切换子项。设置仍由所有 Hysteria2 节点共用。
+- Hysteria2 设定拆成账号设置中 SNI 下方的独立标签/控件行，仅选择 Hysteria2 时显示，并随混淆、拥塞控制选项切换子项；设置仅属于当前节点。
 - **保留 Hysteria2 与透明 UDP 互斥：选中 Hysteria2 时强制关闭「同步UDP与TCP」，保存时写入关闭。**
-- 协议切换立即更新 Hysteria2/UDP 互斥；保存其它协议时不校验或覆盖隐藏的 Hysteria2 参数。任何输入校验失败时继续刷新连接状态。
+- 协议切换立即更新 Hysteria2/UDP 互斥；保存其它协议时不校验隐藏的 Hysteria2 参数，并清理本节点的 HY2 字段，不影响其它节点。任何输入校验失败时继续刷新连接状态。
 - 全局设定新增「SSH端口跳过」，默认关闭、默认目的 TCP 端口 `22`，可改为 `1–65535` 内的单一端口。启用后优先于本插件黑名单/代理规则，覆盖 LAN 与本机出口，并放行相应 IPv4/IPv6 guard。按端口匹配，不检查应用协议，也不覆盖第三方 VPN/代理规则。
 - 统一账号、全局、黑白名单、更新、附加功能及顶部状态的标签列和控件起点；节点表头与数据共用列宽，ACL 与日志分别适配。
 - SSH 跳过改用 `[说明]` 帮助；外国 DNS 选择器与地址输入框总宽对齐其它 DNS 控件；ACL 新增/默认/已保存规则的目标端口控件尺寸一致；fastlookup 右边界跟随“查看日志”页签。DNS 等联动下拉改为按值变化更新，支持键盘切换。
@@ -28,8 +36,8 @@
 - 大陆白名单主模式下的 TCP/QUIC 兜底按每条 ACL 的源地址、端口和目标模式分发；端口受限不再豁免整台主机。主游戏模式也只对游戏主机代理全量 UDP，其它主机继续遵循关闭/QUIC/QUIC+Game/全量档位。
 - QUIC 档也检查真实监听、插件规则与策略路由；计数仅表示本机命中，不表示远端应答。Hysteria2 的透明 UDP 限制继续保留。
 - 更新/测速改为读取 `/proc/net/tcp{,6}` 检查监听，避开实机 `netstat: can't load library 'libptcsrv.so'` 导致的误判。
-- 订阅/链接导入复用独立 `base64_decode`，避免经 koolbox 的相同缺库路径，并规范化 URL-safe 编码、空白及补位。
-- 从 Source 同步 Hysteria2 **v2.14.0**、shadowsocks-libev **v3.3.6**、Trojan-Go **v0.10.10**；Xray **v26.6.1** 已是该 Source 最新版本。25 个包内二进制的来源、版本及 SHA256 见 [清单](tools/binary-manifest.json)。
+- 配置解码继续使用独立 `base64_decode`，避免经 koolbox 的缺库路径；规则/核心/插件下载的历史代理偏好迁移为独立的 `ss_basic_update_proxy`，不再依赖退役订阅字段。
+- 从 Source 同步 Hysteria2 **v2.14.0**、shadowsocks-libev **v3.3.6**、Trojan-Go **v0.10.10**；Xray **v26.6.1** 已是该 Source 最新版本。AnyTLS 为固定上游源码构建的 **v0.0.13-merlin.1** 证书验证补丁；25 个包内二进制的来源、版本及 SHA256 见 [清单](tools/binary-manifest.json)。
 - 移除 `haproxy`、`udp2raw`、`speederv1`、`speederv2`、`client_linux_arm5`、`koolgame`、`pdu` 的分发，以及 HAProxy 负载均衡页面/启动脚本和旧 UDP 加速状态页。保留存量 koolgame 节点识别；旧负载均衡 SS/SSR 节点会在生成配置和代理规则前被拒绝，提示改选普通节点。SSR、Naive、simple-obfs 与当前 QUIC/TPROXY 功能仍保留。
 - 本地同步、安装及路由器重打包共用 `shadowsocks/ss/binaries.list`；Source 中的退役文件不会在下一次打包时自动加回来。升级清理旧负载均衡开关和无用选项，保留原节点和负载均衡端口供识别，不自动删除用户节点。
 - 修复停止/重启时规则行号按文本排序的问题：NAT、mangle、DNS 清理改用数值倒序，避免跨越第 9/10 行时误删移位后的第三方规则。
@@ -37,7 +45,7 @@
 - 安装替换核心后清除旧版本缓存；在线更新通过正式停止/重启流程恢复规则，失败返回错误。详细状态显示 dnsmasq `--test` 的实际退出码。
 - 删除主目录 `swap/`、`swap.tar.gz`、`swap_readme.md`。
 
-本轮修复及验证见 [5.3.3 实机测试前复核](docs/review-5.3.3.md)；此前见 [5.3.2 残留清理记录](docs/review-5.3.2.md) 和 [5.3.1 布局与路由复核](docs/review-5.3.1.md)。本轮单独交付 5.3.3 安装包。
+此前修复及验证见 [5.3.5 订阅清理与 HY2 复核](docs/review-5.3.5.md)；此前见 [5.3.4 HY2 独立配置](docs/review-5.3.4.md)、[5.3.3 实机测试前复核](docs/review-5.3.3.md)、[5.3.2 残留清理记录](docs/review-5.3.2.md) 和 [5.3.1 布局与路由复核](docs/review-5.3.1.md)。本轮交付 5.3.6 安装包。
 
 ## SSH 诊断结论
 
@@ -61,13 +69,14 @@ ssh -v -p 22 user@host
 python3 -m unittest discover -s tests -v
 node tests/test_ui.cjs
 node tests/test_ui_save.cjs
+node tests/test_ui_socks5.cjs
 python3 tools/build_package.py verify
-python3 tools/build_package.py build --output dist/shadowsocks-5.3.3.tar.gz
+python3 tools/build_package.py build --output dist/shadowsocks-5.3.6.tar.gz
 ```
 
-`build` 只同步 `shadowsocks/ss/binaries.list` 中的二进制，优先使用 Source 的版本目录，检查来源校验和、ARM ELF、Shell LF/无 BOM，再构建 `shadowsocks/` 顶层离线包，校验每个成员的内容并输出 `.sha256` 与 `.binaries.json`。包内有清单以外的文件时会拒绝打包。不下载或改写 Source。
+`build` 只同步 `shadowsocks/ss/binaries.list` 中的二进制，优先使用 Source 的版本目录；AnyTLS 使用固定源码构建的证书验证补丁并校验构建锁。检查来源校验和、ARM ELF、Shell LF/无 BOM，再构建 `shadowsocks/` 顶层离线包，校验每个成员的内容并输出 `.sha256` 与 `.binaries.json`。包内有清单以外的文件时会拒绝打包。不下载或改写 Source。
 
-安装入口：软件中心的离线安装，选择 `dist/shadowsocks-5.3.3.tar.gz`。升级后强刷页面，再保存应用。
+安装入口：软件中心的离线安装，选择 `dist/shadowsocks-5.3.6.tar.gz`。升级后强刷页面，再保存应用。
 
 **验证边界：**本地规则回归、JavaScript、布局预览、ARM QEMU 版本命令和归档检查不代替 R7000 真机测试。尤其 shadowsocks-libev v3.3.6 使用固件 uClibc 动态库，需要在设备上确认启动；Hysteria2 v2.14.0 的新 Go 运行时也需要旧内核启动验证。安装前保留原包和配置备份。
 

@@ -5,6 +5,7 @@
 
 eval `dbus export ss`
 source /koolshare/scripts/base.sh
+. "$(dirname "$0")/ss_dns.sh"
 alias echo_date='echo 【$(TZ=UTC-8 date -R +%Y年%m月%d日\ %X)】:'
 
 # -------------------
@@ -91,45 +92,68 @@ get_server_resolver(){
 	echo $RESOLVER
 }
 
-check_ip(){
-	if [ -f "/tmp/ss_host.conf" ];then
-		HOST=`cat /tmp/ss_host.conf | cut -d "/" -f2`
-		OLD_IP=`cat /tmp/ss_host.conf | cut -d "/" -f3`
-		if [ -n "$HOST" ] && [ -n "$OLD_IP" ];then
-			NEW_IP=`nslookup "$HOST"  $(get_server_resolver) | sed '1,4d' | awk '{print $3}' | grep -v :|awk 'NR==1{print}'`
-			if [ "$?" == "0" ];then
-				NEW_IP=`echo $NEW_IP|grep -E "([0-9]{1,3}[\.]){3}[0-9]{1,3}|:"`
-			else
-				logger 【科学上网插件触发重启功能】：SS服务器域名解析失败！
-			fi
+check_ip_identity(){
+	# Read live state, not the export captured when this cron process started.
+	local key
+	for key in ss_basic_enable ssconf_basic_node ss_basic_type ss_basic_server ss_basic_port ss_basic_trojan_binary ss_basic_v2ray_use_json ss_basic_v2ray_json ss_basic_server_resolver ss_basic_server_resolver_user ss_basic_tri_reboot_policy ss_basic_tri_reboot_time; do
+		printf '%s=%s\n' "$key" "$(dbus get "$key")"
+	done
+}
 
-			if [ "$OLD_IP"x == "$NEW_IP"x ];then
-				logger 【科学上网插件触发重启功能】：服务器ip地址未发生变化，不进行任何操作！
-			else
-				logger 【科学上网插件触发重启功能】：服务器ip地址发生变化，旧ip：【"$OLD_IP"】，新ip：【"$NEW_IP"】
-				#写入新的解析文件
-				echo "address=/$HOST/$NEW_IP" > /tmp/ss_host.conf
-				if [ "$ss_basic_tri_reboot_policy" == "1" ];then
-					logger 【科学上网插件触发重启功能】：重启整个插件，以应用新的ip
-					sh /koolshare/ss/ssconfig.sh restart
-				else
-					logger 【科学上网插件触发重启功能】：重启dnsmasq，以应用新的ip
-					[ -L "/jffs/configs/dnsmasq.d/ss_host.conf" ] && rm -rf /jffs/configs/dnsmasq.d/ss_host.conf
-					service restart_dnsmasq >/dev/null 2>&1
-				fi
-			fi
-		else
-			logger 【科学上网插件触发重启功能】：未找到你当前节点的服务器地址，可能插件提交时未正确解析！
-			logger 【科学上网插件触发重启功能】：请尝试直接使用ip地址作为服务器地址！
-		fi
-	else
-		if [ -n "$ss_basic_server_ip" ];then
-			IFIP=`echo $ss_basic_server_ip|grep -E "([0-9]{1,3}[\.]){3}[0-9]{1,3}|:"`
-			logger 【科学上网插件触发重启功能】：当前节点的服务器地址已经是IP格式！不进行任何操作！
-		else
-			logger 【科学上网插件触发重启功能】：未找到你当前节点的服务器地址，可能已是IP格式！不进行任何操作！
-		fi
+check_ip(){
+	(
+	local record snapshot host old_ip new_ip current_server policy lock=/var/lock/koolss.lock
+	local ss_basic_server_resolver ss_basic_server_resolver_user
+	[ "$(dbus get ss_basic_enable)" = 1 ] || exit 0
+	[ "$(dbus get ss_basic_tri_reboot_time)" != 0 ] || exit 0
+	record=$(cat /tmp/ss_host.conf 2>/dev/null) || exit 0
+	snapshot=$(check_ip_identity)
+	host=$(printf '%s\n' "$record" | cut -d / -f2 | ss_dns_normalize_domains)
+	old_ip=$(printf '%s\n' "$record" | cut -d / -f3)
+	[ -n "$host" ] && [ -n "$old_ip" ] || exit 0
+	# A newly selected node can precede its apply process. Do not attach the old
+	# record to that new node, even if the DBus snapshot stays stable during DNS.
+	current_server=$(dbus get ss_basic_server)
+	if [ "$(dbus get ss_basic_type)" = 3 ] && [ "$(dbus get ss_basic_v2ray_use_json)" = 1 ]; then
+		current_server=$(dbus get ss_basic_v2ray_json | base64_decode | jq -r '(.outbounds[0] // .outbound).settings | .vnext[0].address // .servers[0].address // empty' 2>/dev/null)
 	fi
+	[ "$(printf '%s\n' "$current_server" | ss_dns_normalize_domains)" = "$host" ] || exit 0
+	ss_basic_server_resolver=$(dbus get ss_basic_server_resolver)
+	ss_basic_server_resolver_user=$(dbus get ss_basic_server_resolver_user)
+	new_ip=$(ss_dns_query_ipv4 "$host" "$(get_server_resolver)" 2)
+	if [ -z "$new_ip" ]; then
+		logger "【科学上网插件触发重启功能】：节点IPv4解析失败或超时，保留旧地址，不触发重启。"
+		exit 1
+	fi
+	# DNS rotation is not a change while the currently used address remains valid.
+	printf '%s\n' "$new_ip" | grep -Fxq "$old_ip" && exit 0
+	new_ip=$(printf '%s\n' "$new_ip" | sed -n 1p)
+	# DNS runs outside the apply lock. A stop/restart in progress wins immediately.
+	# Never unlink this shared lock: ssconfig owns its lifecycle. Its unlock removes
+	# the path, so also reject a detached inode after a concurrent apply finishes.
+	exec 9>"$lock" || exit 0
+	flock -n -x 9 || exit 0
+	[ "$lock" -ef /proc/self/fd/9 ] || exit 0
+	[ "$(check_ip_identity)" = "$snapshot" ] || exit 0
+	[ "$(dbus get ss_basic_enable)" = 1 ] || exit 0
+	[ "$(cat /tmp/ss_host.conf 2>/dev/null)" = "$record" ] || exit 0
+	policy=$(dbus get ss_basic_tri_reboot_policy)
+	trap 'rm -f "/tmp/ss_host.conf.$$"' EXIT
+	printf 'address=/%s/%s\n' "$host" "$new_ip" > "/tmp/ss_host.conf.$$" && mv -f "/tmp/ss_host.conf.$$" /tmp/ss_host.conf || exit 1
+	if [ "$policy" = 1 ]; then
+		# apply_ss takes the same lock; close it before invoking the enabled-checked
+		# start entry point, which rebuilds an enabled plugin exactly as restart does.
+		flock -u 9; exec 9>&-
+		[ "$(check_ip_identity)" = "$snapshot" ] || exit 0
+		[ "$(cat /tmp/ss_host.conf 2>/dev/null)" = "address=/$host/$new_ip" ] || exit 0
+		logger "【科学上网插件触发重启功能】：服务器IP由${old_ip}变为${new_ip}，重新应用当前启用节点。"
+		sh /koolshare/ss/ssconfig.sh start
+	else
+		logger "【科学上网插件触发重启功能】：服务器IP由${old_ip}变为${new_ip}，重启dnsmasq。"
+		[ -L "/jffs/configs/dnsmasq.d/ss_host.conf" ] && rm -f /jffs/configs/dnsmasq.d/ss_host.conf
+		service restart_dnsmasq >/dev/null 2>&1
+	fi
+	)
 }
 # -------------------
 

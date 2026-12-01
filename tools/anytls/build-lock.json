@@ -1,0 +1,15 @@
+{
+  "name": "anytls",
+  "version": "v0.0.13-merlin.1",
+  "source_url": "https://codeload.github.com/anytls/anytls-go/tar.gz/9666872946857b50a74fdb692896d77b53773cb2",
+  "source_commit": "9666872946857b50a74fdb692896d77b53773cb2",
+  "source_sha256": "53806a6373492066390e9ba4cdfef065d5b426904b91506b349a9e172d27d9b1",
+  "go_version": "go1.23.12",
+  "go_toolchain_sha256": "d3847fef834e9db11bf64e3fb34db9c04db14e068eeb064f49af747010454f90",
+  "target": "linux/arm GOARM=5 CGO_ENABLED=0",
+  "overlays": {
+    "tools/anytls/main.go": "0e40dd600bb8636bd72cd34d904279713eb82fe6fb8d0458bdda7d9313a119c0",
+    "tools/anytls/redirect_linux.go": "451bcf660bbd24e3cb67256fc70916ad1fc322242662dce3e93698a90e87e848"
+  },
+  "binary_sha256": "90c278d5412c7de5eb22ef229eef61bf4ac310beecec8317345f5398089abbe1"
+}

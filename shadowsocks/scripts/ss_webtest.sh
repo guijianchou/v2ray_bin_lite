@@ -2,6 +2,7 @@
 
 . /koolshare/scripts/ss_socket.sh
 . "$(dirname "$0")/ss_xray_config.sh"
+. "$(dirname "$0")/ss_hy2.sh"
 
 # shadowsocks script for AM380 merlin firmware
 # by sadog (sadoneli@gmail.com) from koolshare.cn
@@ -201,37 +202,16 @@ get_function_switch() {
 	esac
 }
 
-get_ws_header() {
-	if [ -n "$1" ];then
-		echo {\"Host\": \"$1\"}
-	else
-		echo "null"
-	fi
+# Populate the same shared generator inputs from this node only.
+ss_webtest_load_profile(){
+	local field value
+	for field in server port password method v2ray_uuid v2ray_alterid v2ray_security v2ray_network v2ray_network_security v2ray_network_host v2ray_network_path v2ray_network_tlshost v2ray_network_flow v2ray_headtype_tcp v2ray_serviceName fingerprint allowinsecure xray_publicKey xray_shortId v2ray_mux_enable v2ray_mux_concurrency fragment trojan_sni trojan_network; do
+		value=$(eval 'printf %s "${ssconf_basic_'"$field"'_'"$nu"'-}"')
+		export "ss_basic_$field=$value"
+	done
+	ss_basic_server="$array1"; ss_basic_port="$array2"; ss_basic_password="$array3"; ss_basic_method="$array4"
 }
 
-get_h2_host() {
-	if [ -n "$1" ];then
-		echo [\"$1\"]
-	else
-		echo "null"
-	fi
-}
-
-get_path(){
-	if [ -n "$1" ];then
-		echo \"$1\"
-	else
-		echo "null"
-	fi
-}
-
-get_fingerprint(){
-	if [ -n "$1" ];then
-		echo \"$1\"
-	else
-		echo "null"
-	fi
-}
 create_v2ray_json(){
 
 	rm -f /tmp/tmp_v2ray.json
@@ -278,408 +258,24 @@ create_v2ray_json(){
 		return 0
 	fi
 
-	# =========================================================
-	# 2) 非 JSON 节点：按原插件字段动态生成
-	# =========================================================
-	local kcp="null"
-	local tcp="null"
-	local ws="null"
-	local h2="null"
-	local grpc="null"
-	local tls="null"
-	local reality="null"
-	local vless_flow=""
+	ss_webtest_load_profile
+	ss_xray_write_manual "$array13" /tmp/tmp_v2ray.json 23458 0 "" ""
 
-	# tcp和kcp下tlsSettings为null，ws和h2下tlsSettings
-	[ "$(eval echo \$ssconf_basic_v2ray_network_security_$nu)" = "none" ] && local ssconf_basic_v2ray_network_security=""
-
-	if [ "$(eval echo \$ssconf_basic_v2ray_network_$nu)" = "ws" -o "$(eval echo \$ssconf_basic_v2ray_network_$nu)" = "h2" ] && \
-	   [ -z "$(eval echo \$ssconf_basic_v2ray_network_tlshost_$nu)" ] && \
-	   [ -n "$(eval echo \$ssconf_basic_v2ray_network_host_$nu)" ]; then
-		local ssconf_basic_v2ray_network_tlshost_$nu="$(eval echo \$ssconf_basic_v2ray_network_host_$nu)"
-	fi
-
-	local local_fingerprint=$(eval echo \$ssconf_basic_fingerprint_$nu)
-
-	case "$(eval echo \$ssconf_basic_v2ray_network_security_$nu)" in
-	tls)
-		local tls="{
-				\"allowInsecure\": $(get_function_switch $(eval echo \$ssconf_basic_allowinsecure_$nu)),
-				\"fingerprint\": $(get_fingerprint $local_fingerprint),
-				\"serverName\": \"$(eval echo \$ssconf_basic_v2ray_network_tlshost_$nu)\"
-				}"
-		[ "$(eval echo \$ssconf_basic_v2ray_network_flow_$nu)" != "none" -a \
-		  "$(eval echo \$ssconf_basic_v2ray_network_flow_$nu)" != "" ] && \
-		  local vless_flow="\"flow\": \"$(eval echo \$ssconf_basic_v2ray_network_flow_$nu)\"," || \
-		  local vless_flow=""
-		;;
-	reality)
-		local reality="{
-				\"serverName\": \"$(eval echo \$ssconf_basic_v2ray_network_tlshost_$nu)\",
-				\"fingerprint\": $(get_fingerprint $local_fingerprint),
-				\"publicKey\": \"$(eval echo \$ssconf_basic_xray_publicKey_$nu)\",
-				\"shortId\": \"$(eval echo \$ssconf_basic_xray_shortId_$nu)\",
-				\"spiderX\": \"\"
-				}"
-		local vless_flow="\"flow\": \"$(eval echo \$ssconf_basic_v2ray_network_flow_$nu)\","
-		;;
-	*)
-		local tls="null"
-		local reality="null"
-		;;
-	esac
-
-	# multi-domain host
-	if [ "$(eval echo \$ssconf_basic_v2ray_network_host_$nu | grep ",")" ]; then
-		ssconf_basic_v2ray_network_host_$nu=$(eval echo \$ssconf_basic_v2ray_network_host_$nu | sed 's/,/", "/g')
-	fi
-
-	case "$(eval echo \$ssconf_basic_v2ray_network_$nu)" in
-	tcp)
-		if [ "$(eval echo \$ssconf_basic_v2ray_headtype_tcp_$nu)" = "http" ]; then
-			local tcp="{
-				\"connectionReuse\": true,
-				\"header\": {
-					\"type\": \"http\",
-					\"request\": {
-						\"version\": \"1.1\",
-						\"method\": \"GET\",
-						\"path\": [\"/\"],
-						\"headers\": {
-							\"Host\": [\"$(eval echo \$ssconf_basic_v2ray_network_host_$nu)\"],
-							\"User-Agent\": [
-								\"Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/55.0.2883.75 Safari/537.36\",
-								\"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2 like Mac OS X) AppleWebKit/601.1 (KHTML, like Gecko) CriOS/53.0.2785.109 Mobile/14A456 Safari/601.1.46\"
-							],
-							\"Accept-Encoding\": [\"gzip, deflate\"],
-							\"Connection\": [\"keep-alive\"],
-							\"Pragma\": \"no-cache\"
-						}
-					},
-					\"response\": {
-						\"version\": \"1.1\",
-						\"status\": \"200\",
-						\"reason\": \"OK\",
-						\"headers\": {
-							\"Content-Type\": [\"application/octet-stream\", \"video/mpeg\"],
-							\"Transfer-Encoding\": [\"chunked\"],
-							\"Connection\": [\"keep-alive\"],
-							\"Pragma\": \"no-cache\"
-						}
-					}
-				}
-			}"
-		else
-			local tcp="null"
-		fi
-		;;
-	kcp)
-		local local_path=$(eval echo \$ssconf_basic_v2ray_network_path_$nu)
-		local kcp="{
-			\"mtu\": 1350,
-			\"tti\": 50,
-			\"uplinkCapacity\": 12,
-			\"downlinkCapacity\": 100,
-			\"congestion\": false,
-			\"readBufferSize\": 2,
-			\"writeBufferSize\": 2,
-			\"seed\": \"$local_path\",
-			\"header\": {
-				\"type\": \"$(eval echo \$ssconf_basic_v2ray_headtype_kcp_$nu)\",
-				\"request\": null,
-				\"response\": null
-			}
-		}"
-		[ -z "$local_path" ] && local kcp=$(echo $kcp | sed 's/"seed": "*, //')
-		;;
-	ws)
-		local local_path=$(eval echo \$ssconf_basic_v2ray_network_path_$nu)
-		local local_header=$(eval echo \$ssconf_basic_v2ray_network_host_$nu)
-		local ws="{
-			\"connectionReuse\": true,
-			\"fingerprint\": $(get_fingerprint $local_fingerprint),
-			\"path\": $(get_path $local_path),
-			\"headers\": $(get_ws_header $local_header)
-		}"
-		;;
-	h2)
-		local local_path=$(eval echo \$ssconf_basic_v2ray_network_path_$nu)
-		local local_header=$(eval echo \$ssconf_basic_v2ray_network_host_$nu)
-		local h2="{
-			\"fingerprint\": $(get_fingerprint $local_fingerprint),
-			\"path\": $(get_path $local_path),
-			\"host\": $(get_h2_host $local_header)
-		}"
-		;;
-	grpc)
-		local local_serviceName=$(eval echo \$ssconf_basic_v2ray_serviceName_$nu)
-		local grpc="{
-			\"multiMode\": true,
-			\"idle_timeout\": 13,
-			\"fingerprint\": $(get_fingerprint $local_fingerprint),
-			\"serviceName\": $(get_path $local_serviceName)
-		}"
-		;;
-	esac
-
-	# log area
-	cat >"/tmp/tmp_v2ray.json" <<-EOF
-		{
-		"log": {
-			"access": "/dev/null",
-			"error": "/tmp/v2ray_webtest_log.log",
-			"loglevel": "error"
-		},
-	EOF
-
-	# inbounds area (23458 for socks5)
-	cat >>"/tmp/tmp_v2ray.json" <<-EOF
-		"inbounds": [
-			{
-				"tag": "socks-in",
-				"port": 23458,
-				"listen": "0.0.0.0",
-				"protocol": "socks",
-				"settings": {
-					"auth": "noauth",
-					"udp": false,
-					"ip": "127.0.0.1",
-					"clients": null
-				}
-			}
-		],
-	EOF
-
-	# outbounds area
-	if [ "$array13" = "vmess" ]; then
-		cat >>"/tmp/tmp_v2ray.json" <<-EOF
-		"outbounds": [
-			{
-				"tag": "agentout",
-				"protocol": "vmess",
-				"settings": {
-					"vnext": [
-						{
-							"address": "$(dbus get ssconf_basic_server_$nu)",
-							"port": $(eval echo \$ssconf_basic_port_$nu),
-							"users": [
-								{
-									"id": "$(eval echo \$ssconf_basic_v2ray_uuid_$nu)",
-									"alterId": $(eval echo \$ssconf_basic_v2ray_alterid_$nu),
-									"security": "$(eval echo \$ssconf_basic_v2ray_security_$nu)"
-								}
-							]
-						}
-					],
-					"servers": null
-				},
-				"streamSettings": {
-					"network": "$(eval echo \$ssconf_basic_v2ray_network_$nu)",
-					"security": "$(eval echo \$ssconf_basic_v2ray_network_security_$nu)",
-					"tlsSettings": $tls,
-					"tcpSettings": $tcp,
-					"kcpSettings": $kcp,
-					"wsSettings": $ws,
-					"httpSettings": $h2,
-					"grpcSettings": $grpc
-				},
-				"mux": {
-					"enabled": $(get_function_switch $(eval echo \$ssconf_basic_v2ray_mux_enable_$nu)),
-					"concurrency": 8
-				}
-			}
-		]
-		}
-		EOF
-
-	elif [ "$array13" = "vless" ]; then
-		cat >>"/tmp/tmp_v2ray.json" <<-EOF
-		"outbounds": [
-			{
-				"tag": "agentout",
-				"protocol": "vless",
-				"settings": {
-					"vnext": [
-						{
-							"address": "$(dbus get ssconf_basic_server_$nu)",
-							"port": $(eval echo \$ssconf_basic_port_$nu),
-							"users": [
-								{
-									"id": "$(eval echo \$ssconf_basic_v2ray_uuid_$nu)",
-									"level": 1,
-									$vless_flow
-									"encryption": "none"
-								}
-							]
-						}
-					],
-					"servers": null
-				},
-				"streamSettings": {
-					"network": "$(eval echo \$ssconf_basic_v2ray_network_$nu)",
-					"security": "$(eval echo \$ssconf_basic_v2ray_network_security_$nu)",
-					"tlsSettings": $tls,
-					"realitySettings": $reality,
-					"tcpSettings": $tcp,
-					"kcpSettings": $kcp,
-					"wsSettings": $ws,
-					"httpSettings": $h2,
-					"grpcSettings": $grpc
-				},
-				"mux": {
-					"enabled": $(get_function_switch $(eval echo \$ssconf_basic_v2ray_mux_enable_$nu)),
-					"concurrency": 8
-				}
-			}
-		]
-		}
-		EOF
-	fi
 }
 
 create_trojan_json(){
-rm -f /tmp/tmp_v2ray.json
-
-		 #trojan
-		 # inbounds area (23458 for socks5)  
-		cat > /tmp/tmp_v2ray.json <<-EOF
-		{
-			"log": {
-				"access": "/dev/null",
-				"error": "/tmp/v2ray_webtest_log.log",
-				"loglevel": "error"
-			},
-				"inbounds": [
-					{
-						"port": 23458,
-						"listen": "0.0.0.0",
-						"protocol": "socks",
-						"settings": {
-							"auth": "noauth",
-							"udp": false,
-							"ip": "127.0.0.1",
-							"clients": null
-						},
-						"streamSettings": null
-					}
-				],
-			"outbounds": [
-			  {
-				"protocol": "trojan",
-				"settings": {
-				  "servers": [
-					{
-					  "address": "$array1",
-					  "port": $array2,
-					  "password": "$array3"
-					}
-				  ]
-				},
-				"streamSettings": {
-				  "network": "tcp",
-				  "security": "tls",
-				  "tlsSettings": {
-					"allowInsecure": $(get_function_switch $(eval echo \$ssconf_basic_allowinsecure_$nu)),  
-                    "serverName": "$(eval echo \$ssconf_basic_trojan_sni_$nu)"
-                }
-				}
-			  }
-			]
-		}
-		EOF
+	ss_webtest_load_profile
+	ss_xray_write_manual trojan /tmp/tmp_v2ray.json 23458 0 "" ""
 }
 
 
 create_trojango_json(){
-	rm -f /tmp/tmp_v2ray.json
-
-	local trojan_sni="$(eval echo \$ssconf_basic_trojan_sni_$nu)"
-	local trojango_network="tcp"
-	local ws_settings="null"
-	local mux_concurrency="$(eval echo \$ssconf_basic_v2ray_mux_concurrency_$nu)"
-
-	[ -z "$mux_concurrency" ] && mux_concurrency=8
-	[ -z "$trojan_sni" ] && [ -n "$(eval echo \$ssconf_basic_v2ray_network_host_$nu)" ] && trojan_sni="$(eval echo \$ssconf_basic_v2ray_network_host_$nu)"
-
-	if [ "$(eval echo \$ssconf_basic_trojan_network_$nu)" == "1" ]; then
-		[ -n "$(eval echo \$ssconf_basic_v2ray_network_path_$nu)" ] && local ssconf_basic_v2ray_network_path=$(echo "/"$(eval echo \$ssconf_basic_v2ray_network_path_$nu)"" | sed 's,//,/,')
-		[ -n "$(eval echo \$ssconf_basic_v2ray_network_host_$nu)" ] && local ssconf_basic_v2ray_network_host=$(eval echo \$ssconf_basic_v2ray_network_host_$nu)
-		trojango_network="ws"
-		ws_settings="{\"path\": \"$ssconf_basic_v2ray_network_path\", \"headers\": {\"Host\": \"$ssconf_basic_v2ray_network_host\"}}"
-	fi
-
-	cat >"/tmp/tmp_v2ray.json" <<-EOF
-		{
-			"log": {
-				"access": "/dev/null",
-				"error": "/tmp/v2ray_webtest_log.log",
-				"loglevel": "error"
-			},
-			"inbounds": [
-				{
-					"tag": "webtest-socks",
-					"port": 23458,
-					"listen": "0.0.0.0",
-					"protocol": "socks",
-					"settings": {
-						"auth": "noauth",
-						"udp": false,
-						"ip": "127.0.0.1",
-						"clients": null
-					},
-					"streamSettings": null
-				}
-			],
-			"outbounds": [
-				{
-					"tag": "agentout",
-					"protocol": "trojan-go",
-					"settings": {
-						"trojanGoMux": {
-							"enabled": $(get_function_switch $(eval echo \$ssconf_basic_v2ray_mux_enable_$nu)),
-							"concurrency": $mux_concurrency,
-							"idle_timeout": 60
-						},
-						"servers": [
-							{
-								"address": "$array1",
-								"port": $array2,
-								"password": "$array3"
-							}
-						]
-					},
-					"streamSettings": {
-						"network": "$trojango_network",
-						"security": "tls",
-						"tlsSettings": {
-							"allowInsecure": $(get_function_switch $(eval echo \$ssconf_basic_allowinsecure_$nu)),
-							"serverName": "$trojan_sni",
-							"alpn": ["http/1.1"],
-							"fingerprint": $(get_fingerprint $(eval echo \$ssconf_basic_fingerprint_$nu))
-						},
-						"wsSettings": $ws_settings
-					},
-					"mux": {
-						"enabled": false,
-						"concurrency": 1
-					}
-				}
-			]
-		}
-	EOF
+	ss_webtest_load_profile
+	ss_xray_write_manual trojan-go /tmp/tmp_v2ray.json 23458 0 "" ""
 }
 
 create_naive_json(){
-	rm -f /tmp/tmp2_naive.json
-		 #NaiveProxy
-
-		 #  23458 for socks
-		cat >/tmp/tmp2_naive.json <<-EOF
-			{
-			"listen": "socks://127.0.0.1:23458",
-			"proxy": "${array15}://${array16}:${array3}@${array1}:$array2"
-			}
-		EOF
+	ss_naive_write_config /tmp/tmp2_naive.json socks://127.0.0.1:23458 "$array15" "$array16" "$array3" "$array1" "$array2"
 }
 
 hy2_webtest_core_version(){
@@ -915,11 +511,20 @@ hy2_webtest_validate_cc_mode_json(){
 }
 
 create_hy2_json(){
-	local hy2_fast_open="$(dbus get ss_basic_hy2_fast_open)"
-	local hy2_lazy="$(dbus get ss_basic_hy2_lazy)"
-	local hy2_insecure="$(eval echo \$ssconf_basic_allowinsecure_$nu)"
-	local hy2_global_json="$(dbus get ss_basic_hy2_global_json)"
-	local hy2_cc_mode="$(dbus get ss_basic_hy2_cc_mode)"
+	if ! ss_hy2_migrate_legacy && ! ss_hy2_has_node_settings "$nu"; then
+		echo_date "webtest: Hysteria2 旧设定迁移失败，已跳过该节点测速。"
+		return 1
+	fi
+	if ! ss_hy2_load_profile "$nu"; then
+		echo_date "webtest: Hysteria2 节点设定不合法或迁移失败，已跳过测速。"
+		return 1
+	fi
+	local hy2_fast_open="$HY2_NODE_FAST_OPEN"
+	local hy2_lazy="$HY2_NODE_LAZY"
+	local hy2_insecure="$HY2_PROFILE_INSECURE"
+	local hy2_global_json="$HY2_NODE_JSON"
+	local hy2_cc_mode="$HY2_NODE_CC_MODE"
+	local hy2_server="$HY2_PROFILE_SERVER" hy2_port="$HY2_PROFILE_PORT" hy2_auth="$HY2_PROFILE_PASSWORD" hy2_sni="$HY2_PROFILE_SNI"
 	rm -f /tmp/tmp_hysteria.json /tmp/tmp_hysteria.base.json /tmp/tmp_hysteria_global.json /tmp/tmp_hysteria.final.json /tmp/tmp_hysteria.default.json
 	[ -n "$hy2_fast_open" ] || hy2_fast_open=1
 	[ -n "$hy2_lazy" ] || hy2_lazy=1
@@ -928,20 +533,20 @@ create_hy2_json(){
 		0:0:0|0:0:1|0:1:0|0:1:1|1:0:0|1:0:1|1:1:0|1:1:1) ;;
 		*) echo_date "webtest: Hysteria2 开关参数不合法。"; return 1 ;;
 	esac
-	if [ -z "$array1" ] || [ -z "$array3" ]; then
+	if [ -z "$hy2_server" ] || [ -z "$hy2_auth" ]; then
 		echo_date "webtest: Hysteria2 服务器、端口或认证密码不合法。"
 		return 1
 	fi
-	if ! hy2_webtest_validate_server_host "$array1"; then
+	if ! hy2_webtest_validate_server_host "$hy2_server"; then
 		echo_date "webtest: Hysteria2 服务器地址必须是合法域名、IPv4 或方括号 IPv6。"
 		return 1
 	fi
-	hy2_webtest_validate_port_spec "$array2" || return 1
+	hy2_webtest_validate_port_spec "$hy2_port" || return 1
 
 	if ! jq -n \
-		--arg server "${array1}:${array2}" \
-		--arg auth "$array3" \
-		--arg sni "$(eval echo \$ssconf_basic_trojan_sni_$nu)" \
+		--arg server "${hy2_server}:${hy2_port}" \
+		--arg auth "$hy2_auth" \
+		--arg sni "$hy2_sni" \
 		--argjson insecure "$(get_function_switch "$hy2_insecure")" \
 		--argjson fast_open "$(get_function_switch "$hy2_fast_open")" \
 		--argjson lazy "$(get_function_switch "$hy2_lazy")" '
@@ -959,8 +564,10 @@ create_hy2_json(){
 	fi
 
 	if [ -n "$hy2_global_json" ]; then
-		printf '%s' "$hy2_global_json" | base64_decode > /tmp/tmp_hysteria_global.json
-		hy2_webtest_validate_global_json /tmp/tmp_hysteria_global.json || return 1
+		ss_hy2_decode_json "$hy2_global_json" > /tmp/tmp_hysteria_global.json || return 1
+		if jq -e 'length > 0' /tmp/tmp_hysteria_global.json >/dev/null 2>&1; then
+			hy2_webtest_validate_global_json /tmp/tmp_hysteria_global.json || return 1
+		fi
 		if [ -z "$hy2_cc_mode" ]; then
 			if jq -e 'has("bandwidth")' /tmp/tmp_hysteria_global.json >/dev/null 2>&1; then
 				hy2_cc_mode="brutal"
@@ -1016,54 +623,18 @@ create_hy2_json(){
 }
 
 create_ss2022_json(){
-	rm -f /tmp/tmp_v2ray.json
-		 #Shadowsocks 2022 
-		 # inbounds area (23458 for socks5)  
-		cat > /tmp/tmp_v2ray.json <<-EOF
-		{
-			"log": {
-				"access": "/dev/null",
-				"error": "/tmp/v2ray_webtest_log.log",
-				"loglevel": "error"
-			},
-				"inbounds": [
-					{
-						"port": 23458,
-						"listen": "0.0.0.0",
-						"protocol": "socks",
-						"settings": {
-							"auth": "noauth",
-							"udp": false,
-							"ip": "127.0.0.1",
-							"clients": null
-						},
-						"streamSettings": null
-					}
-				],
-			"outbounds": [
-			  {
-				"protocol": "shadowsocks",
-				"settings": {
-				  "servers": [
-					{
-					  "address": "$array1",
-					  "port": $array2,
-					  "method": "$array4",
-					  "password": "$array3"
-					}
-				  ]
-				}
-			  }
-			]
-		}
-		EOF
+	ss_webtest_load_profile
+	ss_xray_write_manual shadowsocks /tmp/tmp_v2ray.json 23458 0 "" ""
 }
 
 start_webtest(){
+(
+	local SS2022_webtest=N ARG_V2RAY_PLUGIN="" server_ip=""
 	array1=`dbus get ssconf_basic_server_$nu`
 	array2=`dbus get ssconf_basic_port_$nu`
 	array3=`dbus get ssconf_basic_password_$nu|base64_decode`
 	array4=`dbus get ssconf_basic_method_$nu`
+	array5=`dbus get ssconf_basic_rss_protocol_param_$nu`
 	array6=`dbus get ssconf_basic_rss_obfs_param_$nu`
 	array7=`dbus get ssconf_basic_rss_protocol_$nu`
 	array8=`dbus get ssconf_basic_rss_obfs_$nu`
@@ -1085,39 +656,22 @@ start_webtest(){
 	fi
 	[ "$SS2022_webtest" == "Y" ] && array12="3"
 
-	if [ "$array10" != "" ];then
-		if [ "$array9" == "1" ];then
-			ARG_V2RAY_PLUGIN="--plugin v2ray-plugin --plugin-opts $array10"
-		elif [ "$array9" == "2" ];then
-			ARG_V2RAY_PLUGIN="--plugin obfs-local --plugin-opts $array10"
-		else
-			ARG_V2RAY_PLUGIN=""
-		fi
-	fi
+	# Only a cleanup marker; actual plugin arguments are built with set -- below.
+	[ "$array9" = "2" ] && [ -n "$array10" ] && ARG_V2RAY_PLUGIN=obfs-local
 	
 	if [ "$array11" == "1" ] || [ "$array11" == "2" ] || [ "$array11" == "3" ] || [ "$array11" == "5" ];then
        # Resolve domain name to IP for SS and SSR
 		if [ "$array12" == "1" ] || [ "$array12" == "0" ];then   
 			IFIP=`echo $array1|grep -E "([0-9]{1,3}[\.]){3}[0-9]{1,3}|:"`
+			server_ip="$array1"
 			if [ -z "$IFIP" ];then
 				server_ip=`resolveip -4 -t 2 "$array1" |awk 'NR==1{print}'`
 			fi 
 		fi
 
 		if [ "$array12" == "1" ];then   #ssr
-			cat > /tmp/tmp_ss.json <<-EOF
-			{
-			    "server":"$server_ip",
-			    "server_port":$array2,
-			    "local_port":23458,
-			    "password":"$array3",
-			    "timeout":600,
-			    "protocol":"$array7",
-			    "obfs":"$array8",
-			    "obfs_param":"$array6",
-			    "method":"$array4"
-			}
-		EOF
+			jq -n --arg server "$server_ip" --arg port "$array2" --arg password "$array3" --arg method "$array4" --arg protocol "$array7" --arg protocol_param "$array5" --arg obfs "$array8" --arg obfs_param "$array6" '{server:$server,server_port:($port|tonumber),local_port:23458,password:$password,timeout:600,protocol:$protocol,protocol_param:$protocol_param,obfs:$obfs,obfs_param:$obfs_param,method:$method}' > /tmp/tmp_ss.json || { dbus set ssconf_basic_webtest_$nu=failed; return 0; }
+
 			rss-local -b 0.0.0.0 -l 23458 -c /tmp/tmp_ss.json -f /var/run/sslocal2.pid >/dev/null 2>&1
 			# result=`curl -o /dev/null -s -w %{time_connect}:%{time_starttransfer}:%{time_total}:%{speed_download} --socks5-hostname 127.0.0.1:23458 https://www.google.com/`
 			speed_test_curl
@@ -1125,7 +679,11 @@ start_webtest(){
 			rm -f /tmp/tmp_ss.json
 			
 		elif [ "$array12" == "0" ];then   #ss
-			ss-local -b 0.0.0.0 -l 23458 -s $server_ip -p $array2 -k $array3 -m $array4 $ARG_V2RAY_PLUGIN -f /var/run/sslocal3.pid >/dev/null 2>&1
+			set -- -b 0.0.0.0 -l 23458 -s "$server_ip" -p "$array2" -k "$array3" -m "$array4"
+			if [ "$array9" = "1" ]; then dbus set ssconf_basic_webtest_$nu=failed; return 0; fi
+			if [ "$array9" = "2" ] && [ -n "$array10" ]; then set -- "$@" --plugin obfs-local --plugin-opts "$array10"; fi
+			ss-local "$@" -f /var/run/sslocal3.pid >/dev/null 2>&1
+
 			speed_test_curl
 			ss_local_pid=$(ps|grep -w ss-local|grep 23458|awk '{print $1}')			
 			if [ -n "$ARG_V2RAY_PLUGIN" ];then 
@@ -1157,21 +715,21 @@ start_webtest(){
 			rm -f /tmp/tmp_v2ray.json /tmp/v2ray_webtest_log.log
 
 		elif [ "$array12" == "3" ] && [ "$SS2022_webtest" == "Y" ];then   #ShadowSocks 2022
-			create_ss2022_json 
+			create_ss2022_json || { dbus set ssconf_basic_webtest_$nu=failed; return 0; }
 			xray run -config=/tmp/tmp_v2ray.json >/dev/null 2>&1 &
 			speed_test_curl
 			kill -9 `ps|grep xray|grep 'tmp_v2ray'|awk '{print $1}'` >/dev/null 2>&1	
 			rm -f /tmp/tmp_v2ray.json /tmp/v2ray_webtest_log.log
 	
 		elif [ "$array12" == "4" -a "$array14" == "Trojan" ];then   #trojan
-			create_trojan_json 
+			create_trojan_json || { dbus set ssconf_basic_webtest_$nu=failed; return 0; }
 			xray run -config=/tmp/tmp_v2ray.json >/dev/null 2>&1 &
 			speed_test_curl
 			kill -9 `ps|grep xray|grep 'tmp_v2ray'|awk '{print $1}'` >/dev/null 2>&1	
 			rm -f /tmp/tmp_v2ray.json	/tmp/v2ray_webtest_log.log
 
 		elif [ "$array12" == "4" -a "$array14" == "Trojan-Go" ];then   #trojan go
-			create_trojango_json 
+			create_trojango_json || { dbus set ssconf_basic_webtest_$nu=failed; return 0; }
 			xray run -config=/tmp/tmp_v2ray.json >/dev/null 2>&1 &
 			local i=0
 			while [ "$i" -lt 20 ]
@@ -1196,11 +754,12 @@ start_webtest(){
 			rm -f /tmp/tmp_hysteria.json /tmp/tmp_hysteria.base.json /tmp/tmp_hysteria_global.json /tmp/tmp_hysteria.final.json
 
 		elif [ "$array12" == "4" -a "$array14" == "AnyTLS" ];then   #AnyTLS
-			if [ -n "$(eval echo \$ssconf_basic_trojan_sni_$nu)" ]; then
-				anytls -socks 127.0.0.1:23458 -nat 0.0.0.0:3334 -s "${array1}:${array2}" -p "$array3" -sni "$(eval echo \$ssconf_basic_trojan_sni_$nu)" >/dev/null 2>&1 &
-			else
-				anytls -socks 127.0.0.1:23458 -nat 0.0.0.0:3334 -s "${array1}:${array2}" -p "$array3" >/dev/null 2>&1 &
-			fi
+			set -- -socks 127.0.0.1:23458 -s "${array1}:${array2}" -p "$array3"
+			local sni="$(eval echo \$ssconf_basic_trojan_sni_$nu)"
+			[ -n "$sni" ] && set -- "$@" -sni "$sni"
+			[ "$(eval echo \$ssconf_basic_allowinsecure_$nu)" = "1" ] && set -- "$@" -insecure
+			anytls "$@" >/dev/null 2>&1 &
+
 			local i=0
 			while [ "$i" -lt 10 ]
 			do
@@ -1212,7 +771,7 @@ start_webtest(){
 			kill -9 `ps|grep -w anytls|grep -w '23458'|awk '{print $1}'` >/dev/null 2>&1
 			
 		elif [ "$array12" == "5" ];then   #naive
-			create_naive_json 
+			create_naive_json || { dbus set ssconf_basic_webtest_$nu=failed; return 0; }
 			naive /tmp/tmp2_naive.json >/dev/null 2>&1 &
 			speed_test_curl
 			kill -9 `ps|grep 'naive' | grep 'tmp2_naive'|awk '{print $1}'` >/dev/null 2>&1
@@ -1223,6 +782,7 @@ start_webtest(){
 	else
 		dbus set ssconf_basic_webtest_$nu="failed"
 	fi
+)
 }
 
 # start testing

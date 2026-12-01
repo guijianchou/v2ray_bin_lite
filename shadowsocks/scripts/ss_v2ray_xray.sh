@@ -46,7 +46,7 @@ refresh_bin_version(){
 url_main="https://raw.githubusercontent.com/cary-sas/v2ray_bin/main/380_armv5/$core_bin"
 url_back=""
 socksopen_b=$(ss_tcp_listening 23456 && echo 1)
-if [ -n "$socksopen_b" ] && [ "$ss_basic_online_links_goss" == "1" ];then
+if [ -n "$socksopen_b" ] && [ "$ss_basic_update_proxy" == "1" ];then
 	echo_date "代理有开启，将使用代理网络..."
 	alias curlxx='curl --connect-timeout 8 -k --socks5-hostname 127.0.0.1:23456 '
 else

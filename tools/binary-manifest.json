@@ -4,7 +4,7 @@
   "distribution_list": "shadowsocks/ss/binaries.list",
   "validation_limit": "ELF and hashes checked locally; router runtime is not validated by this manifest.",
   "notes": [
-    "This tool does not execute binaries; version directories and checksums identify the selected source builds.",
+    "This tool does not execute binaries; version directories and checksums identify Source builds, with the pinned verified-TLS AnyTLS overlay recorded separately.",
     "shadowsocks-libev v3.3.6 targets arm-uclibc-linux-2.6.36; requires firmware uClibc libraries and router smoke testing.",
     "koolbox needs libptcsrv.so; scripts must not rely on its netstat on firmware lacking that library.",
     "UPX-packed ELF headers may hide dynamic-library requirements; ELF inspection alone does not prove static linkage."
@@ -12,13 +12,28 @@
   "binaries": [
     {
       "name": "anytls",
-      "version": "v0.0.13",
-      "source": "Source/v2ray_bin-main/380_armv5/anytls/v0.0.13/anytls",
+      "version": "v0.0.13-merlin.1",
+      "source": "tools/anytls/build-lock.json",
       "destination": "shadowsocks/bin/anytls",
-      "bytes": 1714748,
-      "sha256": "c76bdec6052db825fc6063468013d22b07c35ba21ca148b5831d2055f9ffc32f",
+      "bytes": 5636231,
+      "sha256": "90c278d5412c7de5eb22ef229eef61bf4ac310beecec8317345f5398089abbe1",
       "source_md5": null,
-      "architecture": "ELF32 little-endian ARM"
+      "architecture": "ELF32 little-endian ARM",
+      "provenance": {
+        "name": "anytls",
+        "version": "v0.0.13-merlin.1",
+        "source_url": "https://codeload.github.com/anytls/anytls-go/tar.gz/9666872946857b50a74fdb692896d77b53773cb2",
+        "source_commit": "9666872946857b50a74fdb692896d77b53773cb2",
+        "source_sha256": "53806a6373492066390e9ba4cdfef065d5b426904b91506b349a9e172d27d9b1",
+        "go_version": "go1.23.12",
+        "go_toolchain_sha256": "d3847fef834e9db11bf64e3fb34db9c04db14e068eeb064f49af747010454f90",
+        "target": "linux/arm GOARM=5 CGO_ENABLED=0",
+        "overlays": {
+          "tools/anytls/main.go": "0e40dd600bb8636bd72cd34d904279713eb82fe6fb8d0458bdda7d9313a119c0",
+          "tools/anytls/redirect_linux.go": "451bcf660bbd24e3cb67256fc70916ad1fc322242662dce3e93698a90e87e848"
+        },
+        "binary_sha256": "90c278d5412c7de5eb22ef229eef61bf4ac310beecec8317345f5398089abbe1"
+      }
     },
     {
       "name": "base64_encode",

@@ -20,7 +20,7 @@ class RepackRetirementTests(unittest.TestCase):
             installed.mkdir()
             (output / "scripts").mkdir(parents=True)
             retained = ("ss_config.sh", "ss_xray_config.sh", "ss_socket.sh", "ss_pack.sh")
-            retired = ("ss_install.sh", "ss_fix_conf.sh", "ss_lb_config.sh", "ss_udp_status.sh")
+            retired = ("ss_install.sh", "ss_fix_conf.sh", "ss_lb_config.sh", "ss_udp_status.sh", "ss_online_update.sh")
             for name in retained + retired:
                 (installed / name).write_text(name + "\n")
             copy = copy.replace("/koolshare/scripts/ss_*", shlex.quote(str(installed)) + "/ss_*")

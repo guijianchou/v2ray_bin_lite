@@ -35,6 +35,10 @@ function init() {
 }
 
 function save() {
+	if (E("ss_local_enable").checked && E("ss_local_v2ray_plugin").value != "0" && E("ss_local_v2ray_plugin").value != "2") {
+		alert("当前安装包不提供 v2ray-plugin，此旧配置不能启动。请选择 simple-obfs 或关闭插件；原插件选项不会自动转换。");
+		return false;
+	}
 	var dbus = {};
 	for (var i = 0; i < params.length; i++) {
 		if (E(params[i])) {
@@ -75,6 +79,7 @@ function conf2obj(){
 
 function update_visibility() {
 	showhide("ss_v2ray_plugin_opts", (E("ss_local_v2ray_plugin").value !== "0"));
+	showhide("ss_local_plugin_note", E("ss_local_v2ray_plugin").value == "1");
 }
 
 function get_realtime_log() {
@@ -265,9 +270,10 @@ function count_down_close() {
 												<td>
 													<select id="ss_local_v2ray_plugin" name="ss_local_v2ray_plugin" style="width:164px;margin:0px 0px 0px 2px;" class="input_option"  onchange="update_visibility();" >
 														<option class="content_input_fd" value="0">关闭</option>
-														<option class="content_input_fd" value="1">v2ray-plugin</option>
+														<option class="content_input_fd" value="1" disabled>v2ray-plugin（此安装包不支持）</option>
 														<option class="content_input_fd" value="2">simple-obfs</option>														
 													</select>
+<span id="ss_local_plugin_note" style="display:none;color:#ffcc00">已保存的 v2ray-plugin 配置无法启动，请明确选择支持的插件后保存。</span>
 												</td>
 											</tr>
 											<tr id="ss_v2ray_plugin_opts">

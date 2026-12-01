@@ -132,6 +132,11 @@ if action in ("remove", "set"): p.write_text(json.dumps(data))
 
     def fixture_settings(self):
         retired = {
+            "ss_online_action": "3", "ss_online_links": "encoded-provider-list",
+            "ss_base64_links": "hy2://retired-import", "ss_online_group_1": "provider",
+            "ss_online_group_100": "provider2", "ssr_subscribe_mode": "2",
+            "ssr_subscribe_obfspara": "1", "ssr_subscribe_obfspara_val": "old-host",
+            "ss_basic_node_update": "1", "ss_basic_node_update_day": "7", "ss_basic_node_update_hr": "3",
             "ss_basic_use_kcp": "1", "ss_basic_kcp_password": "old-secret",
             "ss_basic_udp_boost_enable": "1", "ss_basic_udpv1_password": "secret",
             "ss_basic_udpv2_fec": "20:10", "ss_basic_udp2raw_keeprule": "1",
@@ -143,6 +148,11 @@ if action in ("remove", "set"): p.write_text(json.dumps(data))
             for node in (1, 15, 1001):
                 retired[f"ssconf_basic_{suffix}_{node}"] = "old"
         preserved = {
+            "ssconf_basic_hy2_json_0": "e30=", "ssconf_basic_hy2_cc_mode_0": "bbr",
+            "ssconf_basic_hy2_fast_open_0": "0", "ssconf_basic_hy2_lazy_0": "0",
+            "ssconf_basic_hy2_json_1001": "e30=", "ssconf_basic_hy2_fast_open_1001": "0",
+            "ss_online_group_01": "keep-unknown", "ss_online_group_backup": "keep-unknown",
+            "ss_online_extension": "keep-unknown",
             "ss_lb_port": "1090", "ssconf_basic_koolgame_udp_1": "1", "ss_basic_koolgame_udp": "1",
             "ssconf_basic_group_1001": "subscription-group", "ssconf_basic_name_1": "saved-node",
             "ssconf_basic_server_1": "proxy.example", "ssconf_basic_password_1": "encoded-password",
@@ -163,15 +173,14 @@ if action in ("remove", "set"): p.write_text(json.dumps(data))
         self.assertEqual(result.stderr, "")
         self.assertEqual(json.loads(database.read_text()), preserved)
 
-    def test_real_restore_cleans_retired_settings_after_loading_backup(self):
-        retired, preserved = self.fixture_settings()
-        database, env = self.mock_dbus({"ss_basic_enable": "1"})
+    def run_restore(self, backup, env):
         scratch = self.folder / "scratch"
         scratch.mkdir()
-        (scratch / "ss_conf_backup.txt").write_text("\n".join(f"{k}={v}" for k, v in {**retired, **preserved}.items()) + "\n")
+        (scratch / "ss_conf_backup.txt").write_text("\n".join(f"{k}={v}" for k, v in backup.items()) + "\n")
         (self.root / "ss/version").write_text("5.3.2\n")
         (self.root / "scripts/base.sh").write_text("")
         (self.root / "scripts/ss_migrate.sh").write_text(HELPER.read_text())
+        (self.root / "scripts/ss_hy2.sh").write_text((ROOT / "shadowsocks/scripts/ss_hy2.sh").read_text())
         source = (ROOT / "shadowsocks/scripts/ss_conf_restore.sh").read_text()
         source = source.replace("/koolshare/", str(self.root) + "/")
         source = source.replace("/tmp/ss_conf_", str(scratch / "ss_conf_"))
@@ -181,7 +190,13 @@ if action in ("remove", "set"): p.write_text(json.dumps(data))
         wrapper = self.folder / "tools/sh"
         wrapper.write_text('#!/bin/sh\nexec bash "$@"\n')
         wrapper.chmod(0o755)
-        result = subprocess.run(["bash", "-O", "expand_aliases", str(restore)], env=env, text=True, capture_output=True, timeout=30)
+        return subprocess.run(["bash", "-O", "expand_aliases", str(restore)], env=env, text=True, capture_output=True, timeout=30)
+
+    def test_real_restore_cleans_retired_settings_after_loading_backup(self):
+        retired, preserved = self.fixture_settings()
+        retired["ss_basic_online_links_goss"] = "1"
+        database, env = self.mock_dbus({"ss_basic_enable": "1"})
+        result = self.run_restore({**retired, **preserved}, env)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, "")
         actual = json.loads(database.read_text())
@@ -190,6 +205,63 @@ if action in ("remove", "set"): p.write_text(json.dumps(data))
             self.assertEqual(actual[key], value, key)
         self.assertEqual(actual["ss_basic_enable"], "0")
         self.assertEqual(actual["ss_basic_version_local"], "5.3.2")
+        self.assertEqual(actual["ss_basic_update_proxy"], "1")
+
+    def test_failed_restore_migration_keeps_plugin_disabled_and_legacy_source(self):
+        database, env = self.mock_dbus({})
+        executable = self.folder / "tools/dbus"
+        executable.write_text(executable.read_text().replace(
+            'elif action == "set":',
+            'elif action == "set":\n    if key.startswith("ss_basic_update_proxy="): raise SystemExit(1)'))
+        result = self.run_restore({"ss_basic_enable": "1", "ss_basic_online_links_goss": "1"}, env)
+        self.assertNotEqual(result.returncode, 0)
+        actual = json.loads(database.read_text())
+        self.assertEqual(actual["ss_basic_enable"], "0")
+        self.assertEqual(actual["ss_basic_online_links_goss"], "1")
+        self.assertNotIn("ss_basic_update_proxy", actual)
+
+    def test_update_proxy_preference_migrates_only_when_new_key_is_absent(self):
+        database, env = self.mock_dbus({})
+        cases = [({"ss_basic_online_links_goss": "1"}, {"ss_basic_update_proxy": "1"}),
+                 ({"ss_basic_online_links_goss": "0"}, {"ss_basic_update_proxy": "0"}),
+                 ({"ss_basic_online_links_goss": "1", "ss_basic_update_proxy": "0"}, {"ss_basic_update_proxy": "0"}),
+                 ({"ss_basic_online_links_goss": "1", "ss_basic_update_proxy": ""}, {"ss_basic_update_proxy": ""}),
+                 ({"ss_basic_online_links_goss": "invalid"}, {})]
+        script = f'. {shlex.quote(str(HELPER))}\nss_remove_retired_subscription_settings\n'
+        for original, expected in cases:
+            with self.subTest(original=original):
+                database.write_text(json.dumps(original))
+                result = subprocess.run(["sh"], input=script, text=True, env=env, capture_output=True, timeout=20)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(database.read_text()), expected)
+
+    def test_update_proxy_write_failure_keeps_legacy_preference(self):
+        database, env = self.mock_dbus({"ss_basic_online_links_goss": "1"})
+        executable = self.folder / "tools/dbus"
+        executable.write_text(executable.read_text().replace('elif action == "set":', 'elif action == "set":\n    raise SystemExit(1)'))
+        script = f'. {shlex.quote(str(HELPER))}\nss_remove_retired_subscription_settings\n'
+        result = subprocess.run(["sh"], input=script, text=True, env=env, capture_output=True, timeout=20)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(json.loads(database.read_text()), {"ss_basic_online_links_goss": "1"})
+
+    def test_only_retired_subscription_cron_job_is_removed(self):
+        database = self.folder / "cron.json"
+        database.write_text(json.dumps({"ssnodeupdate": "old subscription", "ssupdate": "rules", "other": "user job"}))
+        tools = self.folder / "tools"
+        tools.mkdir()
+        executable = tools / "cru"
+        executable.write_text('''#!/usr/bin/env python3
+import json, os, pathlib, sys
+assert sys.argv[1:] == ['d', 'ssnodeupdate']
+p = pathlib.Path(os.environ['CRON_DB'])
+data = json.loads(p.read_text()); data.pop(sys.argv[2], None); p.write_text(json.dumps(data))
+''')
+        executable.chmod(0o755)
+        env = {**os.environ, "CRON_DB": str(database), "PATH": str(tools) + os.pathsep + os.environ["PATH"]}
+        script = f'. {shlex.quote(str(HELPER))}\nss_remove_retired_subscription_jobs\nss_remove_retired_subscription_jobs\n'
+        result = subprocess.run(["sh"], input=script, text=True, env=env, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(database.read_text()), {"ssupdate": "rules", "other": "user job"})
 
 
 if __name__ == "__main__":

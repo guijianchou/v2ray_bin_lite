@@ -51,12 +51,15 @@ class UDPProbeDriftTests(unittest.TestCase):
         self.assertIn("PROBE=fail", self.probe(rules=rules))
 
     def test_healthy_with_unrelated_policy_and_full_mark_mask(self):
-        rules = "100: from all fwmark 0x8/0xff lookup 100\n32765: from all fwmark 0x7/0xffffffff lookup 310"
+        rules = "50: from all fwmark 0x8/0xff lookup 100\n100: from all fwmark 0x7/0xffffffff lookup 310"
         for mark in ["7", "0x07", "0x7/0xffffffff"]:
             with self.subTest(mark=mark):
-                out = self.probe(rules=rules, tp_rules=(
+                targets = (
                     "-A SHADOWSOCKS_CHN -p udp -j TPROXY --on-port 3333 "
-                    "--on-ip 0.0.0.0 --tproxy-mark " + mark))
+                    "--on-ip 0.0.0.0 --tproxy-mark " + mark)
+                expected = "-A PREROUTING -i br+ -p udp --dport 443 -j SHADOWSOCKS\n"
+                expected += "-A SHADOWSOCKS -p udp --dport 53 -j RETURN\n-A SHADOWSOCKS -p udp -j SHADOWSOCKS_CHN\n" + targets
+                out = self.probe(rules=rules, tp_rules=targets, expected_rules=expected)
                 self.assertIn("PROBE=ok", out)
                 self.assertIn("本次采样尚无新增命中", out)
                 self.assertIn("此检查不验证远端UDP应答", out)

@@ -9,6 +9,7 @@ TARGET_BIN=$(cat /koolshare/ss/binaries.list) || exit 1
 LEGACY_BIN="haproxy client_linux_arm5 koolgame pdu speederv1 speederv2 udp2raw"
 
 sh /koolshare/ss/ssconfig.sh stop
+ss_remove_retired_subscription_jobs
 sh /koolshare/scripts/ss_conf_remove.sh
 sleep 1
 

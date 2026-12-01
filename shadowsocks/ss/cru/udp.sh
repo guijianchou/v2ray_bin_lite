@@ -32,29 +32,8 @@ proc_udp_has_3333(){
 	return 1
 }
 udp_probe_conflicting_rules(){
-	# 与 ssconfig.sh 的 udp_conflicting_rules 使用相同判据；启动后其它插件
-	# 仍可能占用 table310 或增加能匹配 mark=7 的掩码规则。这里只报告，不修路由。
-	awk '
-	function number(s, n,i,c) {
-		if (s !~ /^0[xX]/) return s+0
-		s=tolower(substr(s,3)); n=0
-		for(i=1;i<=length(s);i++) {c=index("0123456789abcdef",substr(s,i,1))-1; n=n*16+c}
-		return n
-	}
-	function band(a,b, n,p) {
-		n=0; p=1
-		while(a>0 && b>0) {if(a%2 && b%2) n+=p; a=int(a/2); b=int(b/2); p*=2}
-		return n
-	}
-	{
-		if ($0 ~ /^[0-9]+:[[:space:]]+from all fwmark (0x0*7|7)(\/0xffffffff)? lookup 310[[:space:]]*$/) next
-		conflict=($0 ~ /lookup 310( |$)/)
-		for(i=1;i<NF;i++) if($i=="fwmark") {
-			count=split($(i+1),parts,"/"); mark=number(parts[1]); mask=(count>1 ? number(parts[2]) : 4294967295)
-			if(band(7,mask)==band(mark,mask)) conflict=1
-		}
-		if(conflict) print
-	}'
+	# 启动和运行时共用同一IPv4判据。这里只报告，不修改第三方策略。
+	awk -v priority=100 -f /koolshare/scripts/ss_udp_policy.awk
 }
 MISS=""
 add_miss(){ MISS="${MISS:+$MISS;}$1"; }
@@ -71,11 +50,13 @@ while [ "$i" -lt 4 ]; do
 done
 [ "$udp3333_ok" = "1" ] || add_miss "核心未监听UDP/3333"
 POLICY_RULES=$(ip rule show 2>/dev/null)
-if ! printf '%s\n' "$POLICY_RULES" | grep -qE '^[0-9]+:[[:space:]]+from all fwmark (0x0*7|7)(/0xffffffff)? lookup 310[[:space:]]*$'; then
-	add_miss "缺少fwmark 0x07到table310的策略规则"
+if ! printf '%s\n' "$POLICY_RULES" | grep -qE '^100:[[:space:]]+from all fwmark (0x0*7|7)(/0xffffffff)? lookup 310[[:space:]]*$'; then
+	add_miss "缺少优先级100的fwmark 0x07到table310策略规则，请重新应用配置"
 fi
-if [ -n "$(printf '%s\n' "$POLICY_RULES" | udp_probe_conflicting_rules)" ]; then
-	add_miss "fwmark 0x07或table310与其它策略规则冲突"
+if ! POLICY_CONFLICTS=$(printf '%s\n' "$POLICY_RULES" | udp_probe_conflicting_rules); then
+	add_miss "无法检查UDP策略优先级"
+elif [ -n "$POLICY_CONFLICTS" ]; then
+	add_miss "优先级100之前或同级存在其它策略规则冲突，或fwmark 0x07/table310被占用"
 fi
 LOCAL_ROUTES=$(ip route show table 310 2>/dev/null)
 if ! printf '%s\n' "$LOCAL_ROUTES" | grep -qE '^local (default|0\.0\.0\.0/0) dev lo([[:space:]]+scope host)?[[:space:]]*$'; then
@@ -88,31 +69,17 @@ HOOKS=$(iptables -t mangle -S PREROUTING 2>/dev/null)
 if ! printf '%s\n' "$HOOKS" | grep -qE '^-A PREROUTING .* -j SHADOWSOCKS$'; then
 	add_miss "缺少插件mangle入口"
 fi
-# 只接受本插件 action 链中的规则，不让其它插件的 TPROXY 掩盖本插件缺件。
-TP_RULES=$(iptables -t mangle -S 2>/dev/null | grep -E '^-A SHADOWSOCKS_(GFW|CHN|GAM|GLO|HOM) .* -j TPROXY ')
-# 每条规则的协议、端口和标记必须同时正确，不能让其它正常模式链掩盖损坏的链。
-if ! printf '%s\n' "$TP_RULES" | awk '
-	NF {
-		found=1; udp=port=mark=0
-		for(i=1;i<NF;i++) {
-			if($i=="-p" && $(i+1)=="udp") udp=1
-			if($i=="--on-port" && $(i+1)=="3333") port=1
-			if($i=="--tproxy-mark" && $(i+1) ~ /^(0x0*7|7)(\/0xffffffff)?$/) mark=1
-		}
-		if(!udp || !port || !mark) bad=1
-	}
-	END {exit(found && !bad ? 0 : 1)}'; then
+# 每次应用保存真实生成的入口、ACL及所用模式链，逐条核验顺序和边界。
+# 主链被删、ACL跳转被删或当前模式链被清空，都不能由其它正常链掩盖。
+ALL_RULES=$(iptables -t mangle -S 2>/dev/null)
+if ! CURRENT_RULES=$(printf '%s\n' "$ALL_RULES" | awk -f /koolshare/scripts/ss_udp_rules.awk); then
 	add_miss "插件模式链内TPROXY规则缺失或UDP/3333、标记0x07不匹配"
 fi
-if [ "$STATE" = "quic" ] || [ "$STATE" = "quic_game" ]; then
-	if ! printf '%s\n' "$HOOKS" | grep -E -- '--dport 443( |$)' | grep -qE -- '-j SHADOWSOCKS$'; then
-		add_miss "缺少QUIC UDP/443入口"
-	fi
-fi
-if [ "$STATE" = "quic_game" ]; then
-	if ! printf '%s\n' "$HOOKS" | grep -E -- '--dports ' | grep -qE -- '-j SHADOWSOCKS$'; then
-		add_miss "缺少Game端口入口"
-	fi
+EXPECTED_FILE="${SS_UDP_RULES_FILE:-/tmp/ss_udp_rules.expected}"
+if [ ! -s "$EXPECTED_FILE" ]; then
+	add_miss "缺少本次UDP规则基线，请重新应用配置"
+elif [ "$CURRENT_RULES" != "$(cat "$EXPECTED_FILE")" ]; then
+	add_miss "本次UDP入口、ACL或当前模式链发生变化，请重新应用配置"
 fi
 if [ -n "$MISS" ]; then
 	PROBE=fail; PTEXT="UDP透明代理未就绪：$(echo "$MISS" | sed 's/;/、/g')"; write_out

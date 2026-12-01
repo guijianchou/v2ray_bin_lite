@@ -13,8 +13,10 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "shadowsocks/ss/ssconfig.sh").read_text(encoding="utf-8")
 FUNCTIONS = "\n".join(re.findall(r"(?ms)^[a-zA-Z_][\w]*\(\)\s*\{.*?^\}", SOURCE))
+FUNCTIONS = FUNCTIONS.replace("/koolshare/scripts/ss_udp_", str(ROOT / "shadowsocks/scripts/ss_udp_"))
 MOCKS = r'''
 declare -A DB
+declare -a MANGLE_RULES=()
 echo_date(){ :; }
 dbus(){
   case "$1" in
@@ -28,10 +30,17 @@ dbus(){
 iptables(){
   printf 'iptables %s\n' "$*" >> "$LOG"
   [[ -n "$FAIL_RULE" && "$*" == *"$FAIL_RULE"* ]] && return 1
+  if [[ "$1 $2" == '-t mangle' ]]; then
+    case "$3" in
+      -A) MANGLE_RULES+=("${*:3}") ;;
+      -I) MANGLE_RULES=("-A $4 ${*:6}" "${MANGLE_RULES[@]}") ;;
+      -F) local -a kept=(); local row; for row in "${MANGLE_RULES[@]}"; do [[ "$row" == "-A $4 "* ]] || kept+=("$row"); done; MANGLE_RULES=("${kept[@]}") ;;
+    esac
+  fi
   case " $* " in
     *' -D '*) return 1 ;;
-    *' -S PREROUTING '*) printf '%s\n' "$HOOKS" ;;
-    *' -S '*) printf '%s\n' "$TP_RULES" ;;
+    *' -S PREROUTING '*) if [[ ${HOOKS+x} ]]; then printf '%s\n' "$HOOKS"; else printf '%s\n' "${MANGLE_RULES[@]}" | sed -n '/^-A PREROUTING /p'; fi ;;
+    *' -S '*) if [[ ${TP_RULES+x} ]]; then printf '%s\n' "$TP_RULES"; else printf '%s\n' "${MANGLE_RULES[@]}"; fi ;;
     *' -nvxL PREROUTING '*) echo "${GAME_COUNT:-0} 0 SHADOWSOCKS udp -- * * 0.0.0.0/0 0.0.0.0/0 multiport dports 7777" ;;
     *' -nvxL SHADOWSOCKS_FWD_CHN '*) printf '%s\n' "${FWD_COUNT:-0} 0 RETURN udp -- * * 0.0.0.0/0 0.0.0.0/0" "9000 0 RETURN all -- * * 0.0.0.0/0 0.0.0.0/0 match-set chnroute dst" "9000 0 RETURN udp -- * * 192.168.1.1 0.0.0.0/0" ;;
     *' -nvxL SHADOWSOCKS_FWD_HOM '*) echo "${FWD_HOME_COUNT:-0} 0 RETURN udp -- * * 0.0.0.0/0 0.0.0.0/0" ;;
@@ -47,9 +56,9 @@ ip(){
   case "$*" in
     'rule show') printf '%s\n' "$RULES" ;;
     'route show table 310') printf '%s\n' "$ROUTES" ;;
-    'rule add fwmark 0x07 table 310') [[ "$FAIL_IP" == rule ]] && return 1; RULES='32765: from all fwmark 0x7 lookup 310' ;;
+    'rule add priority 100 fwmark 0x07 table 310') [[ "$FAIL_IP" == rule ]] && return 1; RULES="${RULES}${RULES:+$'\n'}100: from all fwmark 0x7 lookup 310" ;;
     'route add local 0.0.0.0/0 dev lo table 310') [[ "$FAIL_IP" == route ]] && return 1; ROUTES='local default dev lo scope host' ;;
-    'rule del fwmark 0x07 table 310') RULES=$(printf '%s\n' "$RULES" | grep -v 'from all fwmark 0x7 lookup 310') ;;
+    'rule del priority '*' fwmark 0x07 table 310') RULES=$(printf '%s\n' "$RULES" | awk -v p="$4" '!($1==p":" && $0 ~ /from all fwmark (0x0*7|7)(\/0xffffffff)? lookup 310$/)') ;;
     'route del local 0.0.0.0/0 dev lo table 310') ROUTES='' ;;
   esac
   return 0
@@ -67,8 +76,10 @@ def run_shell(body, *, db=None, values=None):
     with tempfile.TemporaryDirectory() as tmp:
         log = Path(tmp) / "commands"
         assignments = f"LOG={shlex.quote(str(log))}\n"
+        assignments += f"SS_UDP_RULES_FILE={shlex.quote(str(Path(tmp) / 'udp.expected'))}\n"
         assignments += "\n".join(f"{k}={shlex.quote(str(v))}" for k, v in (values or {}).items())
         assignments += "\n" + "\n".join(f"DB[{shlex.quote(k)}]={shlex.quote(str(v))}" for k, v in (db or {}).items())
+        body = body.replace("/koolshare/scripts/ss_udp_", str(ROOT / "shadowsocks/scripts/ss_udp_"))
         script = FUNCTIONS + "\n" + MOCKS + "\n" + assignments + "\n" + body
         result = subprocess.run(["bash"], input=script, text=True, capture_output=True, timeout=10)
         if result.returncode:
@@ -187,7 +198,7 @@ class RoutingTests(unittest.TestCase):
     def test_cleanup_preserves_unrelated_table_rules(self):
         _, log = run_shell("clear_udp_route", values={"RULES": "1200: from 10.0.0.0/8 lookup 310\n32765: from all fwmark 0x7 lookup 310"})
         deletes = [x for x in log.splitlines() if x.startswith("ip rule del")]
-        self.assertEqual(deletes, ["ip rule del fwmark 0x07 table 310"])
+        self.assertEqual(deletes, ["ip rule del priority 32765 fwmark 0x07 table 310"])
         self.assertNotIn("ip route del", log)
 
     def test_cleanup_preserves_foreign_table_local_route(self):
@@ -218,19 +229,34 @@ class RoutingTests(unittest.TestCase):
 
 
 class ProbeTests(unittest.TestCase):
-    def probe(self, *, state="quic", rules=None, hooks=None, tp_rules=None, listener=True, db=None, extra=None):
+    def probe(self, *, state="quic", rules=None, hooks=None, tp_rules=None, listener=True, db=None, extra=None,
+              current_rules=None, expected_rules=None):
         source = (ROOT / "shadowsocks/ss/cru/udp.sh").read_text(encoding="utf-8")
         source = source.replace("source /koolshare/scripts/base.sh", "")
         source = re.sub(r"(?ms)^proc_udp_has_3333\(\)\{.*?^\}", f"proc_udp_has_3333(){{ return {0 if listener else 1}; }}", source)
         source = source.replace("\texit 0", '\tprintf "PROBE=%s\\nTEXT=%s\\n" "$PROBE" "$PTEXT"\n\texit 0')
-        values = {"RULES": rules if rules is not None else "32765: from all fwmark 0x7 lookup 310",
+        normal_hooks = "-A PREROUTING -i br+ -p udp --dport 443 -j SHADOWSOCKS"
+        if state == "quic_game":
+            normal_hooks += "\n-A PREROUTING -i br+ -p udp -m multiport --dports 7777 -j SHADOWSOCKS"
+        dispatch = "-A SHADOWSOCKS -p udp --dport 53 -j RETURN\n-A SHADOWSOCKS -p udp -j SHADOWSOCKS_CHN"
+        target = "-A SHADOWSOCKS_CHN -p udp -j TPROXY --on-port 3333 --tproxy-mark 0x7"
+        actual_hooks = normal_hooks if hooks is None else hooks
+        if current_rules is None:
+            current_rules = actual_hooks + "\n" + dispatch + "\n" + (target if tp_rules is None else tp_rules)
+        if expected_rules is None:
+            expected_rules = normal_hooks + "\n" + dispatch + "\n" + target
+        values = {"RULES": rules if rules is not None else "100: from all fwmark 0x7 lookup 310",
                   "ROUTES": "local default dev lo scope host",
-                  "HOOKS": hooks if hooks is not None else "-A PREROUTING -i br+ -p udp --dport 443 -j SHADOWSOCKS",
-                  "TP_RULES": tp_rules if tp_rules is not None else "-A SHADOWSOCKS_CHN -p udp -j TPROXY --on-port 3333 --tproxy-mark 0x7"}
+                  "HOOKS": actual_hooks, "TP_RULES": current_rules}
         values.update(extra or {})
         settings = {"ss_basic_enable": "1", "ss_runtime_udp_state": state}
         settings.update(db or {})
-        return run_shell(source, db=settings, values=values)[0]
+        # The baseline is an independent successful application, not the damaged
+        # rule set under test. Production normalizes both through the same reader.
+        baseline = subprocess.run(["awk", "-f", str(ROOT / "shadowsocks/scripts/ss_udp_rules.awk")],
+                                  input=expected_rules, text=True, capture_output=True, check=True).stdout
+        setup = 'printf %s ' + shlex.quote(baseline) + ' > "$SS_UDP_RULES_FILE"\n'
+        return run_shell(setup + source, db=settings, values=values)[0]
 
     def test_quic_checks_listener(self):
         self.assertIn("PROBE=fail", self.probe(listener=False))

@@ -4,7 +4,7 @@
 Uses only Python's standard library. Run from any directory:
   python3 tools/build_package.py sync
   python3 tools/build_package.py verify
-  python3 tools/build_package.py build --output dist/shadowsocks-5.3.3.tar.gz
+  python3 tools/build_package.py build --output dist/shadowsocks-5.3.6.tar.gz
 
 Source is read-only. Only shadowsocks/ss/binaries.list entries are distributed;
 versioned ARM builds take precedence over the older source shadowsocks/bin
@@ -37,6 +37,7 @@ VERSIONED = {
     "xray": "xray",
 }
 RETIRED_FILES = {
+    "scripts/ss_online_update.sh",
     "scripts/ss_fix_conf.sh",
     "scripts/ss_lb_config.sh",
     "scripts/ss_udp_status.sh",
@@ -81,6 +82,17 @@ def latest_directory(component):
 
 
 def source_binary(name):
+    # AnyTLS upstream's sample client skips TLS verification. This pinned,
+    # reproducible overlay is intentionally not overwritten by Source sync.
+    if name == "anytls":
+        lock = json.loads((ROOT / "tools/anytls/build-lock.json").read_text())
+        path = PACKAGE / "bin/anytls"
+        for filename, expected in lock["overlays"].items():
+            if digest(ROOT / filename) != expected:
+                raise ValueError("AnyTLS overlay changed; rebuild with tools/build_anytls.py")
+        if not path.is_file() or digest(path) != lock["binary_sha256"]:
+            raise ValueError("Verified-TLS AnyTLS missing or stale; run tools/build_anytls.py")
+        return path, lock["version"], None
     version = "source-package"
     if name in VERSIONED:
         folder, version = latest_directory(VERSIONED[name])
@@ -132,7 +144,7 @@ def binaries(sync=False):
             print(f"Updated {destination.name}: {version}")
         if not destination.exists() or digest(destination) != sha256:
             raise ValueError(f"Stale packaged binary: {destination}; run sync first")
-        rows.append({
+        row = {
             "name": destination.name,
             "version": version,
             "source": source.relative_to(ROOT).as_posix(),
@@ -141,14 +153,18 @@ def binaries(sync=False):
             "sha256": sha256,
             "source_md5": source_md5,
             "architecture": architecture,
-        })
+        }
+        if name == "anytls":
+            row["source"] = "tools/anytls/build-lock.json"
+            row["provenance"] = json.loads((ROOT / "tools/anytls/build-lock.json").read_text())
+        rows.append(row)
     return {
         "target": "Netgear R7000 / Merlin 380 / ARMv7 / Linux 2.6.36.4",
         "source_root": SOURCE.relative_to(ROOT).as_posix(),
         "distribution_list": "shadowsocks/ss/binaries.list",
         "validation_limit": "ELF and hashes checked locally; router runtime is not validated by this manifest.",
         "notes": [
-            "This tool does not execute binaries; version directories and checksums identify the selected source builds.",
+            "This tool does not execute binaries; version directories and checksums identify Source builds, with the pinned verified-TLS AnyTLS overlay recorded separately.",
             "shadowsocks-libev v3.3.6 targets arm-uclibc-linux-2.6.36; requires firmware uClibc libraries and router smoke testing.",
             "koolbox needs libptcsrv.so; scripts must not rely on its netstat on firmware lacking that library.",
             "UPX-packed ELF headers may hide dynamic-library requirements; ELF inspection alone does not prove static linkage.",
@@ -220,7 +236,7 @@ def main():
     manifest = binaries(sync=args.action in ("sync", "build"))
     if args.action in ("sync", "build"):
         write_json(MANIFEST, manifest)
-    print(f"Verified {len(manifest['binaries'])} binaries against Source")
+    print(f"Verified {len(manifest['binaries'])} binaries against Source and pinned AnyTLS provenance")
     if args.action == "build":
         build(args.output.resolve(), manifest)
 

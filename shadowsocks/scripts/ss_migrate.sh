@@ -1,5 +1,5 @@
 #!/bin/sh
-# 安装、卸载、配置恢复和旧节点整理共用的定向迁移；不读取或改写节点内容。
+# 安装、卸载和配置恢复共用的定向迁移；不改写节点内容。
 
 ss_link_points_to(){
 	local link="$1" expected="$2" target target_dir expected_dir
@@ -78,8 +78,40 @@ ss_remove_retired_node_options(){
 	done
 }
 
+ss_remove_retired_subscription_jobs(){
+	# 旧固件 cru 按任务名删除；只移除本插件已退役的节点订阅任务。
+	command -v cru >/dev/null 2>&1 || return 0
+	cru d ssnodeupdate >/dev/null 2>&1
+}
+
+ss_remove_retired_subscription_settings(){
+	local key index legacy
+	# 此开关也曾控制规则/核心/插件下载，迁移后保留这些现有更新的出口偏好。
+	legacy=$(dbus get ss_basic_online_links_goss)
+	case "$legacy" in
+		0|1)
+			if ! dbus list ss_basic_update_proxy | awk -F= '$1 == "ss_basic_update_proxy" {found=1} END {exit !found}'; then
+				dbus set "ss_basic_update_proxy=$legacy" >/dev/null 2>&1 || return 1
+				[ "$(dbus get ss_basic_update_proxy)" = "$legacy" ] || return 1
+			fi
+			;;
+	esac
+	for key in ss_online_action ss_online_links ss_base64_links \
+		ssr_subscribe_mode ssr_subscribe_obfspara ssr_subscribe_obfspara_val \
+		ss_basic_online_links_goss ss_basic_node_update ss_basic_node_update_day ss_basic_node_update_hr; do
+		dbus remove "$key" >/dev/null 2>&1
+	done
+	for key in $(dbus list ss_online_group_ | cut -d = -f 1); do
+		case "$key" in ss_online_group_*) ;; *) continue ;; esac
+		index=${key#ss_online_group_}
+		case "$index" in ''|0*|*[!0-9]*) continue ;; esac
+		dbus remove "$key" >/dev/null 2>&1
+	done
+}
+
 ss_remove_retired_settings(){
 	local key
+	ss_remove_retired_subscription_settings || return 1
 	# Source 旧页面/生成器的明确字段；udp_sync、v2ray KCP传输、ss_lb_port仍保留。
 	for key in \
 		ss_basic_use_kcp ss_basic_kcp_conn ss_basic_kcp_encrypt ss_basic_kcp_extra \

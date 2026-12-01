@@ -304,9 +304,6 @@ function LoadingSSProgress(seconds) {
 	} else if (action == 11) {
 		document.getElementById("loading_block3").innerHTML = "插件打包中 ..."
 		$("#loading_block2").html("<li><font color='#ffcc00'>打包时间较长，请稍等...</font></li><li><font color='#ffcc00'>打包的插件可以用于离线安装...</font></li>");
-	} else if (action == 13) {
-		document.getElementById("loading_block3").innerHTML = "Shadowsocks节点订阅 ..."
-		$("#loading_block2").html("<li><font color='#ffcc00'>请勿刷新本页面，正在订阅中 ...</font></li>");
 	} else if (action == 14) {
 		document.getElementById("loading_block3").innerHTML = "socks5代理设置 ..."
 		$("#loading_block2").html("<li><font color='#ffcc00'>请勿刷新本页面，应用中 ...</font></li>");
@@ -426,18 +423,9 @@ function openssHint(itemNum) {
 		_caption = "自定义参数 (obfs_param)";
 	} else if (itemNum == 12) {
 		width = "500px";
-		statusmenu = "此处显示你的SS插件当前的版本号，当前版本：<% dbus_get_def("ss_basic_version_local", "未知"); %>,如果需要回滚SS版本，请参考以下操作步骤：";
-		statusmenu += "</br></br><font color='#CC0066'>1&nbsp;&nbsp;</font>进入<a href='Tools_Shell.asp' target='_blank'><u><font color='#00F'>webshell</font></u></a>或者其他telnet,ssh等能输入命令的工具";
-		statusmenu += "</br><font color='#CC0066'>2&nbsp;&nbsp;</font>请依次输入以下命令，等待上一条命令执行完后再运行下一条(这里以回滚4.35.6为例)：";
-		statusmenu += "</br></br>&nbsp;&nbsp;&nbsp;&nbsp;cd /tmp";
-		statusmenu += "</br>&nbsp;&nbsp;&nbsp;&nbsp;curl -kLJO https://raw.githubusercontent.com/guijianchou/v2ray_bin_lite/main/380_armv5_packge/4.35.6/shadowsocks.tar.gz";
-		statusmenu += "</br>&nbsp;&nbsp;&nbsp;&nbsp;mv shadowsocks_4.1.7.tar.gz shadowsocks.tar.gz";
-		statusmenu += "</br>&nbsp;&nbsp;&nbsp;&nbsp;tar -zxvf /tmp/shadowsocks.tar.gz";
-		statusmenu += "</br>&nbsp;&nbsp;&nbsp;&nbsp;chmod +x /tmp/shadowsocks/install.sh";
-		statusmenu += "</br>&nbsp;&nbsp;&nbsp;&nbsp;sh /tmp/shadowsocks/install.sh";
-		statusmenu += "</br></br>最后一条命令输入完后不会有任何打印信息。";
-		statusmenu += "</br>回滚其它版本号，请参考<a href='https://github.com/guijianchou/v2ray_bin_lite/blob/main/380_armv5_packge' target='_blank'><u><font color='#00F'>版本历史列表</font></u></a>";
-		_caption = "shadowsocks for merlin 版本";
+		statusmenu = "本版本使用离线安装升级。请先备份节点与配置，再在软件中心的离线安装页面上传本项目生成的 shadowsocks 安装包。";
+		statusmenu += "</br></br>升级或回滚均应使用本项目的对应版本包，以保留当前功能与修复。此入口不会下载或安装文件。";
+		_caption = "使用离线安装升级";
 	} else if (itemNum == 13) {
 		statusmenu = "&nbsp;&nbsp;&nbsp;&nbsp;SSR表示shadowwocksR-libev，相比较原版shadowwocksR-libev，其提供了强大的协议混淆插件，让你避开gfw的侦测。"
 		statusmenu += "</br>&nbsp;&nbsp;&nbsp;&nbsp;虽然你在节点编辑界面能够指定使用SS的类型，不过这里还是提供了勾选使用SSR的选项，是为了方便一些服务器端是兼容原版协议的用户，快速切换SS账号类型而设定。";
@@ -547,7 +535,7 @@ function openssHint(itemNum) {
 		return overlib(statusmenu, OFFSETX, -860, OFFSETY, -290, LEFT, STICKY, WIDTH, 'width', CAPTION, _caption, CLOSETITLE, '');
 	} else if (itemNum == 27) {
 		statusmenu = "</br><font color='#CC0066'><b>1:不勾选（自动生成json）：</b></font>"
-		statusmenu += "</br>&nbsp;&nbsp;&nbsp;&nbsp;此方式只支持vmess作为传出协议，不支持sock，shadowsocks；提交后会根据你的配置自动生成v2ray的json配置。"
+		statusmenu += "</br>&nbsp;&nbsp;&nbsp;&nbsp;此方式支持 VMess 和 VLESS；提交后会根据表单生成 Xray 配置。旧 h2/mKCP 配置不受当前核心支持，需与服务端同步更换传输。"
 		statusmenu += "</br></br><font color='#CC0066'><b>1:勾选（自定义json）：</b></font>"
 		statusmenu += "</br>&nbsp;&nbsp;&nbsp;&nbsp;此方式支持配置v2ray支持的所有传出协议，插件会取你的json的outbound部分，并自动配置透明代理和socks传进协议，以便在路由器上工作。"
 		_caption = "使用json配置";
@@ -559,7 +547,7 @@ function openssHint(itemNum) {
 		statusmenu += "</br>&nbsp;&nbsp;如有多个域名，请用英文逗号隔开，如：www.baidu.com,www.sina.com.cn"
 		statusmenu += "</br></br><font color='#CC0066'><b>2:传输协议ws：</b></font>"
 		statusmenu += "</br>&nbsp;&nbsp;此参数在客户端json配置文件的【outbound → streamSettings → wsSettings → headers → Host】位置"
-		statusmenu += "</br></br><font color='#CC0066'><b>3:传输协议h2：</b></font>"
+		statusmenu += "</br></br><font color='#CC0066'><b>3:旧版传输协议h2：</b></font>当前核心不支持此旧版表单配置，不会自动转换成 XHTTP；请与服务端同步更换传输，或使用兼容的自定义 JSON。"
 		statusmenu += "</br>&nbsp;&nbsp;此参数在客户端json配置文件的【outbound → streamSettings → httpSettings → host】位置"
 		statusmenu += "</br>&nbsp;&nbsp;如有多个域名，请用英文逗号隔开，如：www.baidu.com,www.sina.com.cn"
 		_caption = "伪装域名 (host)";
@@ -576,7 +564,7 @@ function openssHint(itemNum) {
 	} else if (itemNum == 30) {
 		width = "750px";
 		statusmenu = "<b>此处控制底层传输安全类型。</b>"
-		statusmenu += "</br></br>none 表示关闭；tls 表示使用 TLS；reality 表示使用 Xray Reality。"
+		statusmenu += "</br></br>none 表示关闭；tls 表示使用 TLS；reality 仅适用于 VLESS，VMess 不支持。"
 		statusmenu += "</br></br>此参数对应客户端 json 的【outbound → streamSettings → security】位置。选择 reality 时还需要填写 SNI、publicKey、shortId 和指纹等参数。"
 		_caption = "底层传输安全";
 		return overlib(statusmenu, OFFSETX, -560, OFFSETY, -90, LEFT, STICKY, WIDTH, 'width', CAPTION, _caption, CLOSETITLE, '');
@@ -611,7 +599,7 @@ function openssHint(itemNum) {
 		width = "750px";
 		statusmenu = "<b>TLS 指纹用于模拟不同客户端的 TLS ClientHello。</b>"
 		statusmenu += "</br></br>Xray/V2Ray TLS、Reality 以及 Trojan-Go 可使用此项；Reality 通常需要按服务端配置填写。"
-		statusmenu += "</br></br>如果服务端或订阅没有给出该参数，可以留空/关闭。"
+		statusmenu += "</br></br>如果服务端没有给出该参数，可以留空/关闭。"
 		_caption = "指纹 (fingerprint)";
 		return overlib(statusmenu, OFFSETX, -560, OFFSETY, -90, LEFT, STICKY, WIDTH, 'width', CAPTION, _caption, CLOSETITLE, '');
 	}  else if (itemNum == 115) {
@@ -641,7 +629,7 @@ function openssHint(itemNum) {
 		return overlib(statusmenu, OFFSETX, -560, OFFSETY, -90, LEFT, STICKY, WIDTH, 'width', CAPTION, _caption, CLOSETITLE, '');
 	}  else if (itemNum == 118) {
 		width = "750px";
-		statusmenu = "<b>以下混淆、拥塞控制、fastOpen 和 lazy 设置由所有 Hysteria2 节点共用。</b>默认使用 Brutal。"
+		statusmenu = "<b>以下混淆、拥塞控制、fastOpen 和 lazy 设置独立保存在当前 Hysteria2 节点。</b>默认使用 Brutal。"
 		statusmenu += "</br></br>初始上行 100 Mbps、下行 200 Mbps 会真实写入 bandwidth；这两个值来自官方配置示例，不是测速结果，请按线路的实际可用带宽修改。Brutal 还要求服务端没有启用 ignoreClientBandwidth。"
 		statusmenu += "</br></br><font color='#CC0066'><b>混淆：</b></font>支持 salamander/gecko，启用后必须填写和服务端一致的密码；gecko 可选最小/最大包大小，要求 Hysteria v2.9.2+。"
 		statusmenu += "</br></br><font color='#CC0066'><b>拥塞控制：</b></font>Brutal 通过 bandwidth 启用，不会生成不存在的 congestion.type=brutal；BBR standard 省略 congestion，BBR conservative/aggressive 与 Reno 要求 Hysteria v2.8.1+。"
@@ -694,7 +682,7 @@ function openssHint(itemNum) {
 		return overlib(statusmenu, OFFSETX, -560, OFFSETY, -90, LEFT, STICKY, WIDTH, 'width', CAPTION, _caption, CLOSETITLE, '');
 	} else if (itemNum == 37) {
 		width = "750px";
-		statusmenu = "</br>此参数在客户端json配置文件的【outbound → streamSettings → kcpSettings → header → type】位置，如果参数为none，则为不伪装"
+		statusmenu = "</br>旧 mKCP 的 header/seed 表单配置不受当前核心支持。已保存的值仅供查看，请与服务端同步更换传输，或提供兼容的自定义 JSON。"
 		_caption = "kcp伪装类型 (type)";
 		return overlib(statusmenu, OFFSETX, -560, OFFSETY, -290, LEFT, STICKY, WIDTH, 'width', CAPTION, _caption, CLOSETITLE, '');
 	} else if (itemNum == 38) {
@@ -778,7 +766,7 @@ function openssHint(itemNum) {
 		statusmenu = "<b>选择当前 Trojan 类节点使用的客户端协议。</b>"
 		statusmenu += "</br></br><font color='#CC0066'><b>Trojan：</b></font>标准 Trojan 客户端，使用服务器、端口、密码和 SNI 等参数。"
 		statusmenu += "</br></br><font color='#CC0066'><b>Trojan-Go：</b></font>支持 WebSocket 混淆、指纹和 Mux 等扩展参数。"
-		statusmenu += "</br></br><font color='#CC0066'><b>Hysteria2：</b></font>使用 Hysteria2 客户端，支持 SNI、允许不安全及下方 Hysteria2 设定；这些扩展设定由所有 Hysteria2 节点共用。"
+		statusmenu += "</br></br><font color='#CC0066'><b>Hysteria2：</b></font>使用 Hysteria2 客户端，支持 SNI、允许不安全及下方 Hysteria2 设定；这些扩展设定独立保存在各节点，切换节点会载入对应设置。"
 		statusmenu += "</br></br><font color='#CC0066'><b>AnyTLS：</b></font>使用 AnyTLS 客户端，主要使用服务器、端口、密码和可选 SNI。"
 		_caption = "Trojan 类协议";
 		return overlib(statusmenu, OFFSETX, -560, OFFSETY, -90, LEFT, STICKY, WIDTH, 'width', CAPTION, _caption, CLOSETITLE, '');
@@ -791,7 +779,7 @@ function openssHint(itemNum) {
 		width = "650px";
 		statusmenu = "<b>Trojan-Go 的传输混淆选项。</b>"
 		statusmenu += "</br></br>选择 none 时使用普通 Trojan-Go 连接。"
-		statusmenu += "</br></br>选择 websocket 时，需要填写 WebSocket host/path，并与服务端或订阅参数保持一致。"
+		statusmenu += "</br></br>选择 websocket 时，需要填写 WebSocket host/path，并与服务端参数保持一致。"
 		statusmenu += "</br></br>此项只对 Trojan-Go 生效，Trojan、Hysteria2、AnyTLS 不使用该设置。"
 		_caption = "Trojan-Go 混淆";
 		return overlib(statusmenu, OFFSETX, -560, OFFSETY, -90, LEFT, STICKY, WIDTH, 'width', CAPTION, _caption, CLOSETITLE, '');

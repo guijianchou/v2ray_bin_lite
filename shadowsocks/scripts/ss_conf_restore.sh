@@ -5,6 +5,7 @@
 
 source /koolshare/scripts/base.sh
 . "$(dirname "$0")/ss_migrate.sh"
+. "$(dirname "$0")/ss_hy2.sh"
 alias echo_date='echo 【$(TZ=UTC-8 date -R +%Y年%m月%d日\ %X)】:'
 
 remove_first(){
@@ -29,9 +30,11 @@ echo_date 检测到ss备份文件...
 echo_date 开始恢复配置...
 chmod +x /tmp/ss_conf_backup_tmp.sh
 sh /tmp/ss_conf_backup_tmp.sh
-ss_remove_retired_settings
+# 导入的启用标记不能越过后续迁移失败；恢复流程完成前保持关闭。
+dbus set ss_basic_enable="0" || exit 1
+ss_remove_retired_settings || exit 1
+ss_remove_retired_subscription_jobs
 sleep 1
-dbus set ss_basic_enable="0"
 case "`dbus get ss_basic_dns_hijack`" in
 	0|1) ;;
 	*) dbus set ss_basic_dns_hijack=1 ;;
@@ -43,9 +46,9 @@ dbus remove ss_runtime_dns_fallback >/dev/null 2>&1
 for key in state text probe probe_text probe_time probe_game_prev probe_game_prev_t probe_tproxy_prev probe_tproxy_prev_t; do
 	dbus remove "ss_runtime_udp_$key" >/dev/null 2>&1
 done
-[ -z "`dbus get ss_basic_hy2_fast_open`" ] && dbus set ss_basic_hy2_fast_open=1
-[ -z "`dbus get ss_basic_hy2_lazy`" ] && dbus set ss_basic_hy2_lazy=1
-[ -z "`dbus get ss_basic_hy2_cc_mode`" ] && [ -z "`dbus get ss_basic_hy2_global_json`" ] && dbus set ss_basic_hy2_cc_mode=brutal
+if ! ss_hy2_migrate_legacy; then
+	echo_date "Hysteria2 节点设定迁移失败，插件保持关闭；旧配置已保留，请检查后重试。"
+fi
 # 备份文件可能来自 5.2.x，里面还带着已下线的 hy2 UDP 开关与日志级别，恢复后一并清掉。
 dbus remove ss_basic_hy2_udp >/dev/null 2>&1
 dbus remove ss_basic_hy2_log_level >/dev/null 2>&1

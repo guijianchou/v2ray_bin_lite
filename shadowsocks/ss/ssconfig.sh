@@ -6,6 +6,8 @@
 # 安装器会从 /tmp/shadowsocks/ss 执行新版本 stop，按脚本位置加载同包 helper。
 . "$(dirname "$0")/../scripts/ss_xray_config.sh"
 . "$(dirname "$0")/../scripts/ss_socket.sh"
+. "$(dirname "$0")/../scripts/ss_hy2.sh"
+. "$(dirname "$0")/../scripts/ss_dns.sh"
 
 eval `dbus export ss`
 source /koolshare/scripts/base.sh
@@ -828,13 +830,7 @@ start_dns(){
 #--------------------------------------------------------------------------------------
 
 detect_domain(){
-	domain1=`echo $1|grep -E "^https://|^http://|www|/"`
-	domain2=`echo $1|grep -E "\."`
-	if [ -n "$domain1" ] || [ -z "$domain2" ];then
-		return 1
-	else
-		return 0
-	fi
+	[ -n "$(printf '%s\n' "$1" | ss_dns_normalize_domains)" ]
 }
 
 create_dnsmasq_conf(){
@@ -917,7 +913,11 @@ create_dnsmasq_conf(){
 	fi
 	
 	# append white domain list, not through ss
-	wanwhitedomain=$(echo $ss_wan_white_domain | base64_decode)
+	wanwhitedomain=$(printf '%s' "$ss_wan_white_domain" | base64_decode | ss_dns_normalize_domains)
+	# 回国模式的白名单先确定直连上游，不能等后面的 gfwlist 分支才补默认值。
+	if [ "$ss_basic_mode" = 6 ]; then
+		case "$ss_direct_user" in ''|*:*) ss_direct_user="8.8.8.8#53" ;; esac
+	fi
 	if [ -n "$ss_wan_white_domain" ];then
 		echo_date 应用域名白名单
 		echo "#for white_domain" >> /tmp/wblist.conf
@@ -927,7 +927,7 @@ create_dnsmasq_conf(){
 			if [ "$?" == "0" ];then
 				# 回国模式下，用外国DNS，否则用中国DNS。
 				if [ "$ss_basic_mode" != "6" ];then
-					echo "$wan_white_domain" | sed "s/^/server=&\/./g" | sed "s/$/\/$CDN#53/g" >> /tmp/wblist.conf
+					echo "$wan_white_domain" | sed "s/^/server=&\/./g" | sed "s/$/\/$CDN#$DNSC_PORT/g" >> /tmp/wblist.conf
 					echo "$wan_white_domain" | sed "s/^/ipset=&\/./g" | sed "s/$/\/white_list/g" >> /tmp/wblist.conf
 				else
 					echo "$wan_white_domain" | sed "s/^/server=&\/./g" | sed "s/$/\/$ss_direct_user/g" >> /tmp/wblist.conf
@@ -949,7 +949,7 @@ create_dnsmasq_conf(){
 	fi
 
 	# append black domain list, through ss
-	wanblackdomain=$(echo $ss_wan_black_domain | base64_decode)
+	wanblackdomain=$(printf '%s' "$ss_wan_black_domain" | base64_decode | ss_dns_normalize_domains)
 	if [ -n "$ss_wan_black_domain" ];then
 		echo_date 应用域名黑名单
 		echo "#for black_domain" >>/tmp/wblist.conf
@@ -1163,38 +1163,6 @@ get_function_switch() {
 	esac
 }
 
-get_ws_header() {
-	if [ -n "$1" ];then
-		echo {\"Host\": \"$1\"}
-	else
-		echo "null"
-	fi
-}
-
-get_h2_host() {
-	if [ -n "$1" ];then
-		echo [\"$1\"]
-	else
-		echo "null"
-	fi
-}
-
-get_path(){
-	if [ -n "$1" ];then
-		echo \"$1\"
-	else
-		echo "null"
-	fi
-}
-
-get_fingerprint(){
-	if [ -n "$1" ];then
-		echo \"$1\"
-	else
-		echo "null"
-	fi
-}
-
 resolve_node_ip4json(){	
 	
 	# 检测用户json的服务器ip地址
@@ -1267,45 +1235,6 @@ resolve_node_ip4json(){
 }
 
 
-create_fragment_config(){
-	case "$ss_basic_fragment" in
-	1)
-		cat <<EOF
- ,{
-    "protocol": "freedom",
-    "settings": {
-        "fragment": {
-            "interval": "10-20",
-            "length": "50-100",
-            "packets": "tlshello"
-        },
-        "noises": [
-            {
-                "delay": "10-20",
-                "packet": "100-200",
-                "type": "rand"
-            }
-        ]
-    },
-    "streamSettings": {
-        "network": "tcp",
-        "security": "",
-        "sockopt": {
-            "TcpNoDelay": true,
-            "mark": 255
-        }
-    },
-    "tag": "fragment"
- }
-EOF
-		;;
-	*)
-		echo ""
-		;;
-	esac
-}
-
-
 # Xray透明入站构造器：把祖传的单个 dokodemo(tcp,udp) 拆成 in-redir(tcp,redirect)+
 # in-tproxy(udp,tproxy)。缺 sockopt.tproxy="tproxy" 正是UDP被TPROXY送进3333却黑洞的根因。
 # 输出紧凑单行合法JSON，便于嵌入普通heredoc与转义的custom TEMPLATE字符串。
@@ -1320,289 +1249,13 @@ create_v2ray_json(){
 	rm -rf "$V2RAY_CONFIG_FILE_TMP"
 	rm -rf "$V2RAY_CONFIG_FILE"
 	if [ "$ss_basic_v2ray_use_json" == "0" ]; then
-		echo_date 生成V2Ray配置文件...
-		local kcp="null"
-		local tcp="null"
-		local ws="null"
-		local h2="null"
-		local grpc="null"
-		local tls="null"
-		local reality="null"
-		local vless_flow=""
-		[ "$ss_basic_fingerprint" == "none" ] && local ss_basic_fingerprint=""
-
-		# tcp和kcp下tlsSettings为null，ws和h2下tlsSettings
-		[ -z "$(dbus get ss_basic_v2ray_mux_concurrency)" ] && local ss_basic_v2ray_mux_concurrency=8
-		[ "$ss_basic_v2ray_network_security" == "none" ] && local ss_basic_v2ray_network_security=""
-
-		# 【多域名 host 的两类消费点，形态不同，不能共用一个值】
-		# 下面 "incase multi-domain input" 那段把逗号改写成 `", "`，是给【数组】位置准备的：
-		#   tcp-http 的 headers.Host = ["$host"]   -> ["a", "b"]   正确
-		#   h2 的 host = get_h2_host -> ["$1"]     -> ["a", "b"]   正确
-		# 但还有两个【标量】位置也在用同一个变量，拿到改写后的值就会生成非法 JSON：
-		#   serverName = "$tlshost"                -> "a", "b"     <- 多出一个没有键的裸值
-		#   ws 的 headers.Host = get_ws_header     -> {"Host": "a", "b"}
-		# 触发条件：ws（或 h2）+ TLS + host 填了多个域名 + 未单独填 SNI ——
-		# 此时 tlshost 由 host 派生，拿到的正是改写后的值。
-		# 结果 xray -test 不过、start_xray_core 失败 -> close_in_five 把整个插件关停，
-		# 而日志只报一句配置错误，用户很难联想到是"host 填了两个域名"。
-		# 标量位置只能取第一个域名：TLS 握手只能带一个 SNI，
-		# ws 的 headers.Host 在 xray 里也是 string 而不是数组。
-		# 必须在改写【之前】取，否则取到的是已经带了引号的碎片。
-		local v2ray_host_first=$(echo "$ss_basic_v2ray_network_host" | sed 's/,.*//' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-
-		# incase multi-domain input
-		if [ "$(echo $ss_basic_v2ray_network_host | grep ",")" ]; then
-			ss_basic_v2ray_network_host=$(echo $ss_basic_v2ray_network_host | sed 's/,/", "/g')
+		local ss_basic_server="$(dbus get ss_basic_server)" socks_port=23456 dns_port=""
+		if [ "$ss_foreign_dns" = "7" ]; then socks_port=""; dns_port="$DNSF_PORT"; fi
+		if ! ss_xray_write_manual "$ss_basic_v2ray_protocol" "$V2RAY_CONFIG_FILE" "$socks_port" 1 "$mangle" "$dns_port"; then
+			echo_date "Xray节点配置无效；请检查协议、传输及Fragment设置。"
+			close_in_five
+			return 1
 		fi
-
-		if [ "$ss_basic_v2ray_network" == "ws" -o "$ss_basic_v2ray_network" == "h2" ] && [ -z "$ss_basic_v2ray_network_tlshost" ] && [ -n "$ss_basic_v2ray_network_host" ]; then
-		 	local ss_basic_v2ray_network_tlshost="$v2ray_host_first"
-		fi
-
-		case "$ss_basic_v2ray_network_security" in
-		tls)
-			local tls="{
-					\"allowInsecure\": $(get_function_switch $ss_basic_allowinsecure),
-					\"fingerprint\": $(get_fingerprint $ss_basic_fingerprint),
-					\"serverName\": \"$ss_basic_v2ray_network_tlshost\"
-					}"
-			[ "$ss_basic_v2ray_network_flow" != "none" -a "$ss_basic_v2ray_network_flow" != "" ] && local vless_flow="\"flow\": \"$ss_basic_v2ray_network_flow\","	|| 	local vless_flow=""
-			;;
-		reality)
-			local reality="{
-					\"serverName\": \"$ss_basic_v2ray_network_tlshost\",
-					\"fingerprint\": $(get_fingerprint $ss_basic_fingerprint),
-					\"publicKey\": \"$ss_basic_xray_publicKey\",
-					\"shortId\": \"$ss_basic_xray_shortId\",
-					\"spiderX\": \"\"
-					}"
-			local vless_flow="\"flow\": \"$ss_basic_v2ray_network_flow\","
-			;;	
-		*)
-			local tls="null"
-			local reality="null"
-			;;
-		esac
-		
-		case "$ss_basic_v2ray_network" in
-		tcp)
-			if [ "$ss_basic_v2ray_headtype_tcp" == "http" ]; then
-				local tcp="{
-					\"connectionReuse\": true,
-					\"header\": {
-					\"type\": \"http\",
-					\"request\": {
-					\"version\": \"1.1\",
-					\"method\": \"GET\",
-					\"path\": [\"/\"],
-					\"headers\": {
-					\"Host\": [\"$ss_basic_v2ray_network_host\"],
-					\"User-Agent\": [\"Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/55.0.2883.75 Safari/537.36\",\"Mozilla/5.0 (iPhone; CPU iPhone OS 10_0_2 like Mac OS X) AppleWebKit/601.1 (KHTML, like Gecko) CriOS/53.0.2785.109 Mobile/14A456 Safari/601.1.46\"],
-					\"Accept-Encoding\": [\"gzip, deflate\"],
-					\"Connection\": [\"keep-alive\"],
-					\"Pragma\": \"no-cache\"
-					}
-					},
-					\"response\": {
-					\"version\": \"1.1\",
-					\"status\": \"200\",
-					\"reason\": \"OK\",
-					\"headers\": {
-					\"Content-Type\": [\"application/octet-stream\",\"video/mpeg\"],
-					\"Transfer-Encoding\": [\"chunked\"],
-					\"Connection\": [\"keep-alive\"],
-					\"Pragma\": \"no-cache\"
-					}
-					}
-					}
-					}"
-			else
-				local tcp="null"
-			fi
-			;;
-		kcp)
-			local kcp="{
-				\"mtu\": 1350,
-				\"tti\": 50,
-				\"uplinkCapacity\": 12,
-				\"downlinkCapacity\": 100,
-				\"congestion\": false,
-				\"readBufferSize\": 2,
-				\"writeBufferSize\": 2,
-				\"seed\": \"$ss_basic_v2ray_network_path\",
-				\"header\": {
-				\"type\": \"$ss_basic_v2ray_headtype_kcp\",
-				\"request\": null,
-				\"response\": null
-				}
-				}"
-			[ -z "$ss_basic_v2ray_network_path" ] && local kcp=$(echo $kcp |sed 's/"seed": "*, //')
-			;;
-		ws)
-			local ws="{
-				\"connectionReuse\": true,
-				\"fingerprint\": $(get_fingerprint $ss_basic_fingerprint),
-				\"path\": $(get_path $ss_basic_v2ray_network_path),
-				\"headers\": $(get_ws_header "$v2ray_host_first")
-				}"
-			;;
-		h2)
-			local h2="{
-				\"fingerprint\": $(get_fingerprint $ss_basic_fingerprint),
-				\"path\": $(get_path $ss_basic_v2ray_network_path),
-				\"host\": $(get_h2_host $ss_basic_v2ray_network_host)
-				}"
-			;;
-		grpc)
-			local grpc="{
-				\"multiMode\": true,
-  				\"idle_timeout\": 13,
-				\"fingerprint\": $(get_fingerprint $ss_basic_fingerprint),
-				\"serviceName\": $(get_path $ss_basic_v2ray_serviceName) 
-				}"
-			;;	
-		esac
-
-		local tls_fragment=$(create_fragment_config)
-		# log area
-		cat >"$V2RAY_CONFIG_FILE_TMP" <<-EOF
-			{
-			"log": {
-				"access": "/dev/null",
-				"error": "/tmp/v2ray_log.log",
-				"loglevel": "error"
-			},
-		EOF
-		# inbounds area (7913 for dns resolve)
-		if [ "$ss_foreign_dns" == "7" ]; then
-			echo_date 配置v2ray dns，用于dns解析...
-			cat >>"$V2RAY_CONFIG_FILE_TMP" <<-EOF
-				"inbounds": [
-					{
-					"tag": "in-dns",
-					"protocol": "dokodemo-door",
-					"port": $DNSF_PORT,
-					"settings": {
-						"address": "8.8.8.8",
-						"port": 53,
-						"network": "udp",
-						"timeout": 0,
-						"followRedirect": false
-						}
-					},
-					$(xray_in_redir)$( [ -n "$mangle" ] && printf ',%s' "$(xray_in_tproxy)" )
-				],
-			EOF
-		else
-			# inbounds area (23456 for socks5)
-			cat >>"$V2RAY_CONFIG_FILE_TMP" <<-EOF
-				"inbounds": [
-					{
-						"tag": "in-socks",
-						"port": 23456,
-						"listen": "0.0.0.0",
-						"protocol": "socks",
-						"settings": {
-							"auth": "noauth",
-							"udp": true,
-							"ip": "127.0.0.1",
-							"clients": null
-						},
-						"streamSettings": null
-					},
-					$(xray_in_redir)$( [ -n "$mangle" ] && printf ',%s' "$(xray_in_tproxy)" )
-				],
-			EOF
-		fi
-		# outbounds area
-		if [ "$ss_basic_v2ray_protocol" == "vmess" ]; then
-			cat >>"$V2RAY_CONFIG_FILE_TMP" <<-EOF
-				"outbounds": [
-				  {
-					"tag": "agentout",
-					"protocol": "vmess",
-					"settings": {
-					  "vnext": [
-						{
-						  "address": "$(dbus get ss_basic_server)",
-						  "port": $ss_basic_port,
-						  "users": [
-							{
-							  "id": "$ss_basic_v2ray_uuid",
-							  "alterId": $ss_basic_v2ray_alterid,
-							  "security": "$ss_basic_v2ray_security"
-							}
-						  ]
-						}
-					  ],
-					  "servers": null
-					},
-					"streamSettings": {
-					  "network": "$ss_basic_v2ray_network",
-					  "security": "$ss_basic_v2ray_network_security",
-					  "tlsSettings": $tls,
-					  "tcpSettings": $tcp,
-					  "kcpSettings": $kcp,
-					  "wsSettings": $ws,
-					  "httpSettings": $h2,
-					  "grpcSettings": $grpc
-					},
-					"mux": {
-					  "enabled": $(get_function_switch $ss_basic_v2ray_mux_enable),
-					  "concurrency": $ss_basic_v2ray_mux_concurrency
-					}
-				  }
-				]
-				}
-			EOF
-		elif [ "$ss_basic_v2ray_protocol" == "vless" ]; then
-		  #vless
-		  cat >>"$V2RAY_CONFIG_FILE_TMP" <<-EOF
-				"outbounds": [
-				  {
-					"tag": "agentout",
-					"protocol": "vless",
-					"settings": {
-					  "vnext": [
-						{
-						  "address": "$(dbus get ss_basic_server)",
-						  "port": $ss_basic_port,
-						  "users": [
-							{
-							  "id": "$ss_basic_v2ray_uuid",
-							  "level": 1,
-							  $vless_flow
-							  "encryption": "none"
-							}
-						  ]
-						}
-					  ],
-					  "servers": null
-					},
-					"streamSettings": {
-					  "network": "$ss_basic_v2ray_network",
-					  "security": "$ss_basic_v2ray_network_security",
-					  "tlsSettings": $tls,
-					  "realitySettings": $reality,
-					  "tcpSettings": $tcp,
-					  "kcpSettings": $kcp,
-					  "wsSettings": $ws,
-					  "httpSettings": $h2,
-					  "grpcSettings": $grpc
-					},
-					"mux": {
-					  "enabled": $(get_function_switch $ss_basic_v2ray_mux_enable),
-					  "concurrency": $ss_basic_v2ray_mux_concurrency
-					}
-				  } ${tls_fragment}
-				]
-				}
-			EOF
-		fi
-		echo_date 解析V2Ray配置文件...
-		cat "$V2RAY_CONFIG_FILE_TMP" | jq --tab . >"$V2RAY_CONFIG_FILE"
-		echo_date V2Ray配置文件写入成功到"$V2RAY_CONFIG_FILE"
 	elif [ "$ss_basic_v2ray_use_json" == "1" ]; then
 		echo_date 使用自定义的v2ray json配置文件...
 		echo "$ss_basic_v2ray_json" | base64_decode >"$V2RAY_CONFIG_FILE_TMP"
@@ -1707,271 +1360,56 @@ create_v2ray_json(){
 }
 
 create_trojan_json(){
-	rm -rf "$V2RAY_CONFIG_FILE_TMP"
-	rm -rf "$V2RAY_CONFIG_FILE"
-	if  [ "$ss_basic_type" == "4" ] && [ "$ss_basic_trojan_binary" == "Trojan" ]; then
-		echo_date 生成Trojan配置文件...
-		 #trojan
-		 local tls_fragment=$(create_fragment_config)
-		 
-		 # inbounds area (23456 for socks5)  
-		cat >"$V2RAY_CONFIG_FILE_TMP" <<-EOF
-		{
-			"log": {
-				"access": "/dev/null",
-				"error": "/tmp/v2ray_log.log",
-				"loglevel": "error"
-			},
-				"inbounds": [
-					{
-						"port": 23456,
-						"listen": "0.0.0.0",
-						"protocol": "socks",
-						"settings": {
-							"auth": "noauth",
-							"udp": true,
-							"ip": "127.0.0.1",
-							"clients": null
-						},
-						"streamSettings": null
-					},
-					$(xray_in_redir)$( [ -n "$mangle" ] && printf ',%s' "$(xray_in_tproxy)" )
-				],
-			"outbounds": [
-			  {
-				"protocol": "trojan",
-				"settings": {
-				  "servers": [
-					{
-					  "address": "$(dbus get ss_basic_server)",
-					  "port": $ss_basic_port,
-					  "password": "$ss_basic_password"
-					}
-				  ]
-				},
-				"streamSettings": {
-				  "network": "tcp",
-				  "security": "tls",
-				  "tlsSettings": {
-					"allowInsecure": $(get_function_switch $ss_basic_allowinsecure),  
-                    "serverName": "$ss_basic_trojan_sni"
-                }
-				}
-			  }  ${tls_fragment}
-			]
-		}
-		EOF
-	
-		echo_date 解析Trojan配置文件...
-		cat "$V2RAY_CONFIG_FILE_TMP" | jq --tab . >"$V2RAY_CONFIG_FILE"
-			
-		echo_date Trojan配置文件写入成功到"$V2RAY_CONFIG_FILE"
-			
-		cd /koolshare/bin
-		echo_date 测试Trojan配置文件.....
-		result=$(xray -test -config="$V2RAY_CONFIG_FILE" | grep "Configuration OK.")
-		if [ -n "$result" ]; then
-			echo_date $result
-			echo_date Trojan配置文件通过测试!!!
-		else
-			echo_date Trojan配置文件没有通过测试，请检查设置!!!
-			rm -rf "$V2RAY_CONFIG_FILE_TMP"
-			rm -rf "$V2RAY_CONFIG_FILE"
-			close_in_five
-		fi
+	local ss_basic_server="$(dbus get ss_basic_server)"
+	if ! ss_xray_write_manual trojan "$V2RAY_CONFIG_FILE" 23456 1 "$mangle" ""; then
+		echo_date "trojan配置生成失败，请检查节点设置。"
+		close_in_five
+		return 1
+	fi
+	if ! xray run -test -config="$V2RAY_CONFIG_FILE" >/dev/null 2>&1; then
+		echo_date "trojan配置未通过Xray校验。"
+		close_in_five
+		return 1
 	fi
 }
 
 
 create_trojango_json(){
-	rm -rf "$V2RAY_CONFIG_FILE_TMP"
-	rm -rf "$V2RAY_CONFIG_FILE"
-	if  [ "$ss_basic_type" == "4" ] && [ "$ss_basic_trojan_binary" == "Trojan-Go" ]; then
-		[ -z "$(dbus get ss_basic_v2ray_mux_concurrency)" ] && local ss_basic_v2ray_mux_concurrency=8
-		local trojan_sni="$ss_basic_trojan_sni"
-		[ -z "$trojan_sni" ] && [ -n "$ss_basic_v2ray_network_host" ] && trojan_sni="$ss_basic_v2ray_network_host"
-
-		if [ "$ss_basic_trojan_network" == "1" ]; then
-			[ -n "$ss_basic_v2ray_network_path" ] && local ss_basic_v2ray_network_path=$(echo "/$ss_basic_v2ray_network_path" | sed 's,//,/,')
-			local trojango_network="ws"
-			local ws_settings="{\"path\": \"$ss_basic_v2ray_network_path\", \"headers\": {\"Host\": \"$ss_basic_v2ray_network_host\"}}"
-		else
-			local trojango_network="tcp"
-			local ws_settings="null"
-		fi
-
-		echo_date 生成Trojan-Go Xray配置文件...
-		cat >"$V2RAY_CONFIG_FILE_TMP" <<-EOF
-		{
-			"log": {
-				"access": "/dev/null",
-				"error": "/tmp/v2ray_log.log",
-				"loglevel": "error"
-			},
-			"inbounds": [
-				{
-					"tag": "in-socks",
-					"port": 23456,
-					"listen": "0.0.0.0",
-					"protocol": "socks",
-					"settings": {
-						"auth": "noauth",
-						"udp": true,
-						"ip": "127.0.0.1",
-						"clients": null
-					},
-					"streamSettings": null
-				},
-				$(xray_in_redir)$( [ -n "$mangle" ] && printf ',%s' "$(xray_in_tproxy)" )
-			],
-			"outbounds": [
-				{
-					"tag": "agentout",
-					"protocol": "trojan-go",
-					"settings": {
-						"trojanGoMux": {
-							"enabled": $(get_function_switch $ss_basic_v2ray_mux_enable),
-							"concurrency": $ss_basic_v2ray_mux_concurrency,
-							"idle_timeout": 60
-						},
-						"servers": [
-							{
-								"address": "$(dbus get ss_basic_server)",
-								"port": $ss_basic_port,
-								"password": "$ss_basic_password"
-							}
-						]
-					},
-					"streamSettings": {
-						"network": "$trojango_network",
-						"security": "tls",
-						"tlsSettings": {
-							"allowInsecure": $(get_function_switch $ss_basic_allowinsecure),
-							"serverName": "$trojan_sni",
-							"alpn": ["http/1.1"],
-							"fingerprint": $(get_fingerprint $ss_basic_fingerprint)
-						},
-						"wsSettings": $ws_settings
-					},
-					"mux": {
-						"enabled": false,
-						"concurrency": 1
-					}
-				}
-			]
-		}
-		EOF
-
-		echo_date 写入Trojan-Go Xray配置文件...
-		mv -f "$V2RAY_CONFIG_FILE_TMP" "$V2RAY_CONFIG_FILE"
-		echo_date Trojan-Go Xray配置文件写入成功到"$V2RAY_CONFIG_FILE"
-
-		cd /koolshare/bin
-		echo_date 测试Trojan-Go Xray配置文件.....
-		result=$(xray -test -config="$V2RAY_CONFIG_FILE" | grep "Configuration OK.")
-		if [ -n "$result" ]; then
-			echo_date $result
-			echo_date Trojan-Go Xray配置文件通过测试!!!
-		else
-			echo_date Trojan-Go Xray配置文件没有通过测试，请检查设置!!!
-			rm -rf "$V2RAY_CONFIG_FILE_TMP"
-			rm -rf "$V2RAY_CONFIG_FILE"
-			close_in_five
-		fi
+	local ss_basic_server="$(dbus get ss_basic_server)"
+	if ! ss_xray_write_manual trojan-go "$V2RAY_CONFIG_FILE" 23456 1 "$mangle" ""; then
+		echo_date "trojan-go配置生成失败，请检查节点设置。"
+		close_in_five
+		return 1
+	fi
+	if ! xray run -test -config="$V2RAY_CONFIG_FILE" >/dev/null 2>&1; then
+		echo_date "trojan-go配置未通过Xray校验。"
+		close_in_five
+		return 1
 	fi
 }
 
 create_naive_json(){
-	rm -rf "$NAIVE_CONFIG_FILE" "$NAIVE2_CONFIG_FILE"
-	if  [ "$ss_basic_type" == "5" ] ; then
-	
-		echo_date 生成NaiveProxy配置文件...
-		 #NaiveProxy
-		 # 3333 for nat  
-		cat >"$NAIVE_CONFIG_FILE" <<-EOF
-			{
-			"listen": "redir://0.0.0.0:3333",
-			"proxy": "${ss_basic_naive_protocol}://${ss_basic_naive_user}:${ss_basic_password}@$(dbus get ss_basic_server):$ss_basic_port"
-			}
-		EOF
-		echo_date NaiveProxy 配置文件写入成功到 "$NAIVE_CONFIG_FILE"
-		 #  23456 for socks
-		cat >"$NAIVE2_CONFIG_FILE" <<-EOF
-			{
-			"listen": "socks://127.0.0.1:23456",
-			"proxy": "${ss_basic_naive_protocol}://${ss_basic_naive_user}:${ss_basic_password}@$(dbus get ss_basic_server):$ss_basic_port"
-			}
-		EOF
-		
-		echo_date NaiveProxy 配置文件写入成功到 "$NAIVE2_CONFIG_FILE"
+	local server="$(dbus get ss_basic_server)"
+	if ! ss_naive_write_config "$NAIVE_CONFIG_FILE" redir://0.0.0.0:3333 "$ss_basic_naive_protocol" "$ss_basic_naive_user" "$ss_basic_password" "$server" "$ss_basic_port" ||
+	   ! ss_naive_write_config "$NAIVE2_CONFIG_FILE" socks://127.0.0.1:23456 "$ss_basic_naive_protocol" "$ss_basic_naive_user" "$ss_basic_password" "$server" "$ss_basic_port"; then
+		echo_date "Naive配置生成失败。"
+		close_in_five
+		return 1
 	fi
 }
 
 
 create_ss2022_json(){
-	rm -rf "$V2RAY_CONFIG_FILE_TMP"
-	rm -rf "$V2RAY_CONFIG_FILE"
-	if  [ "$ss_basic_type" == "3" ] && [ "$SS2022" == "Y" ]; then
-		echo_date 生成 Shadowsocks 2022 配置文件...
-		 #Shadowsocks 2022 
-		 # inbounds area (23456 for socks5)  
-		cat >"$V2RAY_CONFIG_FILE_TMP" <<-EOF
-		{
-			"log": {
-				"access": "/dev/null",
-				"error": "/tmp/v2ray_log.log",
-				"loglevel": "error"
-			},
-				"inbounds": [
-					{
-						"port": 23456,
-						"listen": "0.0.0.0",
-						"protocol": "socks",
-						"settings": {
-							"auth": "noauth",
-							"udp": true,
-							"ip": "127.0.0.1",
-							"clients": null
-						},
-						"streamSettings": null
-					},
-					$(xray_in_redir)$( [ -n "$mangle" ] && printf ',%s' "$(xray_in_tproxy)" )
-				],
-			"outbounds": [
-			  {
-				"protocol": "shadowsocks",
-				"settings": {
-				  "servers": [
-					{
-					  "address": "$(dbus get ss_basic_server)",
-					  "port": $ss_basic_port,
-					  "method": "$ss_basic_method",
-					  "password": "$ss_basic_password"
-					}
-				  ]
-				}
-			  }
-			]
-		}
-		EOF
-	
-		echo_date 解析 Shadowsocks 2022 配置文件...
-		cat "$V2RAY_CONFIG_FILE_TMP" | jq --tab . >"$V2RAY_CONFIG_FILE"
-			
-		echo_date Shadowsocks 2022 配置文件写入成功到"$V2RAY_CONFIG_FILE"
-			
-		cd /koolshare/bin
-		echo_date 测试 Shadowsocks 2022 配置文件.....
-		result=$(xray -test -config="$V2RAY_CONFIG_FILE" | grep "Configuration OK.")
-		if [ -n "$result" ]; then
-			echo_date $result
-			echo_date Shadowsocks 2022 配置文件通过测试!!!
-		else
-			echo_date Shadowsocks 2022 配置文件没有通过测试，请检查设置!!!
-			rm -rf "$V2RAY_CONFIG_FILE_TMP"
-			rm -rf "$V2RAY_CONFIG_FILE"
-			close_in_five
-		fi
+	local ss_basic_server="$(dbus get ss_basic_server)"
+	if ! ss_xray_write_manual shadowsocks "$V2RAY_CONFIG_FILE" 23456 1 "$mangle" ""; then
+		echo_date "shadowsocks配置生成失败，请检查节点设置。"
+		close_in_five
+		return 1
+	fi
+	if ! xray run -test -config="$V2RAY_CONFIG_FILE" >/dev/null 2>&1; then
+		echo_date "shadowsocks配置未通过Xray校验。"
+		close_in_five
+		return 1
 	fi
 }
 
@@ -2246,6 +1684,19 @@ hy2_validate_final_json(){
 	return 0
 }
 
+hy2_prepare_current_profile(){
+	local node
+	node=$(ss_hy2_current_node)
+	if ! ss_hy2_migrate_legacy; then
+		echo_date "Hysteria2 节点设定迁移失败，旧配置已保留。"
+		ss_hy2_has_node_settings "$node" || return 1
+	fi
+	if ! ss_hy2_load_profile "$node" current; then
+		echo_date "Hysteria2 当前节点不存在、已改变或配置不完整，已阻止应用。"
+		return 1
+	fi
+}
+
 create_hy2_json(){
 	local config_base="${HY2_CONFIG_FILE}.base"
 	local config_tmp="${HY2_CONFIG_FILE}.tmp"
@@ -2254,18 +1705,20 @@ create_hy2_json(){
 	local insecure="false"
 	local fast_open="false"
 	local lazy="false"
-	local hy2_cc_mode="$ss_basic_hy2_cc_mode"
+	local hy2_cc_mode hy2_json
 	rm -f "$config_base" "$config_tmp" "$config_default" "$HY2_GLOBAL_CONFIG_FILE" "${HY2_GLOBAL_CONFIG_FILE}.tmp"
 	if [ "$ss_basic_type" == "4" ] && [ "$ss_basic_trojan_binary" == "Hysteria2" ]; then
-		[ -n "$ss_basic_hy2_fast_open" ] || ss_basic_hy2_fast_open=1
-		[ -n "$ss_basic_hy2_lazy" ] || ss_basic_hy2_lazy=1
-		[ -n "$ss_basic_allowinsecure" ] || ss_basic_allowinsecure=0
-		hy2_validate_switch "fastOpen" "$ss_basic_hy2_fast_open" || return 1
-		hy2_validate_switch "lazy" "$ss_basic_hy2_lazy" || return 1
-		hy2_validate_switch "TLS insecure" "$ss_basic_allowinsecure" || return 1
+		if [ "$HY2_APPLY_PROFILE" != 1 ]; then
+			hy2_prepare_current_profile || return 1
+		fi
+		hy2_json="$HY2_NODE_JSON"
+		hy2_cc_mode="$HY2_NODE_CC_MODE"
+		hy2_validate_switch "fastOpen" "$HY2_NODE_FAST_OPEN" || return 1
+		hy2_validate_switch "lazy" "$HY2_NODE_LAZY" || return 1
+		hy2_validate_switch "TLS insecure" "$HY2_PROFILE_INSECURE" || return 1
 
-		server_host=`dbus get ss_basic_server`
-		if [ -z "$server_host" ] || [ -z "$ss_basic_password" ]; then
+		server_host="$HY2_PROFILE_SERVER"
+		if [ -z "$server_host" ] || [ -z "$HY2_PROFILE_PASSWORD" ]; then
 			echo_date "Hysteria2 配置校验失败：服务器地址和认证密码不能为空。"
 			return 1
 		fi
@@ -2273,17 +1726,17 @@ create_hy2_json(){
 			echo_date "Hysteria2 配置校验失败：服务器地址必须是合法域名、IPv4 或方括号 IPv6。"
 			return 1
 		fi
-		hy2_validate_port_spec "服务器端口" "$ss_basic_port" || return 1
+		hy2_validate_port_spec "服务器端口" "$HY2_PROFILE_PORT" || return 1
 
-		insecure=`get_function_switch "$ss_basic_allowinsecure"`
-		fast_open=`get_function_switch "$ss_basic_hy2_fast_open"`
-		lazy=`get_function_switch "$ss_basic_hy2_lazy"`
+		insecure=`get_function_switch "$HY2_PROFILE_INSECURE"`
+		fast_open=`get_function_switch "$HY2_NODE_FAST_OPEN"`
+		lazy=`get_function_switch "$HY2_NODE_LAZY"`
 
 		echo_date 生成Hysteria2配置文件...
 		if ! jq -n \
-			--arg server "${server_host}:$ss_basic_port" \
-			--arg auth "$ss_basic_password" \
-			--arg sni "$ss_basic_trojan_sni" \
+			--arg server "${server_host}:$HY2_PROFILE_PORT" \
+			--arg auth "$HY2_PROFILE_PASSWORD" \
+			--arg sni "$HY2_PROFILE_SNI" \
 			--argjson insecure "$insecure" \
 			--argjson fast_open "$fast_open" \
 			--argjson lazy "$lazy" '
@@ -2302,9 +1755,9 @@ create_hy2_json(){
 			return 1
 		fi
 
-		if [ -n "$ss_basic_hy2_global_json" ]; then
-			printf '%s' "$ss_basic_hy2_global_json" | base64_decode >"${HY2_GLOBAL_CONFIG_FILE}.tmp"
-			if ! hy2_validate_global_json "${HY2_GLOBAL_CONFIG_FILE}.tmp"; then
+		if [ -n "$hy2_json" ]; then
+			ss_hy2_decode_json "$hy2_json" >"${HY2_GLOBAL_CONFIG_FILE}.tmp" || return 1
+			if jq -e 'length > 0' "${HY2_GLOBAL_CONFIG_FILE}.tmp" >/dev/null 2>&1 && ! hy2_validate_global_json "${HY2_GLOBAL_CONFIG_FILE}.tmp"; then
 				rm -f "$config_base" "$config_tmp" "$config_default" "$HY2_GLOBAL_CONFIG_FILE" "${HY2_GLOBAL_CONFIG_FILE}.tmp"
 				return 1
 			fi
@@ -2352,11 +1805,6 @@ create_hy2_json(){
 			rm -f "$config_base" "$config_tmp" "$config_default" "$HY2_GLOBAL_CONFIG_FILE" "${HY2_GLOBAL_CONFIG_FILE}.tmp"
 			return 1
 		fi
-		if [ -z "$ss_basic_hy2_cc_mode" ]; then
-			ss_basic_hy2_cc_mode="$hy2_cc_mode"
-			dbus set ss_basic_hy2_cc_mode="$hy2_cc_mode" >/dev/null 2>&1
-		fi
-
 		if ! hy2_validate_final_json "$config_tmp"; then
 			echo_date "Hysteria2 最终配置校验失败，已拒绝应用。"
 			rm -f "$config_base" "$config_tmp" "$config_default" "$HY2_GLOBAL_CONFIG_FILE" "${HY2_GLOBAL_CONFIG_FILE}.tmp"
@@ -2468,16 +1916,14 @@ start_hy2() {
 }
 
 start_anytls(){
-	# AnyTLS start
 	cd /koolshare/bin
-	if [ -n "$ss_basic_trojan_sni" ]; then
-		anytls -socks 127.0.0.1:23456 -nat 0.0.0.0:3333 -s "$(dbus get ss_basic_server):$ss_basic_port" -p "$ss_basic_password" -sni "$ss_basic_trojan_sni" >/dev/null 2>&1 &
-	else
-		anytls -socks 127.0.0.1:23456 -nat 0.0.0.0:3333 -s "$(dbus get ss_basic_server):$ss_basic_port" -p "$ss_basic_password" >/dev/null 2>&1 &
-	fi
+	set -- -socks 127.0.0.1:23456 -nat 0.0.0.0:3333 -s "$(dbus get ss_basic_server):$ss_basic_port" -p "$ss_basic_password"
+	[ -n "$ss_basic_trojan_sni" ] && set -- "$@" -sni "$ss_basic_trojan_sni"
+	[ "$ss_basic_allowinsecure" = "1" ] && set -- "$@" -insecure
+	anytls "$@" >> /tmp/anytls.log 2>&1 &
 	local anytlsPID=$!
 	if ! ss_wait_core_ready "$anytlsPID" "3333 23456" ""; then
-		echo_date "AnyTLS未能建立本次启动所需的TCP监听！"
+		echo_date "AnyTLS未能建立本次启动所需的TCP监听，请查看/tmp/anytls.log。"
 		close_in_five
 	fi
 	echo_date AnyTLS启动成功，pid：$anytlsPID
@@ -2504,15 +1950,6 @@ write_cron_job(){
 	else
 		echo_date shadowsocks规则定时更新任务未启用！
 	fi
-	# 节点订阅入口已从 Web UI 移除：无条件清理订阅定时任务，并清零残留的废弃 DBus 开关，
-	# 防止历史配置（ss_basic_node_update=1）让订阅在后台继续定时运行。
-	sed -i '/ssnodeupdate/d' /var/spool/cron/crontabs/* >/dev/null 2>&1
-	if [ "$ss_basic_node_update" = "1" ];then
-		echo_date "检测到已废弃的节点订阅自动更新开关，已清除（订阅功能入口已移除）。"
-		dbus remove ss_basic_node_update >/dev/null 2>&1
-		dbus remove ss_basic_node_update_day >/dev/null 2>&1
-		dbus remove ss_basic_node_update_hr >/dev/null 2>&1
-	fi
 	# UDP代理状态探测：主界面状态栏第4行的数据源。apply 收尾已经跑过一次，这里加个低频
 	# 定时刷新，让"链路就绪→已有流量"以及运行中出现的异常（别的组件抢了fwmark/table310、
 	# 代理核心崩了不再监听UDP/3333）能在界面上体现出来，而不是一直停在启动瞬间的快照。
@@ -2524,10 +1961,6 @@ kill_cron_job(){
 	if [ -n "`cru l|grep ssupdate`" ];then
 		echo_date 删除shadowsocks规则定时更新任务...
 		sed -i '/ssupdate/d' /var/spool/cron/crontabs/* >/dev/null 2>&1
-	fi
-	if [ -n "`cru l|grep ssnodeupdate`" ];then
-		echo_date 删除节点定时订阅任务...
-		sed -i '/ssnodeupdate/d' /var/spool/cron/crontabs/* >/dev/null 2>&1
 	fi
 	if [ -n "`cru l|grep ssudpstat`" ];then
 		echo_date 删除UDP代理状态探测任务...
@@ -2565,53 +1998,49 @@ load_tproxy(){
 
 # 精确匹配插件的策略规则，不把任意 lookup 310 都当成本插件所有。
 udp_route_rule(){
-	ip rule show 2>/dev/null | grep -E '^[0-9]+:[[:space:]]+from all fwmark (0x0*7|7)(/0xffffffff)? lookup 310[[:space:]]*$'
+	ip rule show 2>/dev/null | awk -v operation=owned -f /koolshare/scripts/ss_udp_policy.awk
+}
+
+delete_udp_route_rules(){
+	# 完整签名兼容旧版自动分配的优先级。逐条指定 pref 删除；同 pref 有
+	# 外部规则时不猜测内核的删除匹配顺序，保留整组并让启动检测降级。
+	local preserve="$1" rules owned pref group n=0
+	rules=$(ip rule show 2>/dev/null)
+	owned=$(printf '%s\n' "$rules" | awk -v operation=owned -f /koolshare/scripts/ss_udp_policy.awk)
+	for pref in $(printf '%s\n' "$owned" | cut -d : -f 1); do
+		[ -n "$pref" ] || continue
+		[ "$pref" = "$preserve" ] && continue
+		[ "$n" -lt 32 ] || return 1
+		group=$(printf '%s\n' "$rules" | awk -v p="$pref" '$1+0==p')
+		if [ "$group" != "$(printf '%s\n' "$group" | awk -v operation=owned -f /koolshare/scripts/ss_udp_policy.awk)" ]; then
+			return 1
+		fi
+		ip rule del priority "$pref" fwmark 0x07 table 310 >/dev/null 2>&1 || return 1
+		n=$((n + 1))
+	done
+	return 0
 }
 
 clear_udp_route(){
-	# 有界且只删除同一 fwmark + table 的规则，保留 table310 中其它组件的规则。
-	local n=0 foreign
-	foreign=$(ip rule show 2>/dev/null | grep -E 'lookup 310( |$)' | grep -Ev '^[0-9]+:[[:space:]]+from all fwmark (0x0*7|7)(/0xffffffff)? lookup 310[[:space:]]*$')
-	while udp_route_rule >/dev/null && [ "$n" -lt 32 ]; do
-		ip rule del fwmark 0x07 table 310 >/dev/null 2>&1 || break
-		n=$((n + 1))
-	done
-	# table310 被其它策略共享时，不能删除它们也会使用的本地路由。
-	[ -n "$foreign" ] || ip route del local 0.0.0.0/0 dev lo table 310 >/dev/null 2>&1
+	rm -f "${SS_UDP_RULES_FILE:-/tmp/ss_udp_rules.expected}"
+	delete_udp_route_rules
+	# 任意策略仍引用 table310 时保留本地路由，包括不能安全删除的同 pref 组。
+	ip rule show 2>/dev/null | grep -qE 'lookup 310( |$)' || ip route del local 0.0.0.0/0 dev lo table 310 >/dev/null 2>&1
 }
 
 udp_conflicting_rules(){
-	# 包 mark=7 也会命中其它掩码规则，例如 0x1/0x1。BusyBox awk 没有
-	# strtonum/and，使用可移植的十六进制转换与按位比较。
-	awk '
-	function number(s, n,i,c) {
-		if (s !~ /^0[xX]/) return s+0
-		s=tolower(substr(s,3)); n=0
-		for(i=1;i<=length(s);i++) {c=index("0123456789abcdef",substr(s,i,1))-1; n=n*16+c}
-		return n
-	}
-	function band(a,b, n,p) {
-		n=0; p=1
-		while(a>0 && b>0) {if(a%2 && b%2) n+=p; a=int(a/2); b=int(b/2); p*=2}
-		return n
-	}
-	{
-		if ($0 ~ /^[0-9]+:[[:space:]]+from all fwmark (0x0*7|7)(\/0xffffffff)? lookup 310[[:space:]]*$/) next
-		conflict=($0 ~ /lookup 310( |$)/)
-		for(i=1;i<NF;i++) if($i=="fwmark") {
-			count=split($(i+1),parts,"/"); mark=number(parts[1]); mask=(count>1 ? number(parts[2]) : 4294967295)
-			if(band(7,mask)==band(mark,mask)) conflict=1
-		}
-		if(conflict) print
-	}'
+	# pref 100 仅作用于本插件完整 mark=7。local 表保留优先；更早的源地址、
+	# 接口及通用策略同样可能抢走 TPROXY 包，不删除第三方策略来强行接管。
+	awk -v priority=100 -f /koolshare/scripts/ss_udp_policy.awk
 }
 
 setup_udp_route(){
 	local rules routes foreign added=0
+	rm -f "${SS_UDP_RULES_FILE:-/tmp/ss_udp_rules.expected}"
 	rules=$(ip rule show 2>/dev/null)
-	foreign=$(printf '%s\n' "$rules" | udp_conflicting_rules)
+	foreign=$(printf '%s\n' "$rules" | udp_conflicting_rules) || { SS_UDP_DEGRADE="route"; return 1; }
 	if [ -n "$foreign" ]; then
-		echo_date "fwmark 0x07 或 table310 已被其它策略规则使用，UDP降级为直连。"
+		echo_date "UDP策略优先级、fwmark 0x07 或 table310 与其它策略规则冲突，保留外部规则并降级。"
 		SS_UDP_DEGRADE="fwmark"
 		return 1
 	fi
@@ -2629,12 +2058,30 @@ setup_udp_route(){
 		fi
 		added=1
 	fi
-	if ! udp_route_rule >/dev/null && ! ip rule add fwmark 0x07 table 310; then
+	# 先建立明确优先级的新规则，再精确移除旧自动优先级规则。
+	if ! udp_route_rule | grep -q '^100:' && ! ip rule add priority 100 fwmark 0x07 table 310; then
 		[ "$added" == "1" ] && ip route del local 0.0.0.0/0 dev lo table 310 >/dev/null 2>&1
 		SS_UDP_DEGRADE="route"
 		return 1
 	fi
+	if ! delete_udp_route_rules 100; then
+		SS_UDP_DEGRADE="fwmark"
+		clear_udp_route
+		return 1
+	fi
 	return 0
+}
+
+save_udp_rules(){
+	local file="${SS_UDP_RULES_FILE:-/tmp/ss_udp_rules.expected}" rules selected
+	# 从实际 -S 输出建立基线，避免 --dport/--dports、掩码等内核规范化差异。
+	# 只保存已连接的主链、ACL及模式链；未使用模式链不参与就绪判断。
+	rm -f "$file"
+	rules=$(iptables -t mangle -S 2>/dev/null) || return 1
+	selected=$(printf '%s\n' "$rules" | awk -f /koolshare/scripts/ss_udp_rules.awk) || return 1
+	(umask 077; printf '%s\n' "$selected" > "$file.$$") && mv -f "$file.$$" "$file" && return 0
+	rm -f "$file.$$" "$file"
+	return 1
 }
 
 udp_iptables(){
@@ -2645,6 +2092,7 @@ udp_iptables(){
 
 clear_udp_rules(){
 	local entry chain
+	rm -f "${SS_UDP_RULES_FILE:-/tmp/ss_udp_rules.expected}"
 	# 只拆除跳到插件主链的 hook，保留其它 mangle 规则。
 	for entry in $(iptables -t mangle -nL PREROUTING --line-numbers 2>/dev/null | awk '$2=="SHADOWSOCKS" {print $1}' | sort -rn); do
 		iptables -t mangle -D PREROUTING "$entry" >/dev/null 2>&1
@@ -2955,19 +2403,6 @@ create_ipset(){
 	sed -e "s/^/add chnroute &/g" /koolshare/ss/rules/chnroute.txt | awk '{print $0} END{print "COMMIT"}' | ipset -R
 }
 
-# 域名黑白名单预解析：主动解析域名A记录并直接写入ipset，不再只依赖dnsmasq被动填充。
-# 客户端走DoH/DoT或持有DNS缓存时会绕过路由器dnsmasq，白名单域名IP长期缺席white_list，
-# 就被mode链(CHN !chnroute / GLO 无条件)兜底代理——这正是"加白名单域名仍走代理"的根因。
-# 本函数在apply_nat_rules之前(add_white_black_ip内)调用，此时代理规则尚未建立，解析走直连。
-resolve_domain_to_ipset(){
-	local d="$1" setname="$2" dns="$3" ip ips=""
-	[ -n "$dns" ] && ips=`nslookup "$d" "$dns" 2>/dev/null | sed '1,4d' | grep -Eo '([0-9]{1,3}\.){3}[0-9]{1,3}' | grep -v '^0\.'`
-	[ -z "$ips" ] && ips=`resolveip -4 -t 2 "$d" 2>/dev/null | grep -Eo '([0-9]{1,3}\.){3}[0-9]{1,3}'`
-	for ip in $ips; do
-		ipset -! add "$setname" "$ip" >/dev/null 2>&1
-	done
-}
-
 add_white_black_ip(){
 	# black ip/cidr
 	if [ "$ss_basic_mode" != "6" ];then
@@ -3006,22 +2441,8 @@ add_white_black_ip(){
 		done
 	fi
 
-	# 域名黑白名单预解析(白名单失效的核心修复)：解析DNS用国内公共DNS，与直连语义一致。
-	# $CDN此阶段可能是127.0.0.1(smartdns/chinadns前端口)尚未就绪，回退到223.5.5.5。
-	local PRE_DNS="$CDN"
-	case "$PRE_DNS" in 127.0.0.1*|localhost*|""|:*) PRE_DNS="223.5.5.5" ;; esac
-	if [ -n "$ss_wan_white_domain" ];then
-		echo_date 预解析域名白名单到white_list，确保白名单域名可靠直连...
-		for d in `echo $ss_wan_white_domain|base64_decode`; do
-			detect_domain "$d" && resolve_domain_to_ipset "$d" white_list "$PRE_DNS"
-		done
-	fi
-	if [ -n "$ss_wan_black_domain" ];then
-		echo_date 预解析域名黑名单到black_list...
-		for d in `echo $ss_wan_black_domain|base64_decode`; do
-			detect_domain "$d" && resolve_domain_to_ipset "$d" black_list "$PRE_DNS"
-		done
-	fi
+	# dnsmasq 已加载正式名单策略；有界预解析只补充实际查询到的 IPv4。
+	ss_dns_warm_lists
 }
 
 get_action_chain() {
@@ -3428,6 +2849,9 @@ apply_nat_rules(){
 			udp_iptables -t mangle -I PREROUTING 1 -i br+ -p udp -j SHADOWSOCKS
 		fi
 	fi
+	if [ "$mangle" == "1" ] && [ "$UDP_RULE_FAILED" != "1" ] && ! save_udp_rules; then
+		UDP_RULE_FAILED=1
+	fi
 	if [ "$UDP_RULE_FAILED" == "1" ]; then
 		echo_date "UDP规则写入失败，已撤销本次UDP接管；TCP规则继续使用。"
 		clear_udp_rules
@@ -3792,6 +3216,7 @@ disable_ss(){
 }
 
 apply_ss(){
+	HY2_APPLY_PROFILE=""
 	# router is on boot
 	WAN_ACTION=`ps|grep /jffs/scripts/wan-start|grep -v grep`
 	# now stop first
@@ -3842,6 +3267,16 @@ apply_ss(){
 	# start
 	#echo_date ------------------------- 启动 【科学上网】 ----------------------------
 	detect
+	if [ "$ss_basic_type" = 4 ] && [ "$ss_basic_trojan_binary" = Hysteria2 ]; then
+		hy2_prepare_current_profile || close_in_five
+		HY2_APPLY_PROFILE=1
+		# 解析DNS和生成核心配置使用同一节点快照；解析器可修改本地server为IP。
+		ss_basic_server="$HY2_PROFILE_SERVER"
+		ss_basic_port="$HY2_PROFILE_PORT"
+		ss_basic_password="$HY2_PROFILE_PASSWORD"
+		ss_basic_trojan_sni="$HY2_PROFILE_SNI"
+		ss_basic_allowinsecure="$HY2_PROFILE_INSECURE"
+	fi
 	resolv_server_ip
 	load_module
 	create_ipset
@@ -3853,7 +3288,8 @@ apply_ss(){
 	[ -z "$WAN_ACTION" ] && [ "$ss_basic_type" = "4" -a "$ss_basic_trojan_binary" == "Trojan" ] && create_trojan_json
 	[ -z "$WAN_ACTION" ] && [ "$ss_basic_type" = "4" -a "$ss_basic_trojan_binary" == "Trojan-Go" ] && create_trojango_json
 	[ -z "$WAN_ACTION" ] && [ "$ss_basic_type" = "5" ] && create_naive_json
-	if [ -z "$WAN_ACTION" ] && [ "$ss_basic_type" = "4" -a "$ss_basic_trojan_binary" == "Hysteria2" ]; then
+	# HY2配置随当前节点变化；WAN重启也重建，不能复用上一节点生成的JSON。
+	if [ "$ss_basic_type" = "4" -a "$ss_basic_trojan_binary" == "Hysteria2" ]; then
 		create_hy2_json || close_in_five
 	fi
 	[ "$ss_basic_type" == "0" ] || [ "$ss_basic_type" == "1" ] && start_ss_redir
@@ -3878,6 +3314,7 @@ apply_ss(){
 	set_ss_trigger_job
 	# post-start
 	ss_post_start
+	HY2_APPLY_PROFILE=""
 	echo_date ------------------------ 【科学上网】 启动完毕 ------------------------
 }
 

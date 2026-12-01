@@ -17,6 +17,10 @@ function fixture(kind = 'Trojan') {
     removeAttribute(key) { delete this.attrs[key]; },
     focus() { this.focused = true; }
   };
+  for (const match of source.matchAll(/<input\b[^>]*>/gi)) {
+    const id = /\bid="([^"]+)"/.exec(match[0]);
+    if (id && /\btype="checkbox"/i.test(match[0])) E(id[1]).attrs.type = 'checkbox';
+  }
   const context = {
     E, db_ss: {}, console: { log() {} }, Number, Date, JSON,
     Base64: { encode, decode: text => Buffer.from(String(text || ''), 'base64').toString('utf8') },
@@ -39,6 +43,11 @@ function fixture(kind = 'Trojan') {
       },
       html(value) { E(id).innerHTML = value; return this; },
       fadeOut() { E(id).style.display = 'none'; return this; },
+      fadeIn() { E(id).style.display = ''; return this; },
+      text(value) { E(id).innerHTML = value; return this; },
+      prop(key, value) { E(id)[key] = value; return this; },
+      addClass() { return this; }, removeClass() { return this; },
+      find() { return this; }, remove() { return this; }, end() { return this; }, append() { return this; },
       css() { return this; }
     };
     return wrapper;
@@ -46,10 +55,12 @@ function fixture(kind = 'Trojan') {
   $.trim = text => String(text).trim();
   $.ajax = request => context.requests.push(request);
   $.param = data => new URLSearchParams(data).toString();
+  $.globalEval = script => vm.runInContext(script, context);
   context.$ = $;
   vm.createContext(context);
   vm.runInContext(scripts, context);
   // Capture the request at the boundary after every production save validation.
+  context.actualPushData = context.push_data;
   context.push_data = post => context.posts.push(post);
   context.node_global_max = 4;
   context.checkss = 7;
@@ -107,7 +118,7 @@ test('Non-HY2 saves ignore invalid hidden forms and preserve saved JSON and swit
 
 test('Corrupt saved HY2 JSON does not block a VLESS save', () => {
   const { context: c } = fixture('VLESS');
-  c.hy2GlobalLoadError = true;
+  c.hy2FormState('ss_basic_').loadError = true;
   c.db_ss.ss_basic_hy2_global_json = encode('{broken');
   c.save();
   assert.equal(c.posts.length, 1);
@@ -133,7 +144,8 @@ test('Valid HY2 save normalizes UDP off even without an onchange callback', () =
   assert.equal(c.posts.length, 1);
   assert.equal(c.posts[0].ss_basic_udp_sync, '0');
   assert.equal(c.posts[0].ss_basic_trojan_binary, 'Hysteria2');
-  assert(Object.hasOwn(c.posts[0], 'ss_basic_hy2_global_json'));
+  assert(Object.hasOwn(c.posts[0], 'ssconf_basic_hy2_json_1'));
+  assert(!Object.keys(c.posts[0]).some(key => key.startsWith('ss_basic_hy2_')));
   assert.equal(E('ss_basic_udp_sync').disabled, true);
   assert.equal(c.checkss, 10001);
   assert(E('ss_state2').innerHTML.includes('Waiting'));
@@ -328,6 +340,386 @@ test('Subscription groups remain available while unused load-balancer fields are
   const node=c.getAllConfigs()['1'];
   assert.equal(node.group,'Demo provider');
   for(const key of ['use_lb','lbmode','weight']) assert(!Object.hasOwn(node,key),key);
+});
+
+
+function installHy2Pair(c) {
+  Object.assign(c.db_ss, {
+    ssconf_basic_name_1: 'HY2 A', ssconf_basic_trojan_binary_1: 'Hysteria2',
+    ssconf_basic_server_1: 'a.example.com', ssconf_basic_port_1: '443',
+    ssconf_basic_password_1: encode('auth-A'), ssconf_basic_mode_1: '2',
+    ssconf_basic_hy2_json_1: encode(JSON.stringify({obfs:{type:'gecko',gecko:{password:'secret-A',minPacketSize:600,maxPacketSize:1100}},bandwidth:{up:'15 mbps',down:'60 mbps'}})),
+    ssconf_basic_hy2_cc_mode_1: 'brutal', ssconf_basic_hy2_fast_open_1: '1', ssconf_basic_hy2_lazy_1: '0',
+    ssconf_basic_hy2_json_2: encode(JSON.stringify({obfs:{type:'salamander',salamander:{password:'secret-B'}},congestion:{type:'bbr',bbrProfile:'aggressive'}})),
+    ssconf_basic_hy2_cc_mode_2: 'bbr', ssconf_basic_hy2_fast_open_2: '0', ssconf_basic_hy2_lazy_2: '1'
+  });
+}
+function postedJson(post, node) { return JSON.parse(Buffer.from(post['ssconf_basic_hy2_json_'+node], 'base64').toString('utf8')); }
+
+test('HY2 A/B selection loads each complete node form, including disabled switches and one-sided bandwidth', () => {
+  const {context:c,E}=fixture('Hysteria2'); installHy2Pair(c);
+  for(const [node,obfs,password,mode,fast,lazy] of [['1','gecko','secret-A','brutal','1','0'],['2','salamander','secret-B','bbr','0','1'],['1','gecko','secret-A','brutal','1','0']]) {
+    E('ssconf_basic_node').value=node; c.ss_node_sel();
+    assert.equal(E('ss_basic_hy2_obfs_type').value,obfs);
+    assert.equal(E('ss_basic_hy2_obfs_password').value,password);
+    assert.equal(E('ss_basic_hy2_cc_mode').value,mode);
+    assert.equal(E('ss_basic_hy2_fast_open').value,fast);
+    assert.equal(E('ss_basic_hy2_lazy').value,lazy);
+    assert.equal(E('ss_basic_hy2_gecko_min').value,node==='1'?600:'');
+    assert.equal(E('ss_basic_hy2_bbr_profile').value,node==='2'?'aggressive':'standard');
+  }
+  E('ss_basic_hy2_bandwidth_up_value').value='17'; E('ss_basic_hy2_bandwidth_down_value').value='';
+  c.save(); assert.equal(c.posts.length,1);
+  const post=c.posts[0]; assert.deepEqual(postedJson(post,1).bandwidth,{up:'17 mbps'});
+  assert(!Object.keys(post).some(key=>key.startsWith('ss_basic_hy2_') || /hy2_.*_2$/.test(key)));
+  c.cacheSavedNodeSettings(post);
+  E('ssconf_basic_node').value='2';c.ss_node_sel(); E('ssconf_basic_node').value='1';c.ss_node_sel();
+  assert.equal(E('ss_basic_hy2_bandwidth_up_value').value,'17');assert.equal(E('ss_basic_hy2_bandwidth_down_value').value,'');
+});
+
+test('Clearing obfs and selecting BBR standard saves explicit empty JSON and both switches zero', () => {
+  const {context:c,E}=fixture('Hysteria2'); installHy2Pair(c); c.db_ss.ssconf_basic_hy2_lazy_1='1'; c.ss_node_sel();
+  E('ss_basic_hy2_obfs_type').value='';E('ss_basic_hy2_cc_mode').value='bbr';E('ss_basic_hy2_bbr_profile').value='standard';
+  E('ss_basic_hy2_fast_open').value='0';E('ss_basic_hy2_lazy').value='0'; c.save();
+  const post=c.posts[0];assert.equal(post.ssconf_basic_hy2_json_1,'e30=');
+  assert.equal(post.ssconf_basic_hy2_cc_mode_1,'bbr');assert.equal(post.ssconf_basic_hy2_fast_open_1,'0');assert.equal(post.ssconf_basic_hy2_lazy_1,'0');
+  c.cacheSavedNodeSettings(post);c.loadHy2NodeForm('1');
+  assert.equal(E('ss_basic_hy2_obfs_type').value,'');assert.equal(E('ss_basic_hy2_obfs_password').value,'');
+  assert.equal(E('ss_basic_hy2_gecko_min').value,'');assert.equal(E('ss_basic_hy2_cc_mode').value,'bbr');
+  assert.equal(E('ss_basic_hy2_fast_open').value,'0');assert.equal(E('ss_basic_hy2_lazy').value,'0');
+});
+
+test('Switching away from corrupt HY2 clears parse state and old form values', () => {
+  const {context:c,E}=fixture('Hysteria2');installHy2Pair(c);c.db_ss.ssconf_basic_hy2_json_1=encode('{broken');
+  c.ss_node_sel();assert(c.hy2FormState('ss_basic_').loadError);c.save();assert.equal(c.posts.length,0);
+  E('ssconf_basic_node').value='2';c.ss_node_sel();assert.equal(c.hy2FormState('ss_basic_').loadError,false);
+  c.save();assert.equal(c.posts.length,1);
+  assert.equal(E('ss_basic_hy2_gecko_min').value,'');assert.equal(E('ss_basic_hy2_obfs_password').value,'secret-B');
+});
+
+test('Any independent HY2 field prevents legacy fallback while old nodes can preview shared values', () => {
+  const {context:c,E}=fixture('Hysteria2');
+  c.loadHy2NodeForm('1');assert.equal(E('ss_basic_hy2_bandwidth_up_value').value,'20');
+  c.db_ss.ssconf_basic_hy2_fast_open_1='0';c.loadHy2NodeForm('1');
+  assert.equal(E('ss_basic_hy2_fast_open').value,'0');assert.equal(E('ss_basic_hy2_bandwidth_up_value').value,'100');
+  c.db_ss.ssconf_basic_hy2_json_1='e30=';c.loadHy2NodeForm('1');assert.equal(E('ss_basic_hy2_cc_mode').value,'bbr');
+  c.db_ss.ssconf_basic_hy2_json_1='';c.loadHy2NodeForm('1');assert.equal(E('ss_basic_hy2_bandwidth_up_value').value,'100');
+  c.loadHy2NodeForm('', 'ss_node_table_');assert.equal(E('ss_node_table_hy2_bandwidth_up_value').value,'100');
+});
+
+test('HY2 dialog edit preserves all unsaved main fields and writes only its own node settings', () => {
+  const {context:c,E}=fixture('Hysteria2');installHy2Pair(c);c.ss_node_sel();
+  E('ss_basic_hy2_obfs_password').value='main-unsaved';E('ss_basic_hy2_bandwidth_up_value').value='33';
+  c.edit_conf_table({id:'dd_node_2'});
+  assert.equal(E('ss_node_table_hy2_obfs_password').value,'secret-B');assert.equal(E('ss_node_table_hy2_fast_open').value,'0');
+  assert.equal(E('ss_basic_hy2_obfs_password').value,'main-unsaved');assert.equal(E('ss_basic_hy2_bandwidth_up_value').value,'33');
+  E('ss_node_table_hy2_obfs_type').value='gecko';E('ss_node_table_hy2_obfs_password').value='dialog-secret';
+  E('ss_node_table_hy2_gecko_min').value='550';E('ss_node_table_hy2_gecko_max').value='1150';
+  E('ss_node_table_hy2_cc_mode').value='reno';E('ss_node_table_hy2_lazy').value='0';
+  c.edit_ss_node_conf('trojan');const writes=c.requests.filter(r=>r.url==='/applydb.cgi?p=ssconf_basic');assert.equal(writes.length,1);
+  const post=Object.fromEntries(new URLSearchParams(writes[0].data));
+  assert.deepEqual(postedJson(post,2),{obfs:{type:'gecko',gecko:{password:'dialog-secret',minPacketSize:550,maxPacketSize:1150}},congestion:{type:'reno'}});
+  assert.equal(post.ssconf_basic_hy2_fast_open_2,'0');assert.equal(post.ssconf_basic_hy2_lazy_2,'0');
+  assert(!Object.keys(post).some(key=>key.startsWith('ss_basic_hy2_') || /hy2_.*_1$/.test(key)));
+  assert.equal(E('ss_basic_hy2_obfs_password').value,'main-unsaved');assert.equal(E('ss_basic_hy2_bandwidth_up_value').value,'33');
+});
+
+test('New HY2 dialog starts with per-node defaults and saves all four fields', () => {
+  const {context:c,E}=fixture('Hysteria2');installHy2Pair(c);c.edit_conf_table({id:'dd_node_2'});c.Add_profile();c.tabclickhandler(4);c.trojan_change_off('Hysteria2');
+  assert.equal(E('ss_node_table_hy2_obfs_type').value,'');assert.equal(E('ss_node_table_hy2_obfs_password').value,'');
+  assert.equal(E('ss_node_table_hy2_bbr_profile').value,'standard');assert.equal(E('ss_node_table_hy2_cc_mode').value,'brutal');
+  assert.equal(E('ss_node_table_hy2_bandwidth_up_value').value,'100');assert.equal(E('ss_node_table_hy2_bandwidth_down_value').value,'200');
+  E('ss_node_table_name').value='New HY2';E('ss_node_table_server').value='new.example.com';E('ss_node_table_port').value='443';E('ss_node_table_password').value='new-auth';
+  c.add_ss_node_conf('trojan');const writes=c.requests.filter(r=>r.url==='/applydb.cgi?p=ssconf_basic');assert.equal(writes.length,1);
+  const post=Object.fromEntries(new URLSearchParams(writes[0].data));assert.deepEqual(postedJson(post,5),{bandwidth:{up:'100 mbps',down:'200 mbps'}});
+  assert.equal(post.ssconf_basic_hy2_cc_mode_5,'brutal');assert.equal(post.ssconf_basic_hy2_fast_open_5,'1');assert.equal(post.ssconf_basic_hy2_lazy_5,'1');
+});
+
+test('Invalid new HY2 dialog rejects before consuming a node ID or posting', () => {
+  const {context:c,E}=fixture('Hysteria2');c.Add_profile();c.tabclickhandler(4);c.trojan_change_off('Hysteria2');
+  const count=c.node_global_max,requests=c.requests.length;c.add_ss_node_conf('trojan');assert.equal(c.node_global_max,count);assert.equal(c.requests.length,requests);
+  assert(c.alerts[0].includes('服务器地址和认证密码'));
+});
+
+test('Unsaved protocol changes preserve HY2 fields, saved conversion and deletion clear node keys', () => {
+  const {context:c,E}=fixture('Hysteria2');installHy2Pair(c);c.ss_node_sel();
+  E('ss_basic_hy2_obfs_password').value='keep-unsaved';E('ss_basic_trojan_binary').value='Trojan';c.verifyFields();
+  E('ss_basic_trojan_binary').value='Hysteria2';c.verifyFields();assert.equal(E('ss_basic_hy2_obfs_password').value,'keep-unsaved');
+  E('ss_basic_trojan_binary').value='Trojan';c.save();
+  for(const field of c.HY2_NODE_FIELDS) assert.equal(c.posts[0]['ssconf_basic_'+field+'_1'],'');
+  assert(!Object.keys(c.posts[0]).some(key=>/hy2_.*_2$/.test(key)));
+  c.edit_conf_table({id:'dd_node_2'});c.trojan_change_off('Trojan');c.edit_ss_node_conf('trojan');
+  let post=Object.fromEntries(new URLSearchParams(c.requests.find(r=>r.url==='/applydb.cgi?p=ssconf_basic').data));
+  for(const field of c.HY2_NODE_FIELDS) assert.equal(post['ssconf_basic_'+field+'_2'],'');
+  c.remove_conf_table({id:'td_node_2'});post=Object.fromEntries(new URLSearchParams(c.requests.find(r=>r.url.includes('use_rm=1')).data));
+  for(const field of c.HY2_NODE_FIELDS) assert.equal(post['ssconf_basic_'+field+'_2'],'');
+});
+
+test('Node list exposes per-node HY2 settings without creating a legacy index-zero list entry', () => {
+  const {context:c}=fixture('Hysteria2');installHy2Pair(c);
+  c.db_ss.ssconf_basic_hy2_json_0='e30=';c.db_ss.ssconf_basic_name_0='Legacy snapshot';
+  const confs=c.getAllConfigs();assert(!Object.hasOwn(confs,'0'));
+  for(const field of c.HY2_NODE_FIELDS)assert.equal(confs['2'][field],c.db_ss['ssconf_basic_'+field+'_2']);
+});
+
+test('Applying a HY2 node from its list loads its settings before scheduled save', () => {
+  const {context:c,E}=fixture('Hysteria2');installHy2Pair(c);c.ss_node_sel();
+  E('ss_basic_hy2_obfs_password').value='wrong-node-A';c.apply_this_ss_node({id:'apply_ss_node_2'});
+  assert.equal(E('ssconf_basic_node').value,'2');assert.equal(E('ss_basic_hy2_obfs_password').value,'secret-B');
+  assert(c.timers.includes('save();'));
+});
+
+
+test('Real main save success deletes cleared protocol markers and permits repeated HY2 saves and switching', () => {
+  const {context:c,E}=fixture('Hysteria2');installHy2Pair(c);c.ss_node_sel();
+  c.push_data=c.actualPushData;c.showSSLoadingBar=()=>{};
+  E('ss_basic_hy2_bandwidth_up_value').value='29';c.save();
+  let requests=c.requests.filter(r=>r.url==='/applydb.cgi?p=ss');assert.equal(requests.length,1);
+  requests[0].success('ok');assert.equal(c.is_hy2_node(),true);
+  for(const field of ['rss_protocol','koolgame_udp','naive_protocol','v2ray_use_json'])assert(!Object.hasOwn(c.db_ss,'ssconf_basic_'+field+'_1'),field);
+  E('ss_basic_hy2_bandwidth_up_value').value='31';c.save();
+  requests=c.requests.filter(r=>r.url==='/applydb.cgi?p=ss');assert.equal(requests.length,2);requests[1].success('ok');
+  assert.equal(postedJson(Object.fromEntries(new URLSearchParams(requests[1].data)),1).bandwidth.up,'31 mbps');
+  E('ssconf_basic_node').value='2';c.ss_node_sel();E('ssconf_basic_node').value='1';c.ss_node_sel();
+  assert.equal(c.is_hy2_node(),true);assert.equal(E('ss_basic_hy2_bandwidth_up_value').value,'31');
+  E('ss_basic_trojan_binary').value='Trojan';c.save();requests=c.requests.filter(r=>r.url==='/applydb.cgi?p=ss');requests[2].success('ok');
+  for(const field of c.HY2_NODE_FIELDS)assert(!Object.hasOwn(c.db_ss,'ssconf_basic_'+field+'_1'));
+});
+
+test('Explicit non-HY2 type does not inherit legacy shared settings through a stale protocol field', () => {
+  const {context:c,E}=fixture('Hysteria2');c.db_ss.ssconf_basic_type_1='3';c.loadHy2NodeForm('1');
+  assert.equal(E('ss_basic_hy2_bandwidth_up_value').value,'100');
+  c.db_ss.ssconf_basic_type_1='4';c.loadHy2NodeForm('1');assert.equal(E('ss_basic_hy2_bandwidth_up_value').value,'20');
+});
+
+test('Legacy current HY2 without a valid selected node uses index zero without creating a list name', () => {
+  const {context:c,E}=fixture('Hysteria2');c.db_ss.ss_basic_type='4';c.db_ss.ss_basic_trojan_binary='Hysteria2';c.db_ss.ssconf_basic_node='0';E('ssconf_basic_node').value='';
+  c.loadHy2GlobalForm();assert.equal(E('ss_basic_hy2_bandwidth_up_value').value,'20');c.save();
+  assert.equal(c.posts.length,1);assert.equal(c.posts[0].ssconf_basic_node || c.db_ss.ssconf_basic_node,'0');assert.equal(c.posts[0].ssconf_basic_type_0,'4');
+  assert.equal(postedJson(c.posts[0],0).bandwidth.up,'20 mbps');assert(!Object.hasOwn(c.posts[0],'ssconf_basic_name_0'));
+});
+
+
+test('Confirmed dialog save and list refresh keep the current main form draft', () => {
+  const {context:c,E}=fixture('Hysteria2');installHy2Pair(c);c.ss_node_sel();
+  E('ss_basic_hy2_obfs_password').value='draft-secret';E('ss_basic_hy2_bandwidth_up_value').value='47';E('ss_basic_server').value='draft.example.com';
+  c.edit_conf_table({id:'dd_node_2'});E('ss_node_table_hy2_cc_mode').value='reno';c.edit_ss_node_conf('trojan');
+  const write=c.requests.find(r=>r.url==='/applydb.cgi?p=ssconf_basic');write.success('ok');
+  const read=c.requests.filter(r=>r.url==='/dbconf?p=ss').pop();assert(read);
+  read.success('db_ss = '+JSON.stringify(c.db_ss)+';');
+  assert.equal(E('ssconf_basic_node').value,'1');assert.equal(E('ss_basic_hy2_obfs_password').value,'draft-secret');
+  assert.equal(E('ss_basic_hy2_bandwidth_up_value').value,'47');assert.equal(E('ss_basic_server').value,'draft.example.com');
+  assert.equal(c.db_ss.ssconf_basic_hy2_cc_mode_2,'reno');
+});
+
+
+function finishDialogSave(c) {
+  const write=c.requests.filter(r=>r.url==='/applydb.cgi?p=ssconf_basic').pop();assert(write);write.success('ok');
+  const read=c.requests.filter(r=>r.url==='/dbconf?p=ss').pop();assert(read);read.success('db_ss = '+JSON.stringify(c.db_ss)+';');
+}
+
+test('Editing the current node updates clean main fields and the next main save cannot roll them back', () => {
+  const {context:c,E}=fixture('Hysteria2');installHy2Pair(c);c.ss_node_sel();
+  c.edit_conf_table({id:'dd_node_1'});E('ss_node_table_hy2_bandwidth_up_value').value='99';E('ss_node_table_hy2_fast_open').value='0';
+  E('ss_node_table_server').value='changed.example.com';c.edit_ss_node_conf('trojan');finishDialogSave(c);
+  assert.equal(E('ss_basic_hy2_bandwidth_up_value').value,'99');assert.equal(E('ss_basic_hy2_fast_open').value,'0');
+  assert.equal(E('ss_basic_server').value,'changed.example.com');
+  c.save();const post=c.posts[0];
+  assert(!Object.hasOwn(post,'ssconf_basic_hy2_json_1'));assert(!Object.hasOwn(post,'ssconf_basic_hy2_fast_open_1'));
+  assert(!Object.hasOwn(post,'ssconf_basic_server_1'));
+});
+
+test('Same-node dialog save preserves dirty main fields while merging untouched HY2 and endpoint fields', () => {
+  const {context:c,E}=fixture('Hysteria2');installHy2Pair(c);c.ss_node_sel();
+  E('ss_basic_hy2_bandwidth_up_value').value='47';E('ss_basic_trojan_sni').value='draft-sni.example.com';
+  c.edit_conf_table({id:'dd_node_1'});E('ss_node_table_hy2_bandwidth_up_value').value='99';E('ss_node_table_hy2_bandwidth_down_value').value='88';
+  E('ss_node_table_hy2_fast_open').value='0';E('ss_node_table_trojan_sni').value='dialog-sni.example.com';E('ss_node_table_server').value='saved.example.com';
+  c.edit_ss_node_conf('trojan');finishDialogSave(c);
+  assert.equal(E('ss_basic_hy2_bandwidth_up_value').value,'47');assert.equal(E('ss_basic_trojan_sni').value,'draft-sni.example.com');
+  assert.equal(E('ss_basic_hy2_bandwidth_down_value').value,'88');assert.equal(E('ss_basic_hy2_fast_open').value,'0');assert.equal(E('ss_basic_server').value,'saved.example.com');
+  c.save();assert.deepEqual(postedJson(c.posts[0],1).bandwidth,{up:'47 mbps',down:'88 mbps'});
+  assert.equal(c.posts[0].ssconf_basic_trojan_sni_1,'draft-sni.example.com');assert(!Object.hasOwn(c.posts[0],'ssconf_basic_hy2_fast_open_1'));
+});
+
+test('Confirmed main saves advance the baseline without absorbing edits typed during the pending request', () => {
+  const {context:c,E}=fixture('Hysteria2');installHy2Pair(c);c.ss_node_sel();c.push_data=c.actualPushData;c.showSSLoadingBar=()=>{};
+  E('ss_basic_hy2_bandwidth_up_value').value='40';c.save();const save=c.requests.filter(r=>r.url==='/applydb.cgi?p=ss').pop();
+  E('ss_basic_hy2_bandwidth_down_value').value='77';save.success('ok');
+  c.edit_conf_table({id:'dd_node_1'});E('ss_node_table_hy2_bandwidth_up_value').value='55';E('ss_node_table_hy2_bandwidth_down_value').value='90';
+  c.edit_ss_node_conf('trojan');finishDialogSave(c);
+  assert.equal(E('ss_basic_hy2_bandwidth_up_value').value,'55');assert.equal(E('ss_basic_hy2_bandwidth_down_value').value,'77');
+});
+
+test('Full initialization preserves legacy index-zero endpoints and HY2 settings alongside ordinary nodes', () => {
+  const {context:c,E}=fixture('Hysteria2');installHy2Pair(c);
+  Object.assign(c.db_ss,{ssconf_basic_node:'0',ss_basic_type:'4',ss_basic_trojan_binary:'Hysteria2',ss_basic_server:'old.example.com',ss_basic_port:'8443',ss_basic_password:encode('old-auth'),ssconf_basic_hy2_json_0:encode('{"bandwidth":{"up":"7 mbps","down":"11 mbps"}}'),ssconf_basic_hy2_cc_mode_0:'brutal',ssconf_basic_hy2_fast_open_0:'0',ssconf_basic_hy2_lazy_0:'0'});
+  for(const name of ['mount_node_dialog','show_menu','update_ssh_bypass_form','toggle_func','version_show','hook_event','detect','refresh_udp_runtime'])c[name]=()=>{};
+  c.menu_hook=()=>{};c.init();
+  assert.equal(E('ssconf_basic_node').value,'0');assert.equal(E('ss_basic_trojan_binary').value,'Hysteria2');assert.equal(c.is_hy2_node(),true);
+  assert.equal(E('ss_basic_server').value,'old.example.com');assert.equal(E('ss_basic_port').value,'8443');assert.equal(E('ss_basic_password').value,'old-auth');
+  assert.equal(E('ss_basic_hy2_bandwidth_up_value').value,'7');assert.equal(E('ss_basic_hy2_fast_open').value,'0');
+  assert.equal(E('trojan_binary_basic_tr').style.display,'');assert.equal(E('trojan_sni_basic_tr').style.display,'');assert.equal(E('ss_v2ray_plugin').style.display,'none');assert.equal(c.is_ss_node(),false);
+  assert(!Object.hasOwn(c.getAllConfigs(),'0'));
+  E('ssconf_basic_node').value='2';c.ss_node_sel();E('ssconf_basic_node').value='0';c.ss_node_sel();
+  assert.equal(E('ss_basic_server').value,'old.example.com');assert.equal(E('ss_basic_hy2_bandwidth_up_value').value,'7');
+  c.save();assert.equal(c.posts.length,1);assert(!Object.hasOwn(c.posts[0],'ssconf_basic_name_0'));
+});
+
+test('Invalid zero selection cannot manufacture a normal node and a real legacy snapshot caches updated endpoints', () => {
+  const {context:c,E}=fixture('Trojan');E('ssconf_basic_node').value='0';c.save();assert.equal(c.posts.length,0);
+  Object.assign(c.db_ss,{ssconf_basic_node:'0',ss_basic_type:'4',ss_basic_trojan_binary:'Hysteria2',ss_basic_server:'old.example.com',ss_basic_password:encode('auth'),ss_basic_port:'443'});
+  c.loadAllConfigs();E('ss_basic_server').value='new.example.com';c.push_data=c.actualPushData;c.showSSLoadingBar=()=>{};c.save();
+  const save=c.requests.filter(r=>r.url==='/applydb.cgi?p=ss').pop();assert(save);save.success('ok');
+  E('ssconf_basic_node').value='2';c.ss_node_sel();E('ssconf_basic_node').value='0';c.ss_node_sel();assert.equal(E('ss_basic_server').value,'new.example.com');
+});
+
+
+test('Explicit HY2 saves and protocol conversion clear only their target migration journal even when not cached', () => {
+  const {context:c,E}=fixture('Hysteria2');installHy2Pair(c);c.ss_node_sel();c.db_ss.ssconf_basic_hy2_migrate_pending_2='keep-B';
+  E('ss_basic_hy2_bandwidth_up_value').value='40';c.save();assert.equal(c.posts[0].ssconf_basic_hy2_migrate_pending_1,'');
+  assert(!Object.hasOwn(c.posts[0],'ssconf_basic_hy2_migrate_pending_2'));
+  E('ss_basic_trojan_binary').value='Trojan';c.save();assert.equal(c.posts[1].ssconf_basic_hy2_migrate_pending_1,'');
+  c.edit_conf_table({id:'dd_node_2'});c.edit_ss_node_conf('trojan');
+  let post=Object.fromEntries(new URLSearchParams(c.requests.find(r=>r.url==='/applydb.cgi?p=ssconf_basic').data));assert.equal(post.ssconf_basic_hy2_migrate_pending_2,'');
+  c.remove_conf_table({id:'td_node_2'});post=Object.fromEntries(new URLSearchParams(c.requests.find(r=>r.url.includes('use_rm=1')).data));assert.equal(post.ssconf_basic_hy2_migrate_pending_2,'');
+  assert(!c.HY2_NODE_FIELDS.includes('hy2_migrate_pending'));
+});
+
+
+function installVlessPair(c) {
+  Object.assign(c.db_ss, {
+    ssconf_basic_name_1:'VLESS A', ssconf_basic_mode_1:'2', ssconf_basic_server_1:'original.example.com',
+    ssconf_basic_port_1:'443', ssconf_basic_v2ray_protocol_1:'vless', ssconf_basic_v2ray_network_1:'tcp',
+    ssconf_basic_v2ray_uuid_1:'22222222-2222-2222-2222-222222222222',
+    ssconf_basic_v2ray_headtype_tcp_1:'http', ssconf_basic_v2ray_network_host_1:'header.example.com',
+    ssconf_basic_v2ray_network_path_1:'/original', ssconf_basic_v2ray_network_security_1:'tls',
+    ssconf_basic_name_3:'VLESS B', ssconf_basic_v2ray_network_3:'tcp', ssconf_basic_v2ray_network_security_3:'tls'
+  });
+}
+const vmessImport = {add:'imported.example.com',port:'8443',id:'11111111-1111-1111-1111-111111111111',
+  aid:'0',net:'ws',type:'none',host:'websocket.example.com',sni:'tls.example.com',path:'/ws',tls:'tls'};
+const vmessLink = data => 'vmess://' + encode(JSON.stringify(data || vmessImport));
+const lastNodePost = c => Object.fromEntries(new URLSearchParams(c.requests.filter(r=>r.url==='/applydb.cgi?p=ssconf_basic').pop().data));
+
+test('Opening and saving TCP HTTP preserves loaded Host and transport drafts', () => {
+  const {context:c,E}=fixture('VLESS');installVlessPair(c);c.ss_node_sel();
+  c.edit_conf_table({id:'dd_node_1'});
+  assert.equal(E('ss_node_table_v2ray_network_host').value,'header.example.com');
+  c.flow_change_off('grpc');c.flow_change_off('tcp');
+  c.edit_ss_node_conf('v2ray');const post=lastNodePost(c);
+  assert.equal(post.ssconf_basic_v2ray_network_host_1,'header.example.com');
+  assert.equal(post.ssconf_basic_v2ray_network_path_1,'/original');
+});
+
+test('Cancelled editor JSON cannot contaminate another node and unchecked stale text is ignored', () => {
+  const {context:c,E}=fixture('VLESS');installVlessPair(c);
+  c.edit_conf_table({id:'dd_node_1'});E('ss_node_table_v2ray_use_json').checked=true;
+  E('ss_node_table_v2ray_json').value=vmessLink();c.cancel_add_rule();
+  assert.equal(E('ss_node_table_v2ray_json').value,'');c.edit_conf_table({id:'dd_node_3'});
+  assert.equal(E('ss_node_table_v2ray_json').value,'');assert.equal(E('ss_node_table_v2ray_use_json').checked,false);
+  E('ss_node_table_v2ray_json').value=vmessLink();c.edit_ss_node_conf('v2ray');const post=lastNodePost(c);
+  assert.equal(post.ssconf_basic_server_3,'vless.example.com');assert.equal(post.ssconf_basic_v2ray_protocol_3,'vless');
+  assert.equal(post.ssconf_basic_v2ray_json_3,'');
+});
+
+test('VMess main save persists matching active and node fields, normalizes form only on success and survives reselection', () => {
+  const {context:c,E}=fixture('VLESS');installVlessPair(c);c.ss_node_sel();
+  E('ss_basic_v2ray_use_json').checked=true;E('ss_basic_v2ray_json').value=vmessLink();
+  c.push_data=c.actualPushData;c.showSSLoadingBar=()=>{};c.save();
+  const request=c.requests.filter(r=>r.url==='/applydb.cgi?p=ss').pop();assert(request);
+  const post=Object.fromEntries(new URLSearchParams(request.data));
+  for(const [key,value] of Object.entries({server:'imported.example.com',port:'8443',v2ray_protocol:'vmess',v2ray_network:'ws',v2ray_uuid:vmessImport.id,v2ray_network_host:vmessImport.host,v2ray_network_tlshost:vmessImport.sni})) {
+    assert.equal(post['ss_basic_'+key],value);assert.equal(post['ssconf_basic_'+key+'_1'],value);
+  }
+  assert.equal(post.ss_basic_v2ray_use_json,'0');assert.equal(post.ssconf_basic_v2ray_use_json_1 || c.db_ss.ssconf_basic_v2ray_use_json_1,'0');
+  assert.equal(E('ss_basic_server').value,'original.example.com');request.success('ok');
+  assert.equal(E('ss_basic_server').value,'imported.example.com');assert.equal(E('ss_basic_v2ray_use_json').checked,false);
+  assert.equal(E('ss_basic_v2ray_json').value,'');
+  E('ssconf_basic_node').value='3';c.ss_node_sel();E('ssconf_basic_node').value='1';c.ss_node_sel();
+  assert.equal(E('ss_basic_server').value,'imported.example.com');assert.equal(E('ss_basic_v2ray_network').value,'ws');
+});
+
+test('Adding and editing VMess use the same import without changing the other form', () => {
+  for(const action of ['add','edit']) {
+    const {context:c,E}=fixture('VLESS');installVlessPair(c);c.ss_node_sel();
+    if(action==='edit')c.edit_conf_table({id:'dd_node_3'});
+    E('ss_node_table_name').value='Imported';E('ss_node_table_v2ray_use_json').checked=true;E('ss_node_table_v2ray_json').value=vmessLink();
+    c[action==='add'?'add_ss_node_conf':'edit_ss_node_conf']('v2ray');const post=lastNodePost(c),id=action==='add'?5:3;
+    assert.equal(post['ssconf_basic_server_'+id],vmessImport.add);assert.equal(post['ssconf_basic_v2ray_use_json_'+id],'0');
+    assert.equal(post['ssconf_basic_v2ray_network_tlshost_'+id],vmessImport.sni);
+    assert.equal(E('ss_basic_server').value,'original.example.com');
+  }
+});
+
+test('Malformed single-node inputs reject every entry without requests, node allocation or draft changes', () => {
+  const invalid=['vmess://%%%','vmess://'+encode('{broken'),vmessLink({...vmessImport,port:'70000'}),vmessLink({...vmessImport,id:'bad'}),vmessLink({...vmessImport,add:''}),'{}','{invalid'];
+  for(const action of ['main','add','edit'])for(const text of invalid) {
+    const {context:c,E}=fixture('VLESS');installVlessPair(c);c.ss_node_sel();
+    if(action==='edit')c.edit_conf_table({id:'dd_node_3'});
+    const prefix=action==='main'?'ss_basic_':'ss_node_table_';
+    E(prefix+'v2ray_use_json').checked=true;E(prefix+'v2ray_json').value=text;E('ss_node_table_name').value='Draft';
+    const before=JSON.stringify(c.db_ss),max=c.node_global_max,server=E('ss_basic_server').value;
+    c[action==='main'?'save':action==='add'?'add_ss_node_conf':'edit_ss_node_conf']('v2ray');
+    assert.equal(c.posts.length,0,action+': '+text);assert.equal(c.requests.filter(r=>r.url.includes('applydb')).length,0,action+': '+text);assert.equal(c.node_global_max,max);
+    assert.equal(JSON.stringify(c.db_ss),before);assert.equal(E('ss_basic_server').value,server);assert.equal(E(prefix+'v2ray_json').value,text);
+    assert.equal(c.checkss,7);assert(c.alerts[0].includes('未保存'));
+  }
+});
+
+test('Legacy h2/kcp and VMess REALITY reject all generated-config entries while custom JSON remains available', () => {
+  for(const action of ['main','add','edit'])for(const fields of [{v2ray_network:'h2'}, {v2ray_network:'kcp'}, {v2ray_protocol:'vmess',v2ray_network_security:'reality'}]) {
+    const {context:c,E}=fixture('VLESS');installVlessPair(c);c.ss_node_sel();if(action==='edit')c.edit_conf_table({id:'dd_node_3'});
+    const prefix=action==='main'?'ss_basic_':'ss_node_table_';E('ss_node_table_name').value='Legacy';
+    for(const [key,value]of Object.entries(fields))E(prefix+key).value=value;
+    c[action==='main'?'save':action==='add'?'add_ss_node_conf':'edit_ss_node_conf']('v2ray');
+    assert.equal(c.posts.length,0);assert.equal(c.requests.filter(r=>r.url.includes('applydb')).length,0);assert.equal(c.node_global_max,4);assert(c.alerts[0]);
+    for(const [key,value]of Object.entries(fields))assert.equal(E(prefix+key).value,value);
+    E(prefix+'v2ray_use_json').checked=true;E(prefix+'v2ray_json').value='{"outbounds":[{"protocol":"freedom"}]}';
+    c[action==='main'?'save':action==='add'?'add_ss_node_conf':'edit_ss_node_conf']('v2ray');
+    const post=action==='main'?c.posts[0]:lastNodePost(c);assert(post);
+    const key='ssconf_basic_v2ray_json_'+(action==='main'?1:action==='edit'?3:5);
+    assert.deepEqual(JSON.parse(Buffer.from(post[key],'base64').toString()),{outbounds:[{protocol:'freedom'}]});
+  }
+  for(const fields of [{net:'h2'}, {net:'kcp'}, {tls:'reality'}]) {
+    const {context:c,E}=fixture('VLESS');installVlessPair(c);c.ss_node_sel();E('ss_basic_v2ray_use_json').checked=true;
+    E('ss_basic_v2ray_json').value=vmessLink({...vmessImport,...fields});c.save();assert.equal(c.posts.length,0);assert(c.alerts[0]);
+  }
+});
+
+test('REALITY availability tracks the selected protocol without silently rewriting legacy values', () => {
+  const {context:c,E}=fixture('VLESS');installVlessPair(c);
+  for(const prefix of ['ss_basic_','ss_node_table_']) {
+    E(prefix+'v2ray_network_security').options=[{value:'none'},{value:'tls'},{value:'reality'}];
+    E(prefix+'v2ray_network_security').value='reality';E(prefix+'v2ray_protocol').value='vmess';c.updateXrayCapabilities(prefix);
+    assert.equal(E(prefix+'v2ray_network_security').options[2].disabled,true);assert.equal(E(prefix+'v2ray_network_security').value,'reality');
+    E(prefix+'v2ray_protocol').value='vless';c.updateXrayCapabilities(prefix);assert.equal(E(prefix+'v2ray_network_security').options[2].disabled,false);
+  }
+});
+
+test('Fragment rejects non-TLS generated configurations and is accepted with TLS', () => {
+  for(const security of ['none','reality','tls']) {
+    const {context:c,E}=fixture('VLESS');installVlessPair(c);c.ss_node_sel();E('ss_basic_fragment').checked=true;E('ss_basic_v2ray_network_security').value=security;c.save();
+    assert.equal(c.posts.length,security==='tls'?1:0);if(security==='tls')assert.equal(c.posts[0].ss_basic_fragment,'1');
+  }
+});
+
+test('Rule updates cannot advance the node baseline or erase an unsaved main draft after editor save', () => {
+  const {context:c,E}=fixture('VLESS');installVlessPair(c);c.ss_node_sel();
+  E('ss_basic_server').value='unsaved-main.example.com';c.push_data=c.actualPushData;c.showSSLoadingBar=()=>{};
+  c.updatelist('all');const request=c.requests.filter(r=>r.url==='/applydb.cgi?p=ss').pop();request.success('ok');
+  assert.equal(c.mainNodeBaseline.values.ss_basic_server,'original.example.com');
+  c.edit_conf_table({id:'dd_node_1'});c.edit_ss_node_conf('v2ray');finishDialogSave(c);
+  assert.equal(E('ss_basic_server').value,'unsaved-main.example.com');
+});
+
+test('Package version and offline-upgrade guidance never request an upstream package or version', () => {
+  const {context:c,E}=fixture('Trojan');c.db_ss.ss_basic_version_local='5.3.5';c.version_show();
+  assert.equal(c.requests.length,0);assert.equal(E('ss_local_version_label').textContent,'当前版本：5.3.5');
+  assert(source.includes('id="ss_offline_upgrade"'));assert(source.includes('使用离线安装升级'));
+  assert(!source.includes('380_armv5_packge/config.json.js'));
+  const menu=fs.readFileSync('shadowsocks/res/ss-menu.js','utf8');
+  const hint=menu.slice(menu.indexOf('} else if (itemNum == 12) {'),menu.indexOf('} else if (itemNum == 13) {'));
+  assert(hint.includes('软件中心的离线安装'));assert(!hint.includes('curl '));assert(!hint.includes('https://'));
 });
 
 console.log(JSON.stringify({ completeSaveRegressions: passed }));

@@ -6,6 +6,7 @@
 eval `dbus export ss`
 alias echo_date='echo 【$(TZ=UTC-8 date -R +%Y年%m月%d日\ %X)】:'
 . /tmp/shadowsocks/scripts/ss_migrate.sh
+. /tmp/shadowsocks/scripts/ss_hy2.sh
 mkdir -p /koolshare/ss
 mkdir -p /tmp/ss_backup
 
@@ -90,7 +91,8 @@ for binary in $LEGACY_BIN; do
 	done
 done
 # 精确清理退役设置，保留旧负载均衡端口和节点身份供启动保护使用。
-ss_remove_retired_settings
+ss_remove_retired_settings || exit 1
+ss_remove_retired_subscription_jobs
 
 if [ -n "`ls /koolshare/ss/postscripts/P*.sh 2>/dev/null`" ];then
 	echo_date 备份触发脚本!
@@ -193,12 +195,11 @@ dbus remove ss_basic_hy2_log_level >/dev/null 2>&1
 dbus remove ss_runtime_hy2_udp_unsupported >/dev/null 2>&1
 dbus remove ss_runtime_hy2_server_udp >/dev/null 2>&1
 rm -f /tmp/hysteria.log >/dev/null 2>&1
-# 旧版本生成器固定写入 true；升级后延续原行为，避免新增开关改变已验证配置。
-[ -z "$ss_basic_hy2_fast_open" ] && dbus set ss_basic_hy2_fast_open=1
-[ -z "$ss_basic_hy2_lazy" ] && dbus set ss_basic_hy2_lazy=1
-# BBR standard 会按官方默认省略 congestion/bandwidth，需要独立模式键才能与新的 Brutal 默认区分。
-# 旧的非空 JSON 由页面和生成器按 bandwidth/congestion 推断，不在安装阶段覆盖用户配置。
-[ -z "$ss_basic_hy2_cc_mode" ] && [ -z "$ss_basic_hy2_global_json" ] && dbus set ss_basic_hy2_cc_mode=brutal
+# 新二进制和独立 base64_decode 已就位，再把旧共享设定迁移到各 HY2 节点。
+if ! ss_hy2_migrate_legacy; then
+	echo_date "Hysteria2 节点设定迁移失败，旧配置已保留，请检查配置后重试。"
+	# 不阻断其它协议；当前HY2将在应用阶段按节点校验并拒绝不合法设定。
+fi
 [ -z "$ss_acl_default_mode" ] && [ -n "$ss_basic_mode" ] && dbus set ss_acl_default_mode="$ss_basic_mode"
 [ -z "$ss_acl_default_mode" ] && [ -z "$ss_basic_mode" ] && dbus set ss_acl_default_mode=1
 [ -z "$ss_acl_default_port" ] && dbus set ss_acl_default_port=all

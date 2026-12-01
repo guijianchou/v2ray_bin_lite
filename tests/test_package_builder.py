@@ -74,6 +74,29 @@ class PackageContractTests(unittest.TestCase):
             builder.binaries(sync=True)
         self.assertEqual(destination.read_bytes(), self.binary)
 
+    def test_anytls_verified_overlay_survives_sync_and_requires_provenance(self):
+        (builder.PACKAGE / "ss/binaries.list").write_text("anytls\n")
+        (builder.PACKAGE / "bin/hysteria").unlink()
+        destination = builder.PACKAGE / "bin/anytls"
+        destination.write_bytes(self.binary)
+        overlay = self.root / "tools/anytls/main.go"
+        overlay.parent.mkdir(parents=True)
+        overlay.write_text("verified TLS overlay")
+        lock = {"version": "v0.0.13-merlin.1", "binary_sha256": hashlib.sha256(self.binary).hexdigest(),
+                "overlays": {"tools/anytls/main.go": hashlib.sha256(overlay.read_bytes()).hexdigest()}}
+        (overlay.parent / "build-lock.json").write_text(json.dumps(lock))
+        (builder.SOURCE / "shadowsocks/bin/anytls").write_bytes(self.binary + b"insecure upstream")
+        rows = builder.binaries(sync=True)["binaries"]
+        self.assertEqual(destination.read_bytes(), self.binary)
+        self.assertEqual(rows[0]["provenance"], lock)
+        overlay.write_text("unbuilt change")
+        with self.assertRaisesRegex(ValueError, "overlay changed"):
+            builder.binaries(sync=True)
+        overlay.write_text("verified TLS overlay")
+        destination.write_bytes(self.binary + b"unexpected")
+        with self.assertRaisesRegex(ValueError, "missing or stale"):
+            builder.binaries(sync=True)
+
     def test_corrupt_source_is_rejected_before_copy(self):
         self.source.write_bytes(self.binary + b"corrupted")
         with self.assertRaisesRegex(ValueError, "Source checksum mismatch"):

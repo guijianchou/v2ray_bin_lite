@@ -35,7 +35,7 @@ STARTUP = (
     "detect", "resolv_server_ip", "load_module", "create_ipset",
     "create_dnsmasq_conf", "create_ss_json", "create_v2ray_json",
     "create_ss2022_json", "create_trojan_json", "create_trojango_json",
-    "create_naive_json", "create_hy2_json", "start_ss_redir",
+    "create_naive_json", "create_hy2_json", "hy2_prepare_current_profile", "start_ss_redir",
     "start_xray_core", "start_trojango", "start_naiveproxy", "start_hy2",
     "start_anytls", "start_dns", "mount_dnsmasq_now", "load_nat",
     "auto_start", "write_cron_job", "set_ss_reboot_job",

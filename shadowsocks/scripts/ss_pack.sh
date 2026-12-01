@@ -32,7 +32,7 @@ copy_plugin_scripts(){
 	for script in /koolshare/scripts/ss_*; do
 		[ -f "$script" ] || continue
 		case "${script##*/}" in
-			ss_install.sh|ss_fix_conf.sh|ss_lb_config.sh|ss_udp_status.sh) continue ;;
+			ss_install.sh|ss_fix_conf.sh|ss_lb_config.sh|ss_udp_status.sh|ss_online_update.sh) continue ;;
 		esac
 		cp "$script" "$TARGET_FOLDER/scripts/" || return 1
 	done

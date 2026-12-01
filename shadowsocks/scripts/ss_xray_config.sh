@@ -17,3 +17,99 @@ ss_xray_is_retired_aggregate(){
 			 else false end))
 	' >/dev/null 2>&1
 }
+
+# Shared by runtime and webtest. Generate JSON with jq arguments, never by
+# interpolating credentials/headers into JSON text. Uses firmware jq 1.5.
+ss_xray_outbounds(){
+	local protocol="$1" network="${ss_basic_v2ray_network:-tcp}"
+	local security="${ss_basic_v2ray_network_security:-none}"
+	local host_first server sni flow="${ss_basic_v2ray_network_flow:-}" concurrency
+	server="${ss_basic_server}"
+	host_first=$(printf '%s' "$ss_basic_v2ray_network_host" | sed 's/,.*//;s/^[[:space:]]*//;s/[[:space:]]*$//')
+	sni="$ss_basic_v2ray_network_tlshost"
+	concurrency="${ss_basic_v2ray_mux_concurrency:-8}"
+	case "$protocol" in
+	vmess|vless)
+		case "$network" in
+			h2|kcp) echo_date "当前Xray不支持旧 $network 模板；请使用服务器支持的TCP/WS/gRPC或自定义JSON。"; return 1 ;;
+			tcp|ws|grpc) ;;
+			*) echo_date "不支持的传输协议：$network"; return 1 ;;
+		esac
+		if [ "$security" = "reality" ] && [ "$protocol" != "vless" ]; then
+			echo_date "REALITY仅支持VLESS节点。"; return 1
+		fi
+		[ -z "$sni" ] && [ "$network" = "ws" ] && sni="$host_first"
+		;;
+	trojan|trojan-go)
+		security=tls; network=tcp; sni="$ss_basic_trojan_sni"
+		if [ "$protocol" = "trojan-go" ]; then
+			[ "$ss_basic_trojan_network" = "1" ] && network=ws
+			[ -z "$sni" ] && sni="$host_first"
+		fi
+		;;
+	shadowsocks) security=none; network=tcp ;;
+	*) return 1 ;;
+	esac
+	[ "$security" = "none" ] && security=""
+	[ "$flow" = "none" ] && flow=""
+	if [ "$ss_basic_fragment" = "1" ] && { [ "$security" != "tls" ] || [ "$protocol" = "trojan-go" ] || [ "$protocol" = "shadowsocks" ]; }; then
+		echo_date "Fragment仅支持VMess/VLESS/Trojan的TLS传输。"; return 1
+	fi
+	jq -n \
+		--arg protocol "$protocol" --arg server "$server" --arg port "$ss_basic_port" \
+		--arg password "$ss_basic_password" --arg method "$ss_basic_method" \
+		--arg uuid "$ss_basic_v2ray_uuid" --arg alterid "${ss_basic_v2ray_alterid:-0}" \
+		--arg cipher "${ss_basic_v2ray_security:-auto}" --arg network "$network" --arg security "$security" \
+		--arg host "$host_first" --arg hosts "$ss_basic_v2ray_network_host" --arg path "$ss_basic_v2ray_network_path" \
+		--arg service "$ss_basic_v2ray_serviceName" --arg sni "$sni" --arg flow "$flow" \
+		--arg fingerprint "$ss_basic_fingerprint" --arg insecure "$ss_basic_allowinsecure" \
+		--arg publickey "$ss_basic_xray_publicKey" --arg shortid "$ss_basic_xray_shortId" \
+		--arg tcpheader "$ss_basic_v2ray_headtype_tcp" --arg mux "$ss_basic_v2ray_mux_enable" \
+		--arg concurrency "$concurrency" --arg fragment "$ss_basic_fragment" '
+		def enabled($v): $v == "1";
+		def tls: {allowInsecure:enabled($insecure),serverName:$sni}
+			+ (if $protocol == "trojan-go" then {alpn:["http/1.1"]} else {} end)
+			+ (if $fingerprint == "" or $fingerprint == "none" then {} else {fingerprint:$fingerprint} end);
+		def transport: {network:$network,security:$security}
+			+ (if $security == "tls" then {tlsSettings:tls}
+			   elif $security == "reality" then {realitySettings:{serverName:$sni,fingerprint:$fingerprint,publicKey:$publickey,shortId:$shortid,spiderX:""}} else {} end)
+			+ (if $network == "ws" then {wsSettings:{path:(if $protocol == "trojan-go" and $path != "" and ($path|startswith("/")|not) then "/"+$path else $path end),host:$host}}
+			   elif $network == "grpc" then {grpcSettings:{multiMode:true,idle_timeout:13,serviceName:$service}}
+			   elif $network == "tcp" and $tcpheader == "http" and ($protocol == "vmess" or $protocol == "vless") then
+			     {tcpSettings:{header:{type:"http",request:{path:["/"],headers:{Host:($hosts|split(","))}}}}} else {} end)
+			+ (if enabled($fragment) then {sockopt:{dialerProxy:"fragment"}} else {} end);
+		def user: if $protocol == "vmess" then {id:$uuid,alterId:($alterid|tonumber),security:$cipher}
+			else {id:$uuid,encryption:"none",level:1} + (if $flow == "" then {} else {flow:$flow} end) end;
+		def settings:
+			if $protocol == "vmess" or $protocol == "vless" then {vnext:[{address:$server,port:($port|tonumber),users:[user]}]}
+			elif $protocol == "shadowsocks" then {servers:[{address:$server,port:($port|tonumber),method:$method,password:$password}]}
+			else {servers:[{address:$server,port:($port|tonumber),password:$password}]}
+			 + (if $protocol == "trojan-go" then {trojanGoMux:{enabled:enabled($mux),concurrency:($concurrency|tonumber),idle_timeout:60}} else {} end) end;
+		[{tag:"agentout",protocol:$protocol,settings:settings,streamSettings:transport}
+		 + (if $protocol == "vmess" or $protocol == "vless" then {mux:{enabled:enabled($mux),concurrency:($concurrency|tonumber)}}
+		    elif $protocol == "trojan-go" then {mux:{enabled:false,concurrency:1}} else {} end)]
+		+ (if enabled($fragment) then [{tag:"fragment",protocol:"freedom",settings:{fragment:{packets:"tlshello",length:"50-100",interval:"10-20"}},streamSettings:{sockopt:{mark:255}}}] else [] end)
+	'
+}
+
+ss_xray_write_manual(){
+	local protocol="$1" output="$2" socks_port="$3" redir="$4" udp="$5" dns_port="$6" outbounds
+	outbounds=$(ss_xray_outbounds "$protocol") || return 1
+	jq -n --argjson outbounds "$outbounds" --arg socks "$socks_port" --arg redir "$redir" --arg udp "$udp" --arg dns "$dns_port" '
+		{log:{access:"/dev/null",error:"/tmp/v2ray_log.log",loglevel:"error"},outbounds:$outbounds,inbounds:
+		 ((if $socks != "" then [{tag:"in-socks",listen:(if $redir == "1" then "0.0.0.0" else "127.0.0.1" end),port:($socks|tonumber),protocol:"socks",settings:{auth:"noauth",udp:($redir == "1"),ip:"127.0.0.1"}}] else [] end)
+		 + (if $redir == "1" then [{tag:"in-redir",listen:"0.0.0.0",port:3333,protocol:"dokodemo-door",settings:{network:"tcp",followRedirect:true},streamSettings:{sockopt:{tproxy:"redirect"}}}] else [] end)
+		 + (if $udp == "1" then [{tag:"in-tproxy",listen:"0.0.0.0",port:3333,protocol:"dokodemo-door",settings:{network:"udp",followRedirect:true},streamSettings:{sockopt:{tproxy:"tproxy"}}}] else [] end)
+		 + (if $dns != "" then [{tag:"in-dns",port:($dns|tonumber),protocol:"dokodemo-door",settings:{address:"8.8.8.8",port:53,network:"udp"}}] else [] end))}
+	' > "$output.tmp" || { rm -f "$output.tmp"; return 1; }
+	mv -f "$output.tmp" "$output"
+}
+
+ss_naive_write_config(){
+	local output="$1" listen="$2" protocol="$3" username="$4" password="$5" server="$6" port="$7"
+	case "$protocol" in https|quic) ;; *) echo_date "Naive协议只支持https/quic。"; return 1 ;; esac
+	jq -n --arg listen "$listen" --arg protocol "$protocol" --arg username "$username" --arg password "$password" --arg server "$server" --arg port "$port" '
+		{listen:$listen,proxy:($protocol+"://"+($username|@uri)+":"+($password|@uri)+"@"+$server+":"+$port)}
+	' > "$output.tmp" || { rm -f "$output.tmp"; return 1; }
+	mv -f "$output.tmp" "$output"
+}

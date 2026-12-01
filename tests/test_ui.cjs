@@ -18,7 +18,7 @@ function element(id,value='') {
 const shown={};
 const ctx={E:id=>elements[id],$:{trim:s=>s.trim()},showhide:(id,on)=>shown[id]=on,db_ss:{},Number};
 vm.createContext(ctx);
-vm.runInContext(['check_ssh_port_input','update_ssh_bypass_form','is_retired_koolgame_node','is_hy2_node','apply_hy2_udp_limit','updateHy2GlobalForm'].map(body).join('\n'),ctx);
+vm.runInContext(['check_ssh_port_input','update_ssh_bypass_form','is_retired_koolgame_node','hasLegacyHy2Snapshot','is_hy2_node','apply_hy2_udp_limit','updateHy2GlobalForm'].map(body).join('\n'),ctx);
 element('ss_basic_ssh_port');element('ss_basic_ssh_bypass');
 for(const port of ['1','22','2222','65535',' 2222 ','']) {
  elements.ss_basic_ssh_port.value=port; assert(ctx.check_ssh_port_input(),port);
@@ -74,4 +74,6 @@ assert(!global.includes('id="ss_basic_ssh_port_note"'));
 assert(global.includes('onclick="openssHint(121)"'));
 assert(menu.includes('_caption = "SSH端口跳过";'));
 assert(source.includes('"ss_basic_dns_hijack", "ss_basic_ssh_bypass"'));
+assert(!source.includes('ss_online_action'));assert(!menu.includes('action == 13'));assert(!menu.includes('订阅'));
+assert(source.includes('function add_ss_node_conf'));assert(source.includes('function edit_ss_node_conf'));assert(source.includes('function remove_conf_table'));assert(source.includes('function download_SS_node'));assert(menu.includes('恢复 Shadowsocks 配置'));
 console.log(JSON.stringify({inlineScriptsCompiled:blocks,sshPortCases:14,udpForcedOffSave:'passed',hy2VisibilityAndSubforms:'passed',hy2SiblingRows:hy2Rows.length,sharedColumnTables:7}));
