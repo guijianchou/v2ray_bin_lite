@@ -1,0 +1,5 @@
+# Merlin executes these files directly; Windows checkouts must keep Unix newlines.
+shadowsocks/**/*.sh text eol=lf
+shadowsocks/ss/version text eol=lf
+shadowsocks/ss/binaries.list text eol=lf
+shadowsocks/bin/* binary

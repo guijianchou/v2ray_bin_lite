@@ -1,0 +1,264 @@
+{
+  "target": "Netgear R7000 / Merlin 380 / ARMv7 / Linux 2.6.36.4",
+  "source_root": "Source/v2ray_bin-main",
+  "distribution_list": "shadowsocks/ss/binaries.list",
+  "validation_limit": "ELF and hashes checked locally; router runtime is not validated by this manifest.",
+  "notes": [
+    "This tool does not execute binaries; version directories and checksums identify the selected source builds.",
+    "shadowsocks-libev v3.3.6 targets arm-uclibc-linux-2.6.36; requires firmware uClibc libraries and router smoke testing.",
+    "koolbox needs libptcsrv.so; scripts must not rely on its netstat on firmware lacking that library.",
+    "UPX-packed ELF headers may hide dynamic-library requirements; ELF inspection alone does not prove static linkage."
+  ],
+  "binaries": [
+    {
+      "name": "anytls",
+      "version": "v0.0.13",
+      "source": "Source/v2ray_bin-main/380_armv5/anytls/v0.0.13/anytls",
+      "destination": "shadowsocks/bin/anytls",
+      "bytes": 1714748,
+      "sha256": "c76bdec6052db825fc6063468013d22b07c35ba21ca148b5831d2055f9ffc32f",
+      "source_md5": null,
+      "architecture": "ELF32 little-endian ARM"
+    },
+    {
+      "name": "base64_encode",
+      "version": "source-package",
+      "source": "Source/v2ray_bin-main/shadowsocks/bin/base64_encode",
+      "destination": "shadowsocks/bin/base64_encode",
+      "bytes": 4424,
+      "sha256": "4e9a53f2e53c329885c096c944c1e62065bf52eafa7f6b621b2e3ff9e84784b7",
+      "source_md5": null,
+      "architecture": "ELF32 little-endian ARM"
+    },
+    {
+      "name": "cdns",
+      "version": "source-package",
+      "source": "Source/v2ray_bin-main/shadowsocks/bin/cdns",
+      "destination": "shadowsocks/bin/cdns",
+      "bytes": 289660,
+      "sha256": "7f0283874b2df42a0f9c8733aec2db220d9ed53ef97af76f3ba0767bdde82e6d",
+      "source_md5": null,
+      "architecture": "ELF32 little-endian ARM"
+    },
+    {
+      "name": "chinadns",
+      "version": "source-package",
+      "source": "Source/v2ray_bin-main/shadowsocks/bin/chinadns",
+      "destination": "shadowsocks/bin/chinadns",
+      "bytes": 112092,
+      "sha256": "0701a1dc24d0301432ad537a4186abd5f2d7a73dba4a73351c4185cce3709a25",
+      "source_md5": null,
+      "architecture": "ELF32 little-endian ARM"
+    },
+    {
+      "name": "chinadns-ng",
+      "version": "source-package",
+      "source": "Source/v2ray_bin-main/shadowsocks/bin/chinadns-ng",
+      "destination": "shadowsocks/bin/chinadns-ng",
+      "bytes": 18940,
+      "sha256": "8aa56704cc964cbccc288132aec1291bf81cb138389619cb54237e93729577ee",
+      "source_md5": null,
+      "architecture": "ELF32 little-endian ARM"
+    },
+    {
+      "name": "chinadns1",
+      "version": "source-package",
+      "source": "Source/v2ray_bin-main/shadowsocks/bin/chinadns1",
+      "destination": "shadowsocks/bin/chinadns1",
+      "bytes": 207250,
+      "sha256": "01d192f6ba7546750513c9cd3d6d1d3f82fd920e3461beec1c86ff9bd63fd8d6",
+      "source_md5": null,
+      "architecture": "ELF32 little-endian ARM"
+    },
+    {
+      "name": "dns2socks",
+      "version": "source-package",
+      "source": "Source/v2ray_bin-main/shadowsocks/bin/dns2socks",
+      "destination": "shadowsocks/bin/dns2socks",
+      "bytes": 22644,
+      "sha256": "3207752a7b1e2950c9ab9de9aa1a4f8a1dd3f3918e65b1af28cf71180f20ac96",
+      "source_md5": null,
+      "architecture": "ELF32 little-endian ARM"
+    },
+    {
+      "name": "dnsmasq",
+      "version": "source-package",
+      "source": "Source/v2ray_bin-main/shadowsocks/bin/dnsmasq",
+      "destination": "shadowsocks/bin/dnsmasq",
+      "bytes": 129540,
+      "sha256": "a2ee084eb7405c52a52855037fba6c4e45022c00035bdd0fddea98090744d080",
+      "source_md5": null,
+      "architecture": "ELF32 little-endian ARM"
+    },
+    {
+      "name": "haveged",
+      "version": "source-package",
+      "source": "Source/v2ray_bin-main/shadowsocks/bin/haveged",
+      "destination": "shadowsocks/bin/haveged",
+      "bytes": 296664,
+      "sha256": "3aeb997ebb7e2e720ad3b3867c837a954425b68156f5e9d81bd3a9eebe7c8e2b",
+      "source_md5": null,
+      "architecture": "ELF32 little-endian ARM"
+    },
+    {
+      "name": "httping",
+      "version": "source-package",
+      "source": "Source/v2ray_bin-main/shadowsocks/bin/httping",
+      "destination": "shadowsocks/bin/httping",
+      "bytes": 146304,
+      "sha256": "8b9d9d3ccc7d526f7d2f8cba5fd05868456b9d321a3f898a178ec9ecceb88457",
+      "source_md5": null,
+      "architecture": "ELF32 little-endian ARM"
+    },
+    {
+      "name": "https_dns_proxy",
+      "version": "source-package",
+      "source": "Source/v2ray_bin-main/shadowsocks/bin/https_dns_proxy",
+      "destination": "shadowsocks/bin/https_dns_proxy",
+      "bytes": 114816,
+      "sha256": "90ddc2f7a8ba25db148a6465bcc202da4d71de49a56002152b8a2144c20ae9e6",
+      "source_md5": null,
+      "architecture": "ELF32 little-endian ARM"
+    },
+    {
+      "name": "hysteria",
+      "version": "v2.14.0",
+      "source": "Source/v2ray_bin-main/380_armv5/hysteria/v2.14.0/hysteria",
+      "destination": "shadowsocks/bin/hysteria",
+      "bytes": 5612040,
+      "sha256": "906ffde7eccb209d8b1dd16e78fc42b8d80f2db8d3bef9715a96c6628eeec206",
+      "source_md5": "90c7faa9b3cb574c49934b4feac02b30",
+      "architecture": "ELF32 little-endian ARM"
+    },
+    {
+      "name": "jq",
+      "version": "source-package",
+      "source": "Source/v2ray_bin-main/shadowsocks/bin/jq",
+      "destination": "shadowsocks/bin/jq",
+      "bytes": 143996,
+      "sha256": "13a1c00e405b5e4c23a142e2aa85f95825d0c22647d6745b057d99026973c001",
+      "source_md5": null,
+      "architecture": "ELF32 little-endian ARM"
+    },
+    {
+      "name": "koolbox",
+      "version": "source-package",
+      "source": "Source/v2ray_bin-main/shadowsocks/bin/koolbox",
+      "destination": "shadowsocks/bin/koolbox",
+      "bytes": 485256,
+      "sha256": "15283edff0cedc99460d70982b16ad99efcbf151206dad4bddc2ddf4257ff926",
+      "source_md5": null,
+      "architecture": "ELF32 little-endian ARM"
+    },
+    {
+      "name": "naive",
+      "version": "v127.0.6533.64-1",
+      "source": "Source/v2ray_bin-main/380_armv5/naive/v127.0.6533.64-1/naive",
+      "destination": "shadowsocks/bin/naive",
+      "bytes": 3835568,
+      "sha256": "fdd2edb1432e599312c713726773514786d2f0fc316c0900c2246b936206bc82",
+      "source_md5": "39e4480f72727334ccefc9a4965465db",
+      "architecture": "ELF32 little-endian ARM"
+    },
+    {
+      "name": "obfs-local",
+      "version": "source-package",
+      "source": "Source/v2ray_bin-main/380_armv5/simple-obfs/obfs-local",
+      "destination": "shadowsocks/bin/obfs-local",
+      "bytes": 187408,
+      "sha256": "8e382c9ddb9610f46a04761e7c67d0341e84f91299aedcdf427a45a240e8d191",
+      "source_md5": null,
+      "architecture": "ELF32 little-endian ARM"
+    },
+    {
+      "name": "resolveip",
+      "version": "source-package",
+      "source": "Source/v2ray_bin-main/shadowsocks/bin/resolveip",
+      "destination": "shadowsocks/bin/resolveip",
+      "bytes": 6199,
+      "sha256": "187ea29742131e910e7270f79cab6ff9bc513a566ca7a6ebf2d3964a6e544791",
+      "source_md5": null,
+      "architecture": "ELF32 little-endian ARM"
+    },
+    {
+      "name": "rss-local",
+      "version": "source-package",
+      "source": "Source/v2ray_bin-main/shadowsocks/bin/rss-local",
+      "destination": "shadowsocks/bin/rss-local",
+      "bytes": 245272,
+      "sha256": "44489a5cac880dabbc8a9d152800c4f1dc5fe49ca7a511be1b345318030a9067",
+      "source_md5": null,
+      "architecture": "ELF32 little-endian ARM"
+    },
+    {
+      "name": "rss-redir",
+      "version": "source-package",
+      "source": "Source/v2ray_bin-main/shadowsocks/bin/rss-redir",
+      "destination": "shadowsocks/bin/rss-redir",
+      "bytes": 235992,
+      "sha256": "3a3b8032de41659d5b2b4aaa50821b30f02dfdb7b8f8069d5a49a1b2e14d0eb0",
+      "source_md5": null,
+      "architecture": "ELF32 little-endian ARM"
+    },
+    {
+      "name": "smartdns",
+      "version": "source-package",
+      "source": "Source/v2ray_bin-main/shadowsocks/bin/smartdns",
+      "destination": "shadowsocks/bin/smartdns",
+      "bytes": 1135268,
+      "sha256": "ac3e94f91891416d03f1c460b19174098e01626e404d6bb6de4c7106d32ca883",
+      "source_md5": null,
+      "architecture": "ELF32 little-endian ARM"
+    },
+    {
+      "name": "ss-local",
+      "version": "v3.3.6",
+      "source": "Source/v2ray_bin-main/380_armv5/shadowsocks-libev/v3.3.6/ss-local",
+      "destination": "shadowsocks/bin/ss-local",
+      "bytes": 339984,
+      "sha256": "6d012d5748d0ffc4501c16df65384e804c68e1d86add29b19500f184fa2381dd",
+      "source_md5": null,
+      "architecture": "ELF32 little-endian ARM"
+    },
+    {
+      "name": "ss-redir",
+      "version": "v3.3.6",
+      "source": "Source/v2ray_bin-main/380_armv5/shadowsocks-libev/v3.3.6/ss-redir",
+      "destination": "shadowsocks/bin/ss-redir",
+      "bytes": 258304,
+      "sha256": "22f36a842b01080fb5396e84741c1d10018de52b8a5992a9ab1736b0ec6235e3",
+      "source_md5": null,
+      "architecture": "ELF32 little-endian ARM"
+    },
+    {
+      "name": "ss-tunnel",
+      "version": "v3.3.6",
+      "source": "Source/v2ray_bin-main/380_armv5/shadowsocks-libev/v3.3.6/ss-tunnel",
+      "destination": "shadowsocks/bin/ss-tunnel",
+      "bytes": 257232,
+      "sha256": "68ca7de814fc32c8ec1f0a3cb104365ccb3c58c4d56ff9d85eb977eb1568443e",
+      "source_md5": null,
+      "architecture": "ELF32 little-endian ARM"
+    },
+    {
+      "name": "trojan-go",
+      "version": "v0.10.10",
+      "source": "Source/v2ray_bin-main/380_armv5/trojan-go/v0.10.10/trojan-go",
+      "destination": "shadowsocks/bin/trojan-go",
+      "bytes": 2885396,
+      "sha256": "91d145aa572e562c888e4c23ec7358e92e367e069985d7eb6425e335758d3ed0",
+      "source_md5": "db85c1f3868cb4aca36579582afa487f",
+      "architecture": "ELF32 little-endian ARM"
+    },
+    {
+      "name": "xray",
+      "version": "v26.6.1",
+      "source": "Source/v2ray_bin-main/380_armv5/xray/v26.6.1/xray",
+      "destination": "shadowsocks/bin/xray",
+      "bytes": 4663192,
+      "sha256": "7e99a41281af1e856047f83228996fa2b8f135cf6af96a08a73757ca3765ca15",
+      "source_md5": "ee610d539255b48913a65f5c8de829f8",
+      "architecture": "ELF32 little-endian ARM"
+    }
+  ]
+}
