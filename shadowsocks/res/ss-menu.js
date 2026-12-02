@@ -216,7 +216,7 @@ String.prototype.replaceAll = function(s1, s2) {　　
 var ssCommandFocus = null;
 var ssCommandOverflow = "";
 var ssCommandPaused = false;
-function showSSLoadingBar() {
+function showSSLoadingBar(action) {
 	var dialog = E("LoadingBar");
 	var titles = {0: "关闭代理", 1: "应用 gfwlist 模式", 2: "应用大陆白名单模式",
 		3: "应用游戏模式", 5: "应用全局模式", 6: "应用回国模式", 8: "更新规则设置",
@@ -229,7 +229,7 @@ function showSSLoadingBar() {
 	document.documentElement.style.overflow = "hidden";
 	dialog.style.visibility = "visible";
 	dialog.setAttribute("aria-hidden", "false");
-	E("loading_block3").textContent = titles[db_ss.ss_basic_action] || "应用配置";
+	E("loading_block3").textContent = titles[action == null ? db_ss.ss_basic_action : action] || "应用配置";
 	E("ss_command_log_info").textContent = "正在等待运行日志…";
 	E("log_content3").value = "";
 	E("ok_button1").value = "关闭";
@@ -259,6 +259,7 @@ function pauseCommandCountdown() {
 function hideSSLoadingBar() {
 	var dialog = E("LoadingBar");
 	if (dialog.getAttribute("aria-hidden") == "true") return;
+	if (typeof cancelLogRead === "function") cancelLogRead("command");
 	x = -1;
 	dialog.style.visibility = "hidden";
 	dialog.setAttribute("aria-hidden", "true");

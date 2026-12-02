@@ -21,7 +21,8 @@ ss_config_capture(){
 	local first second attempt=0 decoded
 	if [ -n "${SS_CONFIG_APPLY_RECORD:-}" ]; then
 		decoded=$(printf '%s' "$SS_CONFIG_APPLY_RECORD" | base64_decode 2>/dev/null) || return 1
-		# Firmware jq 1.5rc2 is built without Oniguruma: validate keys/values via ASCII explode.
+		# Firmware jq lacks regex support. Check values using native substring searches:
+		# turning long node JSON and domain lists into arrays of codepoints is costly on ARM.
 		SS_CONFIG_SNAPSHOT=$(printf '%s' "$decoded" | jq -er '
 			def valid_key:
 				type == "string" and
@@ -29,7 +30,7 @@ ss_config_capture(){
 				(explode | all(.[]; (. >= 48 and . <= 57) or (. >= 65 and . <= 90) or (. >= 97 and . <= 122) or . == 95));
 			def valid_val:
 				type == "string" and
-				(explode | all(.[]; . != 0 and . != 10 and . != 13));
+				((index("\u0000") // index("\n") // index("\r")) == null);
 			if type == "object" and (.ss_basic_enable == "0" or .ss_basic_enable == "1") then
 				to_entries |
 				if all(.[]; (.key | valid_key) and (.value | valid_val)) then

@@ -141,6 +141,7 @@ ss_dns_verify_runtime(){
 }
 
 ss_dns_warm_lists(){
+	[ -n "$ss_wan_white_domain$ss_wan_black_domain" ] || return 0
 	# Synchronous bounded work: no detached writer can populate a later restart's sets.
 	(
 	local folder pids="" guard="" budget="${SS_DNS_WARM_BUDGET:-8}" parallel="${SS_DNS_WARM_PARALLEL:-3}"

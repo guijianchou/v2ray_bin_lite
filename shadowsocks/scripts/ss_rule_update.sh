@@ -8,17 +8,21 @@
 eval `dbus export ss`
 source /koolshare/scripts/base.sh
 . "$(dirname "$0")/ss_compat.sh"
-socksopen_b=$(ss_tcp_listening 23456 && echo 1)
-if [ -n "$socksopen_b" ] && [ "$ss_basic_update_proxy" == "1" ];then
-	echo_date "代理有开启，将使用代理网络..."
-	alias curlxx='curl --connect-timeout 8 -k --socks5-hostname 127.0.0.1:23456 '
-else
-	echo_date "使用常规网络下载..."
-	alias curlxx='curl --connect-timeout 8 -k'
-fi
+download_rule_file(){
+	local url="$1" path="$2"
+	set -- --connect-timeout 8 -k -fsS
+	[ "$use_proxy" = 1 ] && set -- "$@" --socks5-hostname 127.0.0.1:23456
+	curl "$@" -o "$path" "$url"
+}
 start_update(){
+	local use_proxy=0
 	url_main="https://raw.githubusercontent.com/qxzg/Actions/master/fancyss_rules"
-	url_back=""
+	if [ "$ss_basic_update_proxy" = 1 ] && ss_tcp_listening 23456; then
+		use_proxy=1
+		echo_date "代理有开启，将使用代理网络..."
+	else
+		echo_date "使用常规网络下载..."
+	fi
 	# version dectet
     version_gfwlist1=$(sed -n 1p /koolshare/ss/rules/version | awk '{print $1}')
     version_chnroute1=$(sed -n 2p /koolshare/ss/rules/version | awk '{print $1}')
@@ -26,19 +30,12 @@ start_update(){
 	
 	echo ==================================================================================================
 	echo_date 开始更新shadowsocks规则，请等待...
-	#wget --no-check-certificate --timeout=8 -qO - "$url_main"/version1 > /tmp/ss_version
-	curlxx "$url_main"/version1 > /tmp/ss_version
-	if [ "$?" == "0" ]; then
+	if download_rule_file "$url_main/version1" /tmp/ss_version && [ -s /tmp/ss_version ]; then
 		echo_date 检测到在线版本文件，继续...
 	else
 		echo_date 没有检测到在线版本，可能是访问github有问题，去大陆白名单模式试试吧！
 		rm -f /tmp/ss_version
-		exit
-	fi
-	
-	online_content=$(cat /tmp/ss_version)
-	if [ -z "$online_content" ];then
-		rm -f /tmp/ss_version
+		return 1
 	fi
 	
     git_line1=$(sed -n 1p /tmp/ss_version)
@@ -60,19 +57,16 @@ start_update(){
 		echo_date " --------------------------------------------------------------------"
 		if [ ! -z "$version_gfwlist2" ];then
 			if [ "$md5sum_gfwlist2" = "$EMPTY_MD5" ] || [ "$version_gfwlist1" != "$version_gfwlist2" ];then
-				echo_date 检测到新版本gfwlist，开始更新...
-				echo_date 下载gfwlist到临时文件...
-				#wget --no-check-certificate --timeout=8 -qO - "$url_main"/gfwlist.conf > /tmp/gfwlist.conf
-				curlxx "$url_main"/gfwlist.conf > /tmp/gfwlist.conf
-				md5sum_gfwlist1=$(md5sum /tmp/gfwlist.conf | awk '{print $1}')
-				if [ "$md5sum_gfwlist1"x = "$md5sum_gfwlist2"x ];then
+				echo_date "正在下载 gfwlist（$version_gfwlist2）..."
+				if download_rule_file "$url_main/gfwlist.conf" /tmp/gfwlist.conf &&
+				   [ "$(md5sum /tmp/gfwlist.conf | awk '{print $1}')" = "$md5sum_gfwlist2" ];then
 					echo_date 下载完成，校验通过，将临时文件覆盖到原始gfwlist文件
 					mv /tmp/gfwlist.conf /koolshare/ss/rules/gfwlist.conf
 					sed -i "1s/.*/$git_line1/" /koolshare/ss/rules/version
 					reboot="1"
 					echo_date 【更新成功】你的gfwlist已经更新到最新了哦~
 				else
-					echo_date 下载完成，但是校验没有通过！
+					echo_date "gfwlist 下载或校验失败，保留当前规则。"
 				fi
 			else
 				echo_date 检测到gfwlist本地版本号和在线版本号相同，不进行更新!
@@ -90,20 +84,16 @@ start_update(){
 		echo_date " --------------------------------------------------------------------"
 		if [ ! -z "$version_chnroute2" ];then
 			if [ "$md5sum_chnroute2" = "$EMPTY_MD5" ] || [ "$version_chnroute1" != "$version_chnroute2" ];then
-				echo_date 检测到新版本chnroute，开始更新...
-				echo_date 下载chnroute到临时文件...
-				#wget --no-check-certificate --timeout=8 -qO - "$url_main"/chnroute.txt > /tmp/chnroute.txt
-				curlxx "$url_main"/chnroute.txt > /tmp/chnroute.txt
-
-				md5sum_chnroute1=$(md5sum /tmp/chnroute.txt | awk '{print $1}')
-				if [ "$md5sum_chnroute1"x = "$md5sum_chnroute2"x ];then
+				echo_date "正在下载 chnroute（$version_chnroute2）..."
+				if download_rule_file "$url_main/chnroute.txt" /tmp/chnroute.txt &&
+				   [ "$(md5sum /tmp/chnroute.txt | awk '{print $1}')" = "$md5sum_chnroute2" ];then
 					echo_date 下载完成，校验通过，将临时文件覆盖到原始chnroute文件
 					mv /tmp/chnroute.txt /koolshare/ss/rules/chnroute.txt
 					sed -i "2s/.*/$git_line2/" /koolshare/ss/rules/version
 					reboot="1"
 					echo_date 【更新成功】你的chnroute已经更新到最新了哦~
 				else
-					echo_date md5sum 下载完成，但是校验没有通过！
+					echo_date "chnroute 下载或校验失败，保留当前规则。"
 				fi
 			else
 				echo_date 检测到chnroute本地版本号和在线版本号相同，不进行更新!
@@ -120,19 +110,16 @@ start_update(){
 		echo_date " --------------------------------------------------------------------"
 		if [ ! -z "$version_cdn2" ];then
 			if [ "$md5sum_cdn2" = "$EMPTY_MD5" ] || [ "$version_cdn1" != "$version_cdn2" ];then
-				echo_date 检测到新版本cdn名单，开始更新...
-				echo_date 下载cdn名单到临时文件...
-				#wget --no-check-certificate --timeout=8 -qO - "$url_main"/cdn.txt > /tmp/cdn.txt
-				curlxx "$url_main"/cdn.txt > /tmp/cdn.txt
-				md5sum_cdn1=$(md5sum /tmp/cdn.txt | awk '{print $1}')
-				if [ "$md5sum_cdn1"x = "$md5sum_cdn2"x ];then
+				echo_date "正在下载 CDN 名单（$version_cdn2）..."
+				if download_rule_file "$url_main/cdn.txt" /tmp/cdn.txt &&
+				   [ "$(md5sum /tmp/cdn.txt | awk '{print $1}')" = "$md5sum_cdn2" ];then
 					echo_date 下载完成，校验通过，将临时文件覆盖到原始cdn名单文件
 					mv /tmp/cdn.txt /koolshare/ss/rules/cdn.txt
 					sed -i "4s/.*/$git_line4/" /koolshare/ss/rules/version
 					reboot="1"
 					echo_date 【更新成功】你的cdn名单已经更新到最新了哦~
 				else
-					echo_date 下载完成，但是校验没有通过！
+					echo_date "cdn 下载或校验失败，保留当前规则。"
 				fi
 			else
 				echo_date 检测到cdn名单本地版本号和在线版本号相同，不进行更新!
@@ -144,10 +131,7 @@ start_update(){
 		echo_date 然而你并没有勾选cdn名单更新！
 	fi
 	echo_date " --------------------------------------------------------------------"
-	rm -rf /tmp/gfwlist.conf*
-	rm -rf /tmp/chnroute.txt*
-	rm -rf /tmp/cdn.txt*
-	rm -f /tmp/ss_version
+	rm -f /tmp/gfwlist.conf /tmp/chnroute.txt /tmp/cdn.txt /tmp/ss_version
 	
 	echo_date Shadowsocks更新进程运行完毕！
 	# write number

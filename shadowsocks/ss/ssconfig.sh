@@ -300,6 +300,7 @@ ss_clear_consumed_apply_record(){
 }
 
 set_lock(){
+	ss_stage_begin
 	ss_lifecycle_lock || exit 1
 	[ "${SS_RUNTIME_INITIALIZED:-}" != 1 ] || return 0
 	case "$ACTION" in
@@ -312,8 +313,13 @@ set_lock(){
 	esac
 	SS_CONFIG_APPLY_CONSUMED=""
 	if [ "${SS_CONFIG_FROM_UI:-}" = 1 ]; then
-		# Waiting applies use the latest complete user request after acquiring the lock.
-		SS_CONFIG_APPLY_RECORD=$(dbus get ss_config_apply)
+		local current_record
+		current_record=$(dbus get ss_config_apply)
+		if [ -n "${SS_APPLY_ID:-}" ] && [ "$SS_CONFIG_APPLY_RECORD" != "$current_record" ]; then
+			echo_date "本次操作已被后续配置取代。"
+			exit 75
+		fi
+		SS_CONFIG_APPLY_RECORD=$current_record
 	fi
 	SS_CONFIG_APPLY_CONSUMED="${SS_CONFIG_APPLY_RECORD:-}"
 	# Legacy HY2 migration occurs under the lifecycle lock, before the read-only snapshot.
@@ -329,6 +335,7 @@ set_lock(){
 		exit 1
 	fi
 	initialize_runtime
+	ss_stage_elapsed "锁等待与配置快照"
 	SS_RUNTIME_INITIALIZED=1
 }
 
@@ -364,21 +371,17 @@ close_in_five(){
 # ================================= ss stop ===============================
 restore_conf(){
 	echo_date 删除ss相关的名单配置文件.
-	rm -rf /jffs/configs/dnsmasq.d/gfwlist.conf
-	rm -rf /jffs/configs/dnsmasq.d/cdn.conf
-	rm -rf /jffs/configs/dnsmasq.d/custom.conf
-	rm -rf /jffs/configs/dnsmasq.d/wblist.conf
-	rm -rf /jffs/configs/dnsmasq.d/ss_host.conf
-	rm -rf /jffs/configs/dnsmasq.d/ss_server.conf
-	rm -rf /jffs/configs/dnsmasq.conf.add
-	rm -rf /jffs/scripts/dnsmasq.postconf
-	rm -rf /tmp/sscdn.conf
-	rm -rf /tmp/custom.conf
-	rm -rf /tmp/wblist.conf
-	rm -rf /tmp/ss_host.conf
-	rm -rf /tmp/smartdns.conf
-	rm -rf /tmp/ss_dnsmasq.plan
-	rm -rf /tmp/ss-cdns.json
+	local path
+	SS_DNS_CONFIG_REMOVED=0
+	set -- /jffs/configs/dnsmasq.d/gfwlist.conf /jffs/configs/dnsmasq.d/cdn.conf \
+		/jffs/configs/dnsmasq.d/custom.conf /jffs/configs/dnsmasq.d/wblist.conf \
+		/jffs/configs/dnsmasq.d/ss_host.conf /jffs/configs/dnsmasq.d/ss_server.conf \
+		/jffs/configs/dnsmasq.conf.add /jffs/scripts/dnsmasq.postconf /tmp/ss_dnsmasq.plan
+	for path in "$@"; do
+		if [ -e "$path" ] || [ -L "$path" ]; then SS_DNS_CONFIG_REMOVED=1; break; fi
+	done
+	rm -f "$@" /tmp/sscdn.conf /tmp/custom.conf /tmp/wblist.conf /tmp/ss_host.conf \
+		/tmp/smartdns.conf /tmp/ss-cdns.json
 }
 
 kill_process(){
@@ -2257,50 +2260,57 @@ clean_legacy_dns_force(){
 # create ipset rules
 create_ipset(){
 	echo_date 创建ipset名单
-	ipset -! create white_list nethash && ipset flush white_list
-	ipset -! create black_list nethash && ipset flush black_list
-	ipset -! create gfwlist nethash && ipset flush gfwlist
-	ipset -! create router nethash && ipset flush router
-	ipset -! create chnroute nethash && ipset flush chnroute
-	sed -e "s/^/add chnroute &/g" /koolshare/ss/rules/chnroute.txt | awk '{print $0} END{print "COMMIT"}' | ipset -R
+	local setname
+	for setname in white_list black_list gfwlist router chnroute; do
+		ipset -! create "$setname" nethash && ipset flush "$setname" || return 1
+	done
+	[ -s /koolshare/ss/rules/chnroute.txt ] || return 1
+	awk 'NF {print "add chnroute " $0} END{print "COMMIT"}' /koolshare/ss/rules/chnroute.txt | ipset -R
 }
 
 add_white_black_ip(){
-	# black ip/cidr
-	if [ "$ss_basic_mode" != "6" ];then
-		ip_tg="149.154.0.0/16 91.108.4.0/22 91.108.56.0/24 109.239.140.0/24 67.198.55.0/24"
-		for ip in $ip_tg
-		do
-			ipset -! add black_list $ip >/dev/null 2>&1
-		done
+	# One ipset restore process for built-ins, DNS exceptions, the node endpoint and user CIDRs.
+	# Only IPv4 address tokens are emitted as data in the restore command stream.
+	local black="" white="" user_black="" user_white="" ip
+	if [ "$ss_basic_mode" != 6 ]; then
+		black="149.154.0.0/16 91.108.4.0/22 91.108.56.0/24 109.239.140.0/24 67.198.55.0/24"
 	fi
-	
-	if [ -n "$ss_wan_black_ip" ];then
-		ss_wan_black_ip=`ss_config_get ss_wan_black_ip|base64_decode|sed '/\#/d'`
-		echo_date 应用IP/CIDR黑名单
-		for ip in $ss_wan_black_ip
-		do
-			ipset -! add black_list $ip >/dev/null 2>&1
-		done
+	white="0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/4 240.0.0.0/4 223.5.5.5 223.6.6.6 114.114.114.114 114.114.115.115 1.2.4.8 210.2.4.8 117.50.11.11 117.50.22.22 180.76.76.76 119.29.29.29"
+	[ -z "$IFIP_DNS1" ] || white="$white $ISP_DNS1"
+	[ -z "$IFIP_DNS2" ] || white="$white $ISP_DNS2"
+	white="$white $ss_basic_server_ip $(get_wan0_cidr)"
+	if [ -n "$ss_wan_black_ip" ]; then
+		user_black="$(printf '%s' "$ss_wan_black_ip" | base64_decode | sed '/#/d')"
 	fi
-	
-	# white ip/cidr
-	[ -n "$ss_basic_server_ip" ] && SERVER_IP="$ss_basic_server_ip" || SERVER_IP=""
-	[ -n "$IFIP_DNS1" ] && ISP_DNS_a="$ISP_DNS1" || ISP_DNS_a=""
-	[ -n "$IFIP_DNS2" ] && ISP_DNS_b="$ISP_DNS2" || ISP_DNS_a=""
-	ip_lan="0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/4 240.0.0.0/4 223.5.5.5 223.6.6.6 114.114.114.114 114.114.115.115 1.2.4.8 210.2.4.8 117.50.11.11 117.50.22.22 180.76.76.76 119.29.29.29 $ISP_DNS_a $ISP_DNS_b $SERVER_IP $(get_wan0_cidr)"
-	for ip in $ip_lan
-	do
-		ipset -! add white_list $ip >/dev/null 2>&1
-	done
-	
-	if [ -n "$ss_wan_white_ip" ];then
-		ss_wan_white_ip=`echo $ss_wan_white_ip|base64_decode|sed '/\#/d'`
-		echo_date 应用IP/CIDR白名单
-		for ip in $ss_wan_white_ip
-		do
-			ipset -! add white_list $ip >/dev/null 2>&1
+	if [ -n "$ss_wan_white_ip" ]; then
+		user_white="$(printf '%s' "$ss_wan_white_ip" | base64_decode | sed '/#/d')"
+	fi
+	if ! (
+		set -f
+		for ip in $black $user_black; do
+			case "$ip" in *[!0-9./-]*) continue ;; esac
+			printf 'add black_list %s\n' "$ip"
 		done
+		for ip in $white $user_white; do
+			case "$ip" in *[!0-9./-]*) continue ;; esac
+			printf 'add white_list %s\n' "$ip"
+		done
+		printf 'COMMIT\n'
+	) | ipset -! -R; then
+		# A backend can reject one old user entry after having applied earlier rows.
+		# Idempotently replay all rows so later entries, especially the node bypass, survive.
+		(
+			set -f
+			for ip in $black; do ipset -! add black_list "$ip" || exit 1; done
+			for ip in $white; do
+				case "$ip" in *:*) continue ;; esac
+				ipset -! add white_list "$ip" || exit 1
+			done
+			local skipped=0
+			for ip in $user_black; do ipset -! add black_list "$ip" 2>/dev/null || skipped=$((skipped + 1)); done
+			for ip in $user_white; do ipset -! add white_list "$ip" 2>/dev/null || skipped=$((skipped + 1)); done
+			[ "$skipped" = 0 ] || echo_date "IP 名单中有 $skipped 项未被 ipset 接受，已跳过。"
+		) || { echo_date "内置 IP 名单写入失败，终止本次启动。"; return 1; }
 	fi
 
 	# dnsmasq 已加载正式名单策略；有界预解析只补充实际查询到的 IPv4。
@@ -2385,12 +2395,11 @@ lan_acess_control(){
 		for acl in $acl_nu
 		do
 			ipaddr=`ss_config_get ss_acl_ip_$acl`
-			ipaddr_hex=`ss_config_get ss_acl_ip_$acl | awk -F "." '{printf ("0x%02x", $1)} {printf ("%02x", $2)} {printf ("%02x", $3)} {printf ("%02x\n", $4)}'`
+			ipaddr_hex=$(printf '%s\n' "$ipaddr" | awk -F "." '{printf "0x%02x%02x%02x%02x\n", $1,$2,$3,$4}')
 			ports=`ss_config_get ss_acl_port_$acl`
 			proxy_mode=`ss_config_get ss_acl_mode_$acl`
 			# 游戏模式仅限SS协议：非SS节点下该主机按大陆白名单处理(TCP走CHN链，UDP不做全量mangle)
 			[ "$proxy_mode" == "3" ] && [ "$ss_basic_type" != "0" ] && proxy_mode=2
-			proxy_name=`ss_config_get ss_acl_name_$acl`
 			if [ "$ports" == "all" ];then
 				ports=""
 				echo_date 加载ACL规则：【$ipaddr】【全部端口】模式为：$(get_mode_name $proxy_mode)
@@ -2965,7 +2974,7 @@ load_nat(){
 	done
 	echo_date "加载nat规则!"
 	#create_ipset
-	add_white_black_ip
+	add_white_black_ip || return 1
 	apply_nat_rules || return 1
 	# DNS劫持是独立事务：失败状态必须保留，不能用关闭插件掩盖；TCP错误仍向上传播。
 	chromecast || echo_date "警告：DNS劫持未就绪，请查看DNS运行状态；已建立的代理规则保持运行。"
@@ -3099,14 +3108,29 @@ umount_dnsmasq_now(){
 	esac
 }
 
+ss_stage_begin(){
+	local rest
+	read -r SS_STAGE_START rest < /proc/uptime || return 0
+	SS_STAGE_START=${SS_STAGE_START%.*}
+	SS_STAGE_PREV=$SS_STAGE_START
+}
+
+ss_stage_elapsed(){
+	local now rest
+	[ -n "$SS_STAGE_START" ] && read -r now rest < /proc/uptime || return 0
+	now=${now%.*}
+	echo_date "阶段耗时：$1 $((now - SS_STAGE_PREV)) 秒，累计 $((now - SS_STAGE_START)) 秒。"
+	SS_STAGE_PREV=$now
+}
+
 disable_ss(){
+	ss_stage_begin
 	echo_date ======================= 梅林固件 - 【科学上网】 ========================
 	echo_date
 	echo_date ------------------------- 关闭【科学上网】 -----------------------------
-	nvram set ss_mode=0
+	if [ "$(nvram get ss_mode)" != 0 ]; then nvram set ss_mode=0 && nvram commit; fi
 	dbus set dns2socks=0
 	dbus remove ss_basic_server_ip
-	nvram commit
 	kill_process
 	remove_ss_trigger_job
 	remove_ss_reboot_job
@@ -3114,6 +3138,7 @@ disable_ss(){
 	# 先清空劫持/转发规则再动dnsmasq：若先卸载重启dnsmasq，DNS劫持规则仍把全网:53指向
 	# 换血中的本机dnsmasq，会造成关闭插件瞬间的DNS中断窗口。
 	flush_nat
+	ss_stage_elapsed "关闭进程与撤销路由"
 	umount_dnsmasq_now
 	restart_dnsmasq
 	kill_cron_job
@@ -3126,22 +3151,21 @@ disable_ss(){
 	dbus set ss_runtime_dns_query_state="off" >/dev/null 2>&1
 	# fastlookup 状态也要复位：上面已经卸载，界面不能继续显示已挂载。
 	dbus set ss_runtime_dns_fastlookup="off" >/dev/null 2>&1
+	ss_stage_elapsed "恢复 DNS 与停止任务"
 	echo_date ------------------------ 【科学上网】已关闭 ----------------------------
 }
 
 apply_ss(){
 	HY2_APPLY_PROFILE=""
 	SS_DNS_SOCKS_READY=0
-	# router is on boot
-	WAN_ACTION=`ps|grep /jffs/scripts/wan-start|grep -v grep`
+	[ -n "$SS_STAGE_START" ] || ss_stage_begin
 	# now stop first
 	echo_date ======================= 梅林固件 - 【科学上网】 ========================
 	echo_date
 	echo_date ------------------------- 启动【科学上网】 -----------------------------
 	ss_pre_stop
-	nvram set ss_mode=0
+	if [ "$(nvram get ss_mode)" != 0 ]; then nvram set ss_mode=0 && nvram commit; fi
 	dbus set dns2socks=0
-	nvram commit
 	kill_process
 	remove_ss_trigger_job
 	remove_ss_reboot_job
@@ -3174,10 +3198,14 @@ apply_ss(){
 		echo_date ------------------------ 【科学上网】 未启动 ------------------------
 		return 1
 	fi
-	# restart dnsmasq when ss server is not ip or on router boot
-	restart_dnsmasq
+	# A running stock resolver needs no intermediate reload on a clean start.
+	# Restart after removing any prior plugin configuration, or when dnsmasq is down.
+	if [ "${SS_DNS_CONFIG_REMOVED:-1}" = 1 ] || ! pidof dnsmasq >/dev/null 2>&1; then
+		restart_dnsmasq || close_in_five
+	fi
 	flush_nat
 	kill_cron_job
+	ss_stage_elapsed "清理旧进程、DNS 与路由规则"
 	#echo_date ------------------------ 【科学上网】已关闭 ----------------------------
 	# start
 	#echo_date ------------------------- 启动 【科学上网】 ----------------------------
@@ -3194,9 +3222,11 @@ apply_ss(){
 		ss_basic_allowinsecure="$HY2_PROFILE_INSECURE"
 	fi
 	resolv_server_ip || close_in_five
+	ss_stage_elapsed "节点配置与解析"
 	load_module
-	create_ipset
+	create_ipset || close_in_five
 	create_dnsmasq_conf || close_in_five
+	ss_stage_elapsed "ipset 与 DNS 配置"
 	# Every restart compiles the same snapshot, including WAN/firewall restarts.
 	# Cached JSON may otherwise retain a different node, DNS mode or UDP listener.
 	case "$ss_basic_type:$ss_basic_trojan_binary" in
@@ -3215,17 +3245,21 @@ apply_ss(){
 	[ "$ss_basic_type" == "5" ] && start_naiveproxy
 	[ "$ss_basic_type" == "4" -a "$ss_basic_trojan_binary" == "Hysteria2" ] && start_hy2
 	[ "$ss_basic_type" == "4" -a "$ss_basic_trojan_binary" == "AnyTLS" ] && start_anytls
+	ss_stage_elapsed "核心配置与监听就绪"
 	# type=2(koolgame)已在函数开头熔断返回，此处无需再排除；原版跳过start_dns是因为
 	# koolgame进程自带7913 dns2ss，本分支既无该进程也不该走到这里。
 	start_dns || close_in_five
 	# dnsmasq替换(fastlookup)：bind mount不影响运行中的进程，由紧随的restart_dnsmasq完成换血；
 	# 放在create_dnsmasq_conf之后、load_nat之前，重启后即为最终形态。
 	mount_dnsmasq_now
-	restart_dnsmasq
+	restart_dnsmasq || close_in_five
+	ss_stage_elapsed "DNS 进程与 dnsmasq 重载"
 	#===load nat start===
 	load_nat || close_in_five
+	ss_stage_elapsed "名单预解析与防火墙"
 	#===load nat end===
 	ss_dns_verify_runtime || :
+	ss_stage_elapsed "DNS 查询检查"
 	dbus set "ss_runtime_config_revision=$SS_CONFIG_REVISION" >/dev/null 2>&1
 	auto_start
 	write_cron_job
@@ -3233,6 +3267,7 @@ apply_ss(){
 	set_ss_trigger_job
 	# post-start
 	ss_post_start
+	ss_stage_elapsed "启动项与后置脚本"
 	HY2_APPLY_PROFILE=""
 	echo_date ------------------------ 【科学上网】 启动完毕 ------------------------
 }

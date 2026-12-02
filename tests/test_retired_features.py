@@ -25,7 +25,7 @@ def function(name):
 
 
 PREDICATE = function("is_retired_haproxy_node") + "\n" + function("is_retired_xray_aggregate_node")
-APPLY = function("apply_ss")
+APPLY = "\n".join(function(n) for n in ("ss_stage_begin", "ss_stage_elapsed", "apply_ss"))
 CLEANUP = (
     "ss_pre_stop", "kill_process", "remove_ss_trigger_job",
     "remove_ss_reboot_job", "restore_conf", "flush_nat",

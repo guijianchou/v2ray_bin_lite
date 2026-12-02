@@ -11,7 +11,7 @@ from test_routing import SOURCE, run_shell
 
 
 class NatFailureTests(unittest.TestCase):
-    def start(self, failure="", *, action="restart", mode="2"):
+    def start(self, failure="", *, action="restart", mode="2", old_dns="1", dns_up="1", fail_dns="0"):
         retained = {"flush_nat", "load_nat", "iptables", "ip6tables", "ipset", "ip"}
         names = set(CLEANUP + STARTUP) - retained
         body = "\n".join(f"{name}(){{ :; }}" for name in names)
@@ -21,9 +21,10 @@ ps(){ :; }
 nvram(){ :; }
 ifconfig(){ echo 'br0 Link encap:Ethernet'; }
 clean_legacy_dns_force(){ :; }
-restore_conf(){ echo DNS_RESTORE >> "$LOG"; }
+restore_conf(){ echo DNS_RESTORE >> "$LOG"; SS_DNS_CONFIG_REMOVED=$OLD_DNS; }
+pidof(){ [ "$1:$DNS_UP" = "dnsmasq:1" ]; }
 umount_dnsmasq_now(){ echo DNS_UNMOUNT >> "$LOG"; }
-restart_dnsmasq(){ echo DNS_RESTART >> "$LOG"; }
+restart_dnsmasq(){ echo DNS_RESTART >> "$LOG"; [ "$FAIL_DNS" != 1 ]; }
 kill_process(){ echo CORE_STOP >> "$LOG"; }
 add_white_black_ip(){ :; }
 chromecast(){ echo DNS_APPLY >> "$LOG"; return 0; }
@@ -68,10 +69,58 @@ trap 'printf "FINAL_ENABLE=%s\nFINAL_UDP=%s\nFINAL_DNS=%s\n" "${DB[ss_basic_enab
             "ss_acl_default_port": "all", "ss_basic_ssh_bypass": "1", "ss_basic_ssh_port": "2222",
             "ip_prefix_hex": "0xc0a80100/0xffffff00", "ss_basic_enable": "1", "ACTION": action,
             "FAIL_RULE": failure,
+            "OLD_DNS": old_dns, "DNS_UP": dns_up, "FAIL_DNS": fail_dns,
         }, db={
             "ss_basic_enable": "1", "ss_acl_mode_1": "2", "ss_acl_ip_1": "192.168.1.8",
             "ss_acl_port_1": "80,443", "ss_acl_default_mode": mode, "ss_acl_default_port": "all",
         })
+
+    def test_clean_running_resolver_reloads_once(self):
+        for old_dns, dns_up, reloads in (("0", "1", 1), ("1", "1", 2), ("0", "0", 2)):
+            with self.subTest(old_dns=old_dns, dns_up=dns_up):
+                out, log = self.start(old_dns=old_dns, dns_up=dns_up)
+                self.assertIn("CALLER_EXIT=0", out)
+                self.assertEqual(log.splitlines().count("DNS_RESTART"), reloads)
+
+    def test_final_dns_reload_failure_rolls_back_before_nat(self):
+        out, log = self.start(old_dns="0", fail_dns="1")
+        self.assertIn("CALLER_EXIT=1", out)
+        self.assertIn("FINAL_ENABLE=0", log)
+        self.assertIn("CORE_STOP", log[log.index("DNS_RESTART"):])
+        self.assertNotIn("DNS_APPLY", log)
+        self.assertNotIn("启动完毕", log + out)
+
+    def test_ipset_batch_retries_after_rejected_legacy_user_entries(self):
+        body = r'''
+base64_decode(){ base64 -d; }
+ss_dns_warm_lists(){ :; }
+get_wan0_cidr(){ echo 192.0.2.0/24; }
+echo_date(){ echo "$*"; }
+ipset(){
+  echo "IPSET $*" >> "$LOG"
+  if [ "$2" = -R ]; then
+    while read -r op setname ip; do
+      [ "$ip" != 999.1.2.3 ] || return 1
+      echo "ROW $op $setname $ip" >> "$LOG"
+    done
+  else
+    case "$4" in 999.1.2.3|0.0.0.0/0|192.0.2.3/90) return 1 ;; esac
+  fi
+  return 0
+}
+ss_basic_server_ip=203.0.113.9
+add_white_black_ip
+ss_wan_black_ip=$(printf '%s\n' 999.1.2.3 0.0.0.0/0 192.0.2.3/90 203.0.113.7 | base64)
+ss_wan_white_ip=$(printf '%s' '198.51.100.8' | base64)
+add_white_black_ip
+'''
+        out, log = run_shell(body)
+        self.assertEqual(log.count("IPSET -! -R"), 2)
+        self.assertIn("ROW add white_list 203.0.113.9", log)
+        self.assertIn("IPSET -! add white_list 203.0.113.9", log)
+        self.assertIn("IPSET -! add black_list 203.0.113.7", log)
+        self.assertIn("IPSET -! add white_list 198.51.100.8", log)
+        self.assertIn("3 项", out)
 
     def assert_closed_after_failure(self, output, log):
         self.assertIn("CALLER_EXIT=1", output)

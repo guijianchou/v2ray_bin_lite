@@ -48,6 +48,8 @@ ss_process_ports_ready(){
 	local pid="$1" tcp_ports="$2" udp_ports="$3" wildcard="${4:-0}" fd target inode inodes="" port
 	[ -d "/proc/$pid/fd" ] || return 1
 	for fd in /proc/"$pid"/fd/*; do
+		# BusyBox ash can skip logs, pipes and event descriptors without forking readlink.
+		[ -S "$fd" ] || continue
 		target=$(readlink "$fd" 2>/dev/null) || continue
 		case "$target" in
 			socket:\[*\])

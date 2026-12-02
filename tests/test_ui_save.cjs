@@ -27,7 +27,8 @@ function fixture(kind = 'Trojan') {
     alert(message) { context.alerts.push(message); },
     alerts: [], posts: [], requests: [],
     showhide(id, shown) { E(id).style.display = shown ? '' : 'none'; },
-    timers: [], setTimeout(callback) { context.timers.push(callback); }, do_js_beautify: text => text, pack_js: text => text,
+    timers: [], setTimeout(callback) { context.timers.push(callback); }, clearTimeout() {}, showSSLoadingBar() {},
+    do_js_beautify: text => text, pack_js: text => text,
     isJSON(text) { try { JSON.parse(text); return true; } catch { return false; } },
   };
   function $(selector) {
@@ -98,6 +99,34 @@ let passed = 0;
 function test(name, run) {
   run(); passed++; console.log('PASS ' + name);
 }
+
+test('Adjacent duplicate apply requests coalesce and a failed request can be retried', () => {
+  const {context:c,E}=fixture('Trojan');
+  c.push_data=c.actualPushData;c.showSSLoadingBar=()=>{};
+  const writes=()=>c.requests.filter(r=>r.url==='/applydb.cgi?p=ss');
+  c.save();c.save();
+  assert.equal(writes().length,1);
+  writes()[0].error({status:500});
+  assert.equal(writes().length,1);
+  c.save();assert.equal(writes().length,2);
+  E('ss_basic_server').value='second.example.com';
+  c.save();c.save();
+  writes()[1].success('ok');assert.equal(writes().length,3);
+  assert.equal(new URLSearchParams(writes()[2].data).get('ss_basic_server'),'second.example.com');
+  writes()[2].success('ok');assert.equal(writes().length,3);
+});
+
+test('A different queued command separates matching applies, including stop requests', () => {
+  const {context:c}=fixture();
+  c.push_data=c.actualPushData;c.showSSLoadingBar=()=>{};
+  const writes=()=>c.requests.filter(r=>r.url==='/applydb.cgi?p=ss');
+  c.submit_ss_configuration({ss_basic_enable:'0'});c.submit_ss_configuration({ss_basic_enable:'0'});
+  c.push_data({SystemCmd:'ss_v2ray_xray.sh',ss_binary_update:'2'});
+  c.submit_ss_configuration({ss_basic_enable:'0'});
+  writes()[0].success('ok');assert.equal(new URLSearchParams(writes()[1].data).get('SystemCmd'),'ss_v2ray_xray.sh');
+  writes()[1].success('ok');assert.equal(new URLSearchParams(writes()[2].data).get('SystemCmd'),'ss_config.sh');
+  writes()[2].success('ok');assert.equal(writes().length,3);
+});
 
 test('Pending main saves serialize and reverting to the original value remains an explicit write', () => {
   const {context:c,E}=fixture('Trojan');
@@ -511,11 +540,13 @@ test('Node list exposes per-node HY2 settings without creating a legacy index-ze
   for(const field of c.HY2_NODE_FIELDS)assert.equal(confs['2'][field],c.db_ss['ssconf_basic_'+field+'_2']);
 });
 
-test('Applying a HY2 node from its list loads its settings before scheduled save', () => {
+test('Applying a HY2 node from its list submits the selected settings during the click', () => {
   const {context:c,E}=fixture('Hysteria2');installHy2Pair(c);c.ss_node_sel();
   E('ss_basic_hy2_obfs_password').value='wrong-node-A';c.apply_this_ss_node({id:'apply_ss_node_2'});
   assert.equal(E('ssconf_basic_node').value,'2');assert.equal(E('ss_basic_hy2_obfs_password').value,'secret-B');
-  assert(c.timers.includes('save();'));
+  assert.equal(c.posts.length,1);
+  assert.equal(c.posts[0].ssconf_basic_node,'2');
+  assert(!c.timers.includes('save();'));
 });
 
 
@@ -876,11 +907,63 @@ test('Restore requires a selected backup and confirmation; stale upload callback
 test('Log reads discard late output and stop retrying after read failures', () => {
   const {context:c,E}=fixture('Trojan'); E('tablet_7').style.display='';
   c.get_log();c.get_log();const [old,current]=c.requests.splice(0);
-  old.success('stale');assert.notEqual(E('log_content1').value,'stale');
-  current.success('current XU6J03M6');assert.equal(E('log_content1').value,'current ');assert(!c.timers.length);
+  assert.equal(current.url,'/dbconf?p=koolss_log');
+  const text='最近一次启停记录', body=encode(text);
+  c.db_koolss_log={koolss_log_data:'123-1 0 0 '+body.length+':'+body};
+  old.success();assert.equal(E('log_content1').value,'');
+  current.success();assert.equal(E('log_content1').value,text);assert(!c.timers.length);
   c.get_realtime_log();
   for(let i=0;i<3;i++) {c.requests.pop().error(); if(i<2)c.timers.pop()();}
   assert(E('ss_command_log_info').textContent.includes('无法读取'));assert.equal(E('ok_button').style.display,'');
+});
+
+test('Apply opens immediately, ignores other command terminators and reports its own exit status', () => {
+  const {context:c,E}=fixture(); c.push_data=c.actualPushData;
+  const titles=[];c.showSSLoadingBar=action=>titles.push(action);c.refresh_udp_runtime=()=>{};
+  c.save();assert.equal(titles.length,1);
+  const post=c.requests.shift();
+  const record=JSON.parse(Buffer.from(new URLSearchParams(post.data).get('ss_config_apply'),'base64'));
+  const id=record.ss_runtime_apply_id;assert.match(id,/^\d+-\d+$/);
+  c.timers.shift()();c.requests.shift().success('previous rule result\nXU6J03M6\n');
+  assert.equal(E('log_content3').value,'');
+  c.timers.shift()();assert.equal(c.requests[0].url,'/dbconf?p=koolss_log');
+  c.db_koolss_log={koolss_log_data:id+' running'};c.requests.shift().success();
+  c.timers.shift()();
+  c.requests.shift().success('SS_APPLY '+id+'\nstill running XU6J03M6\n');
+  assert.equal(E('log_content3').value,'still running XU6J03M6');
+  c.timers.shift()();
+  c.requests.shift().success('SS_APPLY '+id+'\nfailed\nSS_APPLY_END '+id+' 7\nXU6J03M6\n');
+  assert.equal(E('log_content3').value,'failed');assert(E('ss_command_log_info').textContent.includes('7'));
+  post.success();assert.equal(titles.length,1);
+});
+
+test('Identical log polls skip redraw and appending preserves manual scroll and selection', () => {
+  const {context:c}=fixture();let writes=0, text='first line', selected;
+  const area={get value(){return text},set value(x){writes++;text=x;this.scrollTop=0},
+    scrollTop:30,scrollLeft:24,scrollHeight:400,clientHeight:100,selectionStart:3,selectionEnd:6,
+    setSelectionRange(a,b){selected=[a,b]}};
+  c.updateLogText(area,text);assert.equal(writes,0);
+  c.updateLogText(area,text+'\nmore');assert.equal(writes,1);
+  assert.equal(area.scrollTop,30);assert.equal(area.scrollLeft,24);assert.deepEqual(selected,[3,6]);
+});
+
+test('Recent command view keeps rule output and recognizes only a final firmware marker', () => {
+  const {context:c,E}=fixture();E('ss_log_source').value='firmware';c.get_log();
+  const first=c.requests.shift();assert.equal(first.url,'/cmdRet_check.htm');
+  first.success('规则说明内的 XU6J03M6 文本');assert.equal(c.timers.length,1);
+  c.timers.shift()();c.requests.shift().success('更新完成\nXU6J03M6\n');
+  assert.equal(E('log_content1').value,'更新完成');assert(!c.timers.length);
+  E('ss_log_source').value='apply';c.get_log();assert.equal(c.requests.shift().url,'/dbconf?p=koolss_log');
+});
+
+test('A busy router may keep the apply POST open through multiple failed reads', () => {
+  const {context:c,E}=fixture();c.push_data=c.actualPushData;c.save();const post=c.requests.shift();
+  const token=JSON.parse(Buffer.from(new URLSearchParams(post.data).get('ss_config_apply'),'base64')).ss_runtime_apply_id;
+  for(let i=0;i<4;i++){c.timers.shift()();c.requests.shift().error();}
+  assert(!E('ss_command_log_info').textContent.includes('无法读取'));post.success();
+  c.timers.shift()();const pending=c.requests.find(r=>r.url==='/dbconf?p=koolss_log');assert(pending);
+  c.db_koolss_log={koolss_log_data:token+' 9 0 0:'};pending.success();
+  assert(E('ss_command_log_info').textContent.includes('9'));
 });
 
 test('Node table escapes stored text, labels controls, and protects the active row', () => {
@@ -1007,17 +1090,24 @@ test('Runtime summary keeps UDP and DNS warnings visible and preserves expanded 
   c.udp_runtime = {ss_runtime_udp_state: 'quic_game', ss_runtime_udp_probe: 'warn',
     ss_runtime_udp_probe_text: 'Game端口没有命中', ss_runtime_dns_state: 'default',
     ss_runtime_dns_fastlookup: 'want_but_off', ss_runtime_dns_query_state: 'degraded'};
-  E('ss_state4_more').open = true;
+  const toggle = E('ss_state4_more');
+  toggle.setAttribute('aria-controls', 'ss_state4_detail');
+  c.toggleRuntimeDetail(toggle);
   c.update_udp_indicator(); c.update_dns_indicator();
   assert(E('ss_state4').innerHTML.includes('核对游戏端口'));
   assert(E('ss_state4_detail').textContent.includes('没有命中'));
-  assert(E('ss_state4_more').open);
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(E('ss_state4_detail').hidden, false);
+  assert.equal(E('ss_state5_detail').hidden, true);
   assert(E('ss_state5').innerHTML.includes('fastlookup 未生效') && E('ss_state5').innerHTML.includes('查询超时'));
   c.udp_runtime = {ss_runtime_udp_state: 'disabled', ss_runtime_dns_state: 'off', ss_runtime_dns_text:'插件未启用'};
   c.update_udp_indicator(); c.update_dns_indicator(); c.setStatusPower(true);
   assert.equal(E('ss_status1').getAttribute('data-off'), 'true');
   assert.equal(E('ss_state4_row').getAttribute('data-quiet'), 'true');
   assert.equal(E('ss_state5_row').getAttribute('data-quiet'), 'true');
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(toggle.hidden, true);
+  assert.equal(E('ss_state4_detail').hidden, true);
 });
 
 console.log(JSON.stringify({ completeSaveRegressions: passed }));

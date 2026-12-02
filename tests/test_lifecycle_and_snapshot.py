@@ -26,6 +26,76 @@ ARM_JQ = ROOT / "shadowsocks/bin/jq"
 
 
 class LifecycleLockTests(unittest.TestCase):
+    def test_apply_log_preserves_exit_and_latest_owner_under_overlap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wrapper = SS_CONFIG.read_text().replace("/koolshare/scripts/ss_compat.sh",
+                str(ROOT / "shadowsocks/scripts/ss_compat.sh")).replace(
+                "/koolshare/ss/ssconfig.sh", str(root / "child")).replace(
+                "/var/lock/koolss_log.lock", str(root / "lock")).replace(
+                "/tmp/koolss_apply_log", str(root / "capture"))
+            (root / "wrapper").write_text(wrapper)
+            (root / "dbus").write_text('''#!/bin/sh
+case "$1" in
+  get) cat "$LOG_TEST_DIR/$2" 2>/dev/null ;;
+  set) value=${2#*=}; printf '%s' "$value" | cut -b 1-3500 | tr -d '\\n' > "$LOG_TEST_DIR/${2%%=*}" ;;
+esac
+''')
+            (root / "child").write_text('''#!/bin/sh
+echo started "$SS_APPLY_ID"
+umask > "$LOG_TEST_DIR/observed_umask"
+if [ "$SS_APPLY_ID" = "123-1" ]; then
+    touch "$LOG_TEST_DIR/ready"
+    while [ ! -f "$LOG_TEST_DIR/release" ]; do sleep 0.02; done
+else
+    # A user's post-start hook can leave stdout open after returning.
+    sleep 8 &
+    echo "$!" > "$LOG_TEST_DIR/sleeper"
+    awk 'BEGIN { for (i=0; i<600; i++) print "long Chinese log 模拟日志", i }'
+    echo 'final diagnostic' >&2
+fi
+exit 7
+''')
+            for program, source in [('ps', 'echo 1234-httpd'), ('base64_encode', 'base64'), ('base64_decode', 'base64 -d')]:
+                (root / program).write_text('#!/bin/sh\n' + source + '\n')
+            for name in ['ps', 'base64_encode', 'base64_decode', 'dbus']:
+                (root / name).chmod(0o755)
+            env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", LOG_TEST_DIR=tmp)
+            def start(token):
+                record = json.dumps({'ss_basic_enable': '1', 'ss_runtime_apply_id': token})
+                (root / "ss_config_apply").write_text(base64.b64encode(record.encode()).decode())
+                return subprocess.Popen(["sh", str(root / "wrapper")], env=env, text=True, umask=0o027,
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            import time
+            import signal
+            older = start('123-1')
+            try:
+                deadline = time.monotonic() + 4
+                while not (root / 'ready').exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue((root / 'ready').exists())
+                newer = start('123-2')
+                out, err = newer.communicate(timeout=4)
+                self.assertEqual(newer.returncode, 7, err)
+                self.assertEqual(int((root / 'observed_umask').read_text(), 8), 0o027)
+                self.assertIn('SS_APPLY_END 123-2 7', out)
+                self.assertNotIn('SS_CAPTURE_DONE', out)
+                saved = (root / 'koolss_log_data').read_text()
+                header, encoded = saved.split(':')
+                self.assertEqual(header.split(), ['123-2', '7', '1', str(len(encoded))])
+                self.assertIn('final diagnostic', base64.b64decode(encoded).decode())
+            finally:
+                (root / 'release').touch()
+                if (root / 'sleeper').exists():
+                    try:
+                        os.kill(int((root / 'sleeper').read_text()), signal.SIGTERM)
+                    except ProcessLookupError:
+                        pass
+                out, err = older.communicate(timeout=4)
+            self.assertIn('SS_APPLY_END 123-1 7', out)
+            self.assertEqual((root / 'koolss_log_data').read_text(), saved)
+            self.assertEqual(list(root.glob('capture.*')), [])
+
     def test_persistent_lock_prevents_three_way_flock_overlap(self):
         with tempfile.TemporaryDirectory() as tmp:
             lock = Path(tmp) / "koolss.lock"
@@ -150,6 +220,8 @@ printf 'PW=%s\nBLK=%s\nOPTS=%s\nORIG=%s\nACL=%s\n' \
             {"ss_basic_enable": "1", "ss_a": "line1\nline2"},
             {"ss_basic_enable": "1", "ss_a": "line1\rline2"},
             {"ss_basic_enable": "1", "ss_a": "null\x00byte"},
+            {"ss_basic_enable": "1", "ss_a": "\x00前置字符"},
+            {"ss_basic_enable": "1", "ss_a": 0},
             ["not", "an", "object"],
         ]
         for bad in bad_records:

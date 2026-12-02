@@ -230,7 +230,7 @@ function configurationDelta(settings) {
 	}
 	return delta;
 }
-function configurationApplyRecord(settings) {
+function configurationApplyRecord(settings, requestId) {
 	var record = {}, key, val;
 	for (key in db_ss) {
 		if (db_ss[key] !== undefined && db_ss[key] !== "") record[key] = String(db_ss[key]);
@@ -253,29 +253,38 @@ function configurationApplyRecord(settings) {
 			delete record[key];
 		}
 	}
+	if (requestId) record.ss_runtime_apply_id = requestId;
 	return Base64.encode(JSON.stringify(record));
 }
 function drainSsWrites() {
 	if (ssWriteBusy || !ssWriteQueue.length) return;
 	ssWriteBusy = true;
 	ssWriteEpoch++;
-	ssWriteQueue.shift()(function() { ssWriteBusy = false; drainSsWrites(); });
+	ssWriteQueue[0].send(function() {
+		ssWriteQueue.shift();
+		ssWriteBusy = false;
+		drainSsWrites();
+	});
 }
-function queueSsWrite(send) {
-	ssWriteQueue.push(send);
+function queueSsWrite(send, applyKey) {
+	var last = ssWriteQueue[ssWriteQueue.length - 1];
+	if (applyKey && last && last.applyKey === applyKey) return;
+	ssWriteQueue.push({send: send, applyKey: applyKey});
 	drainSsWrites();
 }
-function ssWriteAjax(options, prepare) {
+function ssWriteAjax(options, prepare, applyKey) {
 	queueSsWrite(function(done) {
-		if (prepare) prepare(options);
 		var success = options.success, error = options.error, finished = false;
 		function finish() { if (!finished) { finished = true; done(); } }
 		options.success = function(response) { try { if (success) success(response); } finally { finish(); } };
 		options.error = function(xhr) {
 			try { if (error) error(xhr); else alert("配置保存失败，请重试。"); } finally { finish(); }
 		};
-		try { $.ajax(options); } catch (err) { options.error(err); }
-	});
+		try {
+			if (prepare) prepare(options);
+			$.ajax(options);
+		} catch (err) { options.error(err); }
+	}, applyKey);
 }
 var HY2_FORM_FIELDS = ["obfs_type", "obfs_password", "gecko_min", "gecko_max", "cc_mode", "bbr_profile",
 	"bandwidth_up_value", "bandwidth_down_value", "fast_open", "lazy"];
@@ -1030,13 +1039,18 @@ function submit_ss_configuration(post_dbus, savedNode) {
 function push_data(obj, savedNode) {
 	var stoppingFromSwitch = obj.ss_basic_enable === "0" && E("ss_basic_enable").disabled;
 	var submittedMain = savedNode !== undefined && String(savedNode) == E("ssconf_basic_node").value ? captureMainNodeForm() : null;
+	var applyKey = obj.SystemCmd === "ss_config.sh" ? JSON.stringify([savedNode, obj]) : null;
+	var requestId, action = db_ss.ss_basic_action;
 	ssWriteAjax({
 		type: "POST",
 		url: '/applydb.cgi?p=ss',
 		contentType: "application/x-www-form-urlencoded",
 		dataType: 'text',
-		data: $.param(obj),
 		error: function() {
+			if (requestId && ssCommandRequest === requestId && activeLogReads.command) {
+				activeLogReads.command.pendingPost = false;
+				E("ss_command_log_info").textContent = "提交结果未获确认，正在检查路由器上的启停记录…";
+			}
 			if (stoppingFromSwitch) {
 				E("ss_basic_enable").disabled = false;
 				E("ss_basic_enable").checked = db_ss.ss_basic_enable == "1";
@@ -1048,21 +1062,29 @@ function push_data(obj, savedNode) {
 			alert("配置保存失败，请重试。");
 		},
 		success: function(response) {
+			if (requestId && ssCommandRequest === requestId && activeLogReads.command) activeLogReads.command.pendingPost = false;
 			cacheSavedNodeSettings(obj);
 			if (stoppingFromSwitch) E("ss_basic_enable").disabled = false;
 			if (submittedMain && submittedMain.node == E("ssconf_basic_node").value) {
 				mainNodeBaseline = submittedMain;
 				mergeSavedMainNode(savedNode);
 			}
-			showSSLoadingBar();
-			noChange2 = 0;
-			setTimeout("get_realtime_log();", 500);
+			if (!requestId) {
+				showSSLoadingBar(action);
+				setTimeout(get_realtime_log, 0);
+			}
 		}
 	}, function(options) {
 		var delta = configurationDelta(obj);
-		if (savedNode !== undefined || obj.ss_basic_enable !== undefined) delta.ss_config_apply = configurationApplyRecord(obj);
+		if (applyKey) {
+			requestId = Date.now() + "-" + Math.floor(Math.random() * 1000000000);
+			delta.ss_config_apply = configurationApplyRecord(obj, requestId);
+			ssCommandRequest = requestId;
+			showSSLoadingBar(action);
+			startApplyLog("command", requestId);
+		}
 		options.data = $.param(delta);
-	});
+	}, applyKey);
 }
 
 function decode_show() {
@@ -1124,12 +1146,21 @@ function statusChip(kind, label) {
 	return '<span class="ss-chip ss-chip-' + kind + '">' + tableText(label) + '</span>';
 }
 
-// Keep the disclosure itself in the DOM so polling cannot close it or move keyboard focus.
+function toggleRuntimeDetail(button) {
+	var panel = E(button.getAttribute("aria-controls"));
+	var open = button.getAttribute("aria-expanded") !== "true";
+	button.setAttribute("aria-expanded", open ? "true" : "false");
+	panel.hidden = !open;
+}
+
 function runtimeIndicator(id, html, detail, quiet) {
 	if (!E(id)) return;
 	E(id).innerHTML = html;
-	E(id + "_detail").textContent = detail || "";
-	E(id + "_more").hidden = !detail;
+	var button = E(id + "_more"), panel = E(id + "_detail");
+	panel.textContent = detail || "";
+	button.hidden = !detail;
+	if (!detail) button.setAttribute("aria-expanded", "false");
+	panel.hidden = button.getAttribute("aria-expanded") !== "true";
 	E(id + "_row").setAttribute("data-quiet", quiet ? "true" : "false");
 }
 
@@ -2650,7 +2681,7 @@ function apply_this_ss_node(s) { //应用此节点
 	loadHy2NodeForm(node_sel);
 	mainNodeBaseline = captureMainNodeForm();
 	verifyFields();
-	setTimeout("save();", 500);
+	save();
 }
 
 function remove_conf_table(o) { //删除节点功能
@@ -2912,8 +2943,8 @@ function submitToolAction(group, status, buttons, action, data) {
 			cacheSavedNodeSettings(data);
 			db_ss.ss_basic_action = action;
 			toolNotice(status, "请求已提交，请查看运行日志。");
-			showSSLoadingBar();
-			setTimeout(get_realtime_log, 500);
+			showSSLoadingBar(action);
+			setTimeout(get_realtime_log, 0);
 		},
 		error: function() { toolNotice(status, "请求未获确认，请检查连接和运行日志。"); },
 		complete: function() { delete ssToolBusy[group]; pending(false); }
@@ -3193,6 +3224,7 @@ function markSettingsTab(id) {
 
 function selectSettingsTab(id) {
 	if (!settingsPanels[id]) return;
+	if (id !== "show_btn7") cancelLogRead("panel");
 	markSettingsTab(id);
 	Object.keys(settingsPanels).forEach(function(key) {
 		E(settingsPanels[key]).style.display = key === id ? "" : "none";
@@ -3261,64 +3293,140 @@ function ss_node_info_return() {
 	E("ss_node_list_table_btn").style.display = "none";
 }
 
-var ssLogReads = { panel: 0, command: 0 };
-function get_log() { readCommandOutput(false); }
-function get_realtime_log() { readCommandOutput(true); }
-function readCommandOutput(command) {
-	var source = command ? "command" : "panel";
-	var seq = ++ssLogReads[source], attempts = 0, last = null, stable = 0, failures = 0;
+var ssLogReads = {panel: 0, command: 0}, activeLogReads = {}, ssCommandRequest = "";
+function cancelLogRead(source) {
+	var job = activeLogReads[source];
+	++ssLogReads[source];
+	delete activeLogReads[source];
+	if (!job) return;
+	if (job.timer != null) clearTimeout(job.timer);
+	if (job.xhr && typeof job.xhr.abort == "function") job.xhr.abort();
+}
+
+function updateLogText(area, text) {
+	if (area.value === text) return;
+	var top = area.scrollTop, left = area.scrollLeft, start = area.selectionStart, end = area.selectionEnd;
+	var follow = !area.value || area.scrollHeight - top - area.clientHeight < 8;
+	area.value = text;
+	if (start != null && end > start && area.setSelectionRange) {
+		area.setSelectionRange(start, end);
+		follow = false;
+	}
+	area.scrollTop = follow ? area.scrollHeight : top;
+	area.scrollLeft = left;
+}
+
+function parseApplyStream(output, id) {
+	var lines = output.replace(/\r\n/g, "\n").split("\n");
+	var start = lines.indexOf("SS_APPLY " + id);
+	if (start < 0) return null;
+	var body = lines.slice(start + 1);
+	// Firmware may append its own terminator after the wrapper exits.
+	while (body.length && (body[body.length-1] === "" || body[body.length-1] === "XU6J03M6")) body.pop();
+	var end = /^SS_APPLY_END ([0-9]+-[0-9]+) ([0-9]+)$/.exec(body[body.length-1]);
+	var status = null;
+	if (end && end[1] === id) { body.pop(); status = Number(end[2]); }
+	return {text: body.join("\n"), status: status};
+}
+
+function get_log() {
+	startApplyLog("panel", null, E("ss_log_source").value === "firmware");
+}
+function get_realtime_log() {
+	startApplyLog("command", null);
+}
+function startApplyLog(source, id, firmwareLog) {
+	cancelLogRead(source);
+	var seq = ssLogReads[source], command = source === "command", legacy = firmwareLog || (command && !id);
 	var area = E(command ? "log_content3" : "log_content1");
-	function current() {
-		return seq == ssLogReads[source] && (command ?
-			E("LoadingBar").style.visibility != "hidden" : E("tablet_7").style.display != "none");
-	}
-	function stop(message) {
-		if (command) {
-			E("ok_button").style.display = "";
-			E("ok_button1").value = "关闭";
-			x = -1;
-			E("ss_command_log_info").textContent = message;
-		} else toolNotice("ss_log_info", message);
-	}
-	function poll() {
+	var info = E(command ? "ss_command_log_info" : "ss_log_info");
+	var job = activeLogReads[source] = {timer: null, xhr: null, pendingPost: command && !legacy};
+	var deadline = Date.now() + 300000, failures = 0, known = false;
+	info.style.display = "";
+	info.textContent = command ? "正在等待本次操作的日志…" : firmwareLog ? "正在读取最近命令…" : "正在读取最近一次启停日志…";
+	function current() { return seq === ssLogReads[source] && (command ?
+		E("LoadingBar").style.visibility !== "hidden" : E("tablet_7").style.display !== "none"); }
+	function finish(message, rc) {
 		if (!current()) return;
-		if (++attempts > 300) { stop("读取已超时，可在查看日志页重新读取。"); return; }
-		$.ajax({
-			url: "/cmdRet_check.htm", dataType: "text", cache: false, timeout: 6000,
+		delete activeLogReads[source];
+		info.textContent = message;
+		if (!command) return;
+		E("ok_button").style.display = "";
+		E("ok_button1").value = "关闭";
+		x = -1;
+		if (rc === 0 && (typeof ssCommandPaused === "undefined" || !ssCommandPaused)) {
+			x = 1;
+			count_down_close(seq);
+		}
+		if (rc != null) refresh_udp_runtime();
+	}
+	function next(fn, ms) {
+		if (!current()) return;
+		if (Date.now() >= deadline) { finish("读取超时，可重新读取最近一次启停日志。"); return; }
+		job.timer = setTimeout(fn, ms);
+	}
+	function error(retry) {
+		if (!current()) return;
+		if (job.pendingPost) next(retry, 1000);
+		else if (++failures >= 3) finish("无法读取日志，请检查连接后重新读取。");
+		else next(retry, 750);
+	}
+	function done(rc) {
+		finish(rc === 0 ? "本次操作已完成。" : rc === 75 ? "本次操作已被后续请求取代。" : "操作失败（退出码 " + rc + "）。", rc);
+	}
+	function archive() {
+		if (!current()) return;
+		job.xhr = $.ajax({url: "/dbconf?p=koolss_log", dataType: "script", cache: false, timeout: 4000,
+			success: function() {
+				if (!current()) return;
+				var raw = typeof db_koolss_log !== "undefined" && db_koolss_log.koolss_log_data;
+				var record = /^([0-9]+-[0-9]+) (running|[0-9]+)(?: (missing|[01])(?: ([0-9]+):([A-Za-z0-9+/=]*))?)?$/.exec(raw || "");
+				if (!record) {
+					if (!command) {
+						if (raw) { error(archive); return; }
+						updateLogText(area, ""); finish("还没有网页启停记录。"); return;
+					}
+					next(stream, 500); return;
+				}
+				if (id && record[1] !== id) {
+					if (known) { finish("已有更新的启停记录。"); return; }
+					next(stream, 500); return;
+				}
+				id = record[1];
+				known = true;
+				if (record[2] === "running") { failures = 0; next(stream, 350); return; }
+				if (record[3] === "missing") { finish("操作已结束（退出码 " + record[2] + "），路由器未能保存日志。"); return; }
+				if (record[4] === undefined || Number(record[4]) !== record[5].length) { error(archive); return; }
+				updateLogText(area, (record[3] === "1" ? "（仅保留最近的日志）\n" : "") + Base64.decode(record[5]));
+				done(Number(record[2]));
+			}, error: function() { error(archive); }});
+	}
+	function stream() {
+		if (!current()) return;
+		job.xhr = $.ajax({url: "/cmdRet_check.htm", dataType: "text", cache: false, timeout: 4000,
 			success: function(output) {
 				if (!current()) return;
 				failures = 0;
-				var finished = output.indexOf("XU6J03M6") >= 0;
-				area.value = output.replace("XU6J03M6", "");
-				if (command) area.scrollTop = area.scrollHeight;
-				if (finished) {
-					if (command) {
-						stop("日志已结束。");
-						refresh_udp_runtime();
-						if (typeof ssCommandPaused == "undefined" || !ssCommandPaused) {
-							x = 5;
-							count_down_close(seq);
-						}
-					} else stop("日志已读完。");
-					return;
+				if (legacy) {
+					var marker = /(?:^|\n)XU6J03M6\s*$/.exec(output);
+					updateLogText(area, marker ? output.slice(0, marker.index) : output);
+					if (marker) { finish("日志已结束。", 0); return; }
+					if (firmwareLog && !output) { finish("当前命令日志为空。"); return; }
+				} else {
+					var read = parseApplyStream(output, id);
+					if (!read) { next(archive, 350); return; }
+					known = true;
+					updateLogText(area, read.text);
+					if (read.status !== null) { done(read.status); return; }
 				}
-				stable = output === last ? stable + 1 : 0;
-				last = output;
-				if (!command && stable >= 3) { stop(output ? "暂无新内容。" : "当前日志为空。"); return; }
-				setTimeout(poll, command ? 1000 : 700);
-			},
-			error: function() {
-				if (!current()) return;
-				if (++failures >= 3) { stop("无法读取日志，请检查连接后重新读取。"); return; }
-				setTimeout(poll, 1200);
-			}
-		});
+				info.textContent = "正在读取运行日志…";
+				next(stream, 500);
+			}, error: function() { error(legacy ? stream : archive); }});
 	}
-	if (command) {
-		E("ok_button").style.display = "";
-		E("ss_command_log_info").textContent = "正在读取运行日志…";
-	} else toolNotice("ss_log_info", "正在读取日志…");
-	poll();
+	// Give the POST the first HTTP connection on old single-threaded firmware.
+	if (command && !legacy) next(stream, 0);
+	else if (legacy) stream();
+	else archive();
 }
 
 function count_down_close(seq) {
@@ -3947,11 +4055,13 @@ function set_cron(action) {
 												</div>
 												<div class="ss-status-cell" id="ss_state4_row">
 													<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(116)">UDP 代理</a><span id="ss_state4">等待读取</span>
-													<details id="ss_state4_more" hidden><summary>UDP 详情</summary><p id="ss_state4_detail"></p></details>
+													<button type="button" id="ss_state4_more" class="ss-detail-toggle" aria-controls="ss_state4_detail" aria-expanded="false" onclick="toggleRuntimeDetail(this)" hidden>UDP 详情</button>
+													<p id="ss_state4_detail" class="ss-runtime-detail" hidden></p>
 												</div>
 												<div class="ss-status-cell" id="ss_state5_row">
 													<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(106)">DNS 劫持</a><span id="ss_state5">等待读取</span>
-													<details id="ss_state5_more" hidden><summary>DNS 详情</summary><p id="ss_state5_detail"></p></details>
+													<button type="button" id="ss_state5_more" class="ss-detail-toggle" aria-controls="ss_state5_detail" aria-expanded="false" onclick="toggleRuntimeDetail(this)" hidden>DNS 详情</button>
+													<p id="ss_state5_detail" class="ss-runtime-detail" hidden></p>
 												</div>
 											</div>
 										</section>
@@ -5605,7 +5715,8 @@ taobao.com
 										<!--log_content-->
 										<div id="tablet_7" role="tabpanel" aria-labelledby="show_btn7" style="display: none;">
 												<div id="log_content" style="margin-top:-1px;display:none;overflow:hidden;outline: 1px solid #222;">
-													<button type="button" class="ss_btn" onclick="get_log()">重新读取</button> <span id="ss_log_info" role="status"></span>
+												<select id="ss_log_source" class="input_option" aria-label="日志来源" onchange="get_log()"><option value="apply">最近启停</option><option value="firmware">最近命令</option></select>
+												<button type="button" class="ss_btn" onclick="get_log()">重新读取</button> <span id="ss_log_info" role="status"></span>
 													<textarea cols="63" rows="36" wrap="off" readonly="readonly" id="log_content1" style="width:97%; padding-left:4px; padding-right:37px; border:0px solid #222; font-family:'Lucida Console'; font-size:11px; background:#475A5F; color:#FFFFFF;outline:none;overflow-x:hidden;" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
 												</div>
 										</div>		

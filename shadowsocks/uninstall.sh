@@ -63,7 +63,7 @@ sed -i '/ss_config.sh/d;/ssconfig.sh/d' /koolshare/scripts/nat-start >/dev/null 
 
 # 运行时状态键（界面状态栏用）。这些键不属于用户配置，卸载后留着会让重装前的
 # 旧状态显示在新装的界面上。
-for k in ss_runtime_diag_request ss_runtime_test_busy ss_runtime_test_done ss_runtime_test_error \
+for k in koolss_log_data ss_runtime_diag_request ss_runtime_test_busy ss_runtime_test_done ss_runtime_test_error \
          ssconf_basic_test_request ss_local_submit_id ss_runtime_udp_state ss_runtime_udp_text ss_runtime_udp_probe \
          ss_runtime_udp_probe_text ss_runtime_udp_probe_time \
          ss_runtime_udp_probe_game_prev ss_runtime_udp_probe_game_prev_t \

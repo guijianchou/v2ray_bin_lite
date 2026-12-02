@@ -932,11 +932,21 @@ font[color="#A0A0A0"] { color: var(--ss-muted) !important; }
 	text-decoration: none;
 	white-space: nowrap;
 }
-#ss_status1 details { display: contents; }
-#ss_status1 details[hidden] { display: none; }
-#ss_status1 summary { justify-self: end; font-size: 11.5px; color: var(--ss-muted); cursor: pointer; }
-#ss_status1 details p {
+#ss_status1 .ss-detail-toggle {
+	justify-self: end;
+	padding: 2px 0;
+	border: 0;
+	background: transparent;
+	color: var(--ss-muted);
+	font: inherit;
+	font-size: 11.5px;
+	cursor: pointer;
+}
+#ss_status1 .ss-detail-toggle::before { display: inline-block; margin-right: 4px; content: "▸"; }
+#ss_status1 .ss-detail-toggle[aria-expanded="true"]::before { transform: rotate(90deg); }
+#ss_status1 .ss-runtime-detail {
 	grid-column: 1 / -1;
+	min-width: 0;
 	margin: 3px 0 5px;
 	padding: 5px 8px;
 	border-left: 2px solid var(--ss-hair);
