@@ -386,6 +386,7 @@ restore_conf(){
 
 kill_process(){
 	SS_DNS_SOCKS_READY=0
+	unset SS_EXIT_CORE_PID SS_EXIT_CORE_TIME SS_EXIT_SOCKS_PID SS_EXIT_SOCKS_TIME SS_EXIT_PORT
 	ss_udp_forget_core
 	xray_process=`pidof xray`
 	if [ -n "$xray_process" ];then 
@@ -1705,13 +1706,71 @@ xray_wait_ready(){
 	ss_wait_core_ready "$pid" "$tcp_ports" "$udp_ports"
 }
 
+# DNS7 Xray and Naive normally have no SOCKS inbound in their base JSON. Use
+# the same process and node for the probe. A failed optional configuration
+# falls through to the caller's original launch, including its readiness checks.
+ss_start_optional_socks(){
+	local binary="$1" config="$2" port=23456 work pid identity udp=""
+	[ -s "$config" ] || return 1
+	if ss_tcp_listening "$port"; then
+		case "$binary:$ss_foreign_dns" in naive:3|naive:5|naive:9|naive:10) return 1 ;; esac
+		port=$((40000 + $$ % 16000))
+		ss_tcp_listening "$port" && return 1
+	fi
+	work=$(ss_private_dir /tmp/ss-core-probe) || return 1
+	if [ "$binary" = xray ]; then
+		jq --arg port "$port" '.inbounds += [{tag:"in-exit-probe", protocol:"socks",
+			listen:"127.0.0.1", port:($port|tonumber), settings:{auth:"noauth",udp:false}}]' "$config" > "$work/config.json" &&
+			set -- xray run "-config=$work/config.json" || { rm -rf "$work"; return 1; }
+		udp=$DNSF_PORT
+		[ "$mangle" != 1 ] || udp="3333 $udp"
+	else
+		jq --arg port "$port" '.listen = [.listen, ("socks://127.0.0.1:" + $port)]' "$config" > "$work/config.json" &&
+			set -- naive "$work/config.json" || { rm -rf "$work"; return 1; }
+	fi
+	"$@" 8>&- >/dev/null 2>&1 & pid=$!
+	identity=$(ss_process_start_time "$pid")
+	if ss_wait_core_ready "$pid" "3333 $port" "$udp"; then
+		rm -rf "$work"
+		SS_EXIT_PORT=$port
+		SS_EXIT_SOCKS_PID=$SS_EXIT_CORE_PID
+		SS_EXIT_SOCKS_TIME=$SS_EXIT_CORE_TIME
+		if [ "$binary" = naive ] && [ "$port" = 23456 ]; then SS_DNS_SOCKS_READY=1; fi
+		echo_date "$binary 启动成功，pid：$pid"
+		return 0
+	fi
+	if [ -n "$identity" ] && [ "$(ss_process_start_time "$pid")" = "$identity" ]; then
+		kill -KILL "$pid" 2>/dev/null
+	fi
+	wait "$pid" 2>/dev/null
+	rm -rf "$work"
+	echo_date "可选 SOCKS 监听不可用，恢复原核心配置。"
+	return 1
+}
+
+ss_publish_exit_owner(){
+	local file=${SS_EXIT_OWNER_FILE:-/tmp/ss_exit_socks.owner} mode=shared
+	[ -n "$SS_EXIT_CORE_PID" ] && [ -n "$SS_EXIT_CORE_TIME" ] || return 0
+	if [ -z "$SS_EXIT_SOCKS_PID" ]; then
+		case "$ss_basic_type" in 0) mode=ss ;; 1) mode=ssr ;; *) return 0 ;; esac
+	fi
+	(umask 077; printf '%s %s %s %s %s %s %s\n' "$1" "$SS_EXIT_CORE_PID" "$SS_EXIT_CORE_TIME" \
+		"$mode" "${SS_EXIT_SOCKS_PID:-0}" "${SS_EXIT_SOCKS_TIME:-0}" "${SS_EXIT_PORT:-0}" >"$file.$$" &&
+		printf '%s\n' "${ss_basic_ss_v2ray_plugin:-0}" "$ss_basic_ss_v2ray_plugin_opts" >>"$file.$$") &&
+		mv -f "$file.$$" "$file"
+}
+
 start_xray() {
 	# xray start
 	cd /koolshare/bin
 	#export GOGC=30
-	xray run -config=/koolshare/ss/v2ray.json 8>&- >/dev/null 2>&1 &
-	local xrayPID=$! dns_mode=""
-	[ "$ss_foreign_dns" = "7" ] && dns_mode=dns
+	local xrayPID dns_mode=""
+	if [ "$ss_foreign_dns" = "7" ]; then
+		dns_mode=dns
+		ss_start_optional_socks xray "$V2RAY_CONFIG_FILE" && return 0
+	fi
+	xray run -config="$V2RAY_CONFIG_FILE" 8>&- >/dev/null 2>&1 &
+	xrayPID=$!
 	if ! xray_wait_ready "$xrayPID" "$dns_mode"; then
 		echo_date "xray 未能建立本次启动所需的TCP/UDP监听！"
 		close_in_five
@@ -1748,6 +1807,7 @@ start_trojango() {
 start_naiveproxy() {
 	# naiveproxy start
 	cd /koolshare/bin
+	if ss_start_optional_socks naive "$NAIVE_CONFIG_FILE"; then return 0; fi
 	naive $NAIVE_CONFIG_FILE 8>&- >/dev/null 2>&1 &
 	local naivePID=$!
 	if ! ss_wait_core_ready "$naivePID" 3333 ""; then
@@ -1818,9 +1878,11 @@ write_cron_job(){
 	# 代理核心崩了不再监听UDP/3333）能在界面上体现出来，而不是一直停在启动瞬间的快照。
 	sed -i '/ssudpstat/d' /var/spool/cron/crontabs/* >/dev/null 2>&1
 	cru a ssudpstat "*/5 * * * * /bin/sh /koolshare/ss/cru/udp.sh"
+	cru a ss_exit_ip "*/5 * * * * /bin/sh /koolshare/scripts/ss_exit_ip.sh"
 }
 
 kill_cron_job(){
+	cru d ss_exit_ip >/dev/null 2>&1
 	if [ -n "`cru l|grep ssupdate`" ];then
 		echo_date 删除shadowsocks规则定时更新任务...
 		sed -i '/ssupdate/d' /var/spool/cron/crontabs/* >/dev/null 2>&1
@@ -3125,6 +3187,8 @@ ss_stage_elapsed(){
 
 disable_ss(){
 	ss_stage_begin
+	dbus remove ss_runtime_exit_generation >/dev/null 2>&1
+	dbus remove ss_runtime_exit_report >/dev/null 2>&1
 	echo_date ======================= 梅林固件 - 【科学上网】 ========================
 	echo_date
 	echo_date ------------------------- 关闭【科学上网】 -----------------------------
@@ -3158,6 +3222,8 @@ disable_ss(){
 apply_ss(){
 	HY2_APPLY_PROFILE=""
 	SS_DNS_SOCKS_READY=0
+	dbus remove ss_runtime_exit_generation >/dev/null 2>&1
+	dbus remove ss_runtime_exit_report >/dev/null 2>&1
 	[ -n "$SS_STAGE_START" ] || ss_stage_begin
 	# now stop first
 	echo_date ======================= 梅林固件 - 【科学上网】 ========================
@@ -3267,6 +3333,13 @@ apply_ss(){
 	set_ss_trigger_job
 	# post-start
 	ss_post_start
+	# Publish a fresh generation after the new rules and listeners are live. The
+	# network requests run outside the apply lock and the command log.
+	local exit_generation="$(date +%s)-$$"
+	ss_publish_exit_owner "$exit_generation"
+	if dbus set "ss_runtime_exit_generation=$exit_generation"; then
+		sh /koolshare/scripts/ss_exit_ip.sh "$exit_generation" 8>&- </dev/null >/dev/null 2>&1 &
+	fi
 	ss_stage_elapsed "启动项与后置脚本"
 	HY2_APPLY_PROFILE=""
 	echo_date ------------------------ 【科学上网】 启动完毕 ------------------------

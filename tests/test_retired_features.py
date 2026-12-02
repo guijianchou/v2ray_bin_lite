@@ -52,6 +52,7 @@ dbus(){
   case "$1" in
     get) printf '%s' "${DB[$2]}" ;;
     set) DB[${2%%=*}]=${2#*=} ;;
+    remove) unset 'DB[$2]' ;;
     *) echo "Unexpected dbus action: $*" >&2; exit 94 ;;
   esac
   return 0

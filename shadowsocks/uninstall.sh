@@ -69,13 +69,13 @@ for k in koolss_log_data ss_runtime_diag_request ss_runtime_test_busy ss_runtime
          ss_runtime_udp_probe_game_prev ss_runtime_udp_probe_game_prev_t \
          ss_runtime_udp_probe_tproxy_prev ss_runtime_udp_probe_tproxy_prev_t \
          ss_runtime_dns_state ss_runtime_dns_text ss_runtime_dns_fastlookup \
-         ss_runtime_dns_query_state ss_runtime_config_revision ss_config_apply \
+         ss_runtime_dns_query_state ss_runtime_config_revision ss_runtime_exit_generation ss_runtime_exit_report ss_config_apply \
          ss_runtime_dns_arbiter ss_runtime_dns_fallback \
          ss_runtime_hy2_udp_unsupported ss_runtime_hy2_server_udp \
          ss_basic_hy2_udp ss_basic_hy2_log_level; do
 	dbus remove "$k" >/dev/null 2>&1
 done
-rm -f /tmp/hysteria.log /tmp/ss_udp_core.owner /tmp/ss_udp_rules.expected /tmp/ss-cdns.json /tmp/ss_dnsmasq.plan >/dev/null 2>&1
+rm -f /tmp/hysteria.log /tmp/ss_udp_core.owner /tmp/ss_exit_socks.owner /tmp/ss_udp_rules.expected /tmp/ss-cdns.json /tmp/ss_dnsmasq.plan >/dev/null 2>&1
 
 dbus remove softcenter_module_shadowsocks_home_url
 dbus remove softcenter_module_shadowsocks_install

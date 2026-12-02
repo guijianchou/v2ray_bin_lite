@@ -1085,6 +1085,29 @@ test('Connection status preserves Merlin latency and timestamp and accepts legac
   assert(E('ss_state2').innerHTML.includes('等待首次检测') && E('ss_state3').innerHTML.includes('20 ms'));
 });
 
+test('Exit IPv4 values attach to the correct path and reject stale and malformed results', () => {
+  const {context:c,E}=fixture();
+  const dom=E('ss_exit_domestic'), foreign=E('ss_exit_foreign');
+  function report(generation, ips) {
+    c.showExitAddresses({ss_runtime_exit_generation:generation, ss_runtime_exit_report:ips});
+  }
+  report('21-1','21-1 1.2.3.4 5.6.7.8');
+  assert.equal(dom.textContent,'出口 IPv4 1.2.3.4');
+  assert.equal(foreign.textContent,'出口 IPv4 5.6.7.8');
+  c.refresh_udp_runtime();c.refresh_udp_runtime();assert.equal(c.requests.length,1);
+  c.resetExitAddresses();assert(dom.textContent.includes('检测中'));
+  c.db_ss_runtime={ss_runtime_exit_generation:'21-1',ss_runtime_exit_report:'21-1 1.2.3.4 5.6.7.8'};
+  c.requests[0].success();c.requests[0].complete();assert(foreign.textContent.includes('检测中'));
+  report('21-1','21-1 1.2.3.4 5.6.7.8');assert(dom.textContent.includes('检测中'));
+  report('21-2','21-1 1.2.3.4 5.6.7.8');assert(dom.textContent.includes('检测中'));
+  report('21-2','21-2 - 8.8.4.4');assert(dom.textContent.includes('不可用'));assert(foreign.textContent.includes('8.8.4.4'));
+  report('21-2','21-2 1.2.3.999 <tag>');assert(dom.textContent.includes('不可用'));assert(foreign.textContent.includes('不可用'));
+  c.setStatusPower(true);assert(dom.hidden && foreign.hidden);assert.equal(foreign.textContent,'');
+  c.setStatusPower(false);report('21-2','21-2 1.2.3.4 5.6.7.8');assert(dom.textContent.includes('检测中'));
+  c.exitWaitingSince-=31000;report('21-2', '');assert(dom.textContent.includes('不可用'));
+  report('21-3','21-3 8.8.4.4 -');assert(dom.textContent.includes('8.8.4.4'));assert(foreign.textContent.includes('不可用'));
+});
+
 test('Runtime summary keeps UDP and DNS warnings visible and preserves expanded details on refresh', () => {
   const {context:c, E} = fixture();
   c.udp_runtime = {ss_runtime_udp_state: 'quic_game', ss_runtime_udp_probe: 'warn',

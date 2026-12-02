@@ -1031,6 +1031,7 @@ function submit_ss_configuration(post_dbus, savedNode) {
 	post_dbus["current_page"] = "Main_Ss_Content.asp";
 	// 所有校验完成且即将提交时才暂停轮询，拒绝保存不会留下永久 Waiting。
 	checkss = 10001;
+	resetExitAddresses();
 	setStatusPower(false);
 	connectionStatus("正在应用");
 	push_data(post_dbus, savedNode);
@@ -1127,6 +1128,9 @@ function update_ss_ui(obj) {
 
 var udp_runtime = null;
 var udp_poll_tick = 0;
+var runtimeRead = 0, runtimeReading = false;
+var previousExitGeneration = "", observedExitGeneration = "", exitPending = true;
+var exitWaitingSince = Date.now();
 
 function udp_rt(key) {
 	var source = udp_runtime || db_ss;
@@ -1134,12 +1138,55 @@ function udp_rt(key) {
 }
 
 function refresh_udp_runtime() {
+	if (runtimeReading) return;
+	runtimeReading = true;
+	var read = ++runtimeRead;
 	$.ajax({ url: "/dbconf?p=ss_runtime", dataType: "script", cache: false, timeout: 6000,
 		success: function() {
-			if (typeof db_ss_runtime !== "undefined") udp_runtime = db_ss_runtime;
+			if (read !== runtimeRead || typeof db_ss_runtime === "undefined") return;
+			udp_runtime = db_ss_runtime;
+			showExitAddresses(udp_runtime);
 		},
-		complete: function() { update_udp_indicator(); update_dns_indicator(); }
+		error: function() {
+			if (read === runtimeRead) showExitAddresses(null);
+		},
+		complete: function() {
+			if (read !== runtimeRead) return;
+			runtimeReading = false;
+			update_udp_indicator();
+			update_dns_indicator();
+		}
 	});
+}
+
+function resetExitAddresses() {
+	previousExitGeneration = observedExitGeneration || db_ss.ss_runtime_exit_generation || previousExitGeneration;
+	runtimeRead++;
+	runtimeReading = false;
+	exitPending = true;
+	exitWaitingSince = Date.now();
+	showExitAddresses({});
+}
+
+function showExitAddresses(snapshot) {
+	var off = E("ss_status1").getAttribute("data-off") === "true";
+	var generation = snapshot && snapshot.ss_runtime_exit_generation;
+	if (!off && generation && generation !== observedExitGeneration) {
+		observedExitGeneration = generation;
+		exitWaitingSince = Date.now();
+	}
+	var fields = String(snapshot && snapshot.ss_runtime_exit_report || "").split(" ");
+	var matched = /^\d+-\d+$/.test(generation) && generation !== previousExitGeneration &&
+		fields.length === 3 && fields[0] === generation;
+	exitPending = !off && !matched && Date.now() - exitWaitingSince < 30000;
+	function set(id, address) {
+		var field = E(id);
+		field.hidden = off;
+		var value = matched && isValidHy2IPv4(address) ? address : snapshot && exitPending ? "检测中" : "不可用";
+		field.textContent = off ? "" : "出口 IPv4 " + value;
+	}
+	set("ss_exit_foreign", fields[2] || "");
+	set("ss_exit_domestic", fields[1] || "");
 }
 
 function statusChip(kind, label) {
@@ -3149,7 +3196,9 @@ function checkSsPackageUpdate() {
 }
 
 function setStatusPower(off) {
+	var wasOff = E("ss_status1").getAttribute("data-off") === "true";
 	E("ss_status1").setAttribute("data-off", off ? "true" : "false");
+	if (off !== wasOff) resetExitAddresses();
 }
 
 function connectionStatus(text, kind) {
@@ -3181,7 +3230,7 @@ function get_ss_status_data() {
 	if (checkss >= 10000) return;
 	function next() {
 		if (checkss >= 10000) return;
-		if ((++udp_poll_tick % 4) === 1) refresh_udp_runtime();
+		if ((++udp_poll_tick % 4) === 1 || exitPending) refresh_udp_runtime();
 		setTimeout(get_ss_status_data, 4000 + Math.floor(Math.random() * 4000));
 	}
 	function failed() {
@@ -4046,11 +4095,13 @@ function set_cron(action) {
 											<h2 id="ss_runtime_title">运行状态 <span id="mode_state"></span></h2>
 											<div class="ss-status-grid">
 												<div class="ss-status-cell ss-connection">
-													<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(0)">国外连接</a><span id="ss_state2">等待读取</span>
+													<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(0)">国外连接</a>
+													<span class="ss-connection-values"><span id="ss_exit_foreign" class="ss-exit-ip">出口 IPv4 检测中</span><span id="ss_state2" class="ss-probe-reading">等待读取</span></span>
 													<a class="button_gen ss-status-action" href="https://ip111.cn/" target="_blank" rel="noopener noreferrer" title="在新窗口打开 ip111.cn">分流检测 ↗</a>
 												</div>
 												<div class="ss-status-cell ss-connection">
-													<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(0)">国内连接</a><span id="ss_state3">等待读取</span>
+													<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(0)">国内连接</a>
+													<span class="ss-connection-values"><span id="ss_exit_domestic" class="ss-exit-ip">出口 IPv4 检测中</span><span id="ss_state3" class="ss-probe-reading">等待读取</span></span>
 													<button id="ss_diag_open" type="button" class="button_gen ss-status-action" aria-haspopup="dialog" onclick="get_proc_status()">详细状态</button>
 												</div>
 												<div class="ss-status-cell" id="ss_state4_row">

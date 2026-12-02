@@ -891,7 +891,7 @@ font[color="#A0A0A0"] { color: var(--ss-muted) !important; }
 	color: var(--ss-ink);
 }
 #mode_state { display: block; font-size: 12px; font-weight: normal; color: var(--ss-muted); }
-.ss-status-grid { display: grid; gap: 2px; padding: 0 12px; min-width: 0; }
+.ss-status-grid { display: grid; gap: 2px; padding: 0 12px; min-width: 0; container-type: inline-size; }
 .ss-status-cell {
 	display: grid;
 	grid-template-columns: 60px minmax(0, 1fr) 70px;
@@ -915,6 +915,27 @@ font[color="#A0A0A0"] { color: var(--ss-muted) !important; }
 }
 #ss_status1 .ss-chip { margin-left: 0; white-space: normal; }
 #ss_status1 .ss-check-time { font: 11.5px/1.5 var(--ss-mono); color: var(--ss-muted); }
+#ss_status1 .ss-connection > .ss-connection-values {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 0 8px;
+}
+#ss_status1 .ss-probe-reading {
+	display: grid;
+	grid-template-columns: 70px minmax(0, 1fr);
+	align-items: center;
+	gap: 0 6px;
+	min-width: 0;
+}
+#ss_status1 .ss-exit-ip {
+	color: var(--ss-ink-2);
+	font: 12px/1.6 var(--ss-mono);
+}
+@container (min-width: 458px) {
+	#ss_status1 .ss-connection > .ss-connection-values { grid-template-columns: 168px minmax(0, 1fr); }
+}
+#ss_status1[data-off="true"] .ss-connection-values .ss-probe-reading { grid-column: 1 / -1; }
+#ss_status1 .ss-exit-ip[hidden] { display: none; }
 #FormTitle #ss_status1 .ss-status-action {
 	display: inline-flex;
 	align-items: center;

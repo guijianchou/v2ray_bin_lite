@@ -70,6 +70,107 @@ def check_ready(process, tcp="", udp="", setup="", shell="sh"):
 
 
 class ProcessReadinessTests(unittest.TestCase):
+    def test_exit_probe_reuses_only_the_current_generations_socks_process(self):
+        scripts = ROOT / "shadowsocks/scripts"
+        with child() as (_, core), child() as (_, socks), tempfile.TemporaryDirectory() as tmp:
+            owner = Path(tmp, "owner")
+            setup = f'scripts={shlex.quote(str(scripts))}; . "$scripts/ss_egress_socks.sh"\n'
+            setup += f'SS_EXIT_OWNER_FILE={shlex.quote(str(owner))}\ngeneration=1-2\n'
+            setup += f'core=$(ss_process_start_time {core["pid"]}); helper=$(ss_process_start_time {socks["pid"]})\n'
+            for candidate, port, gen, expected in [
+                (socks, socks["tcp"], "1-2", 0), (core, socks["tcp"], "1-2", 1),
+                (socks, socks["tcp"], "1-3", 1),
+            ]:
+                identity = "$helper" if candidate is socks else "$core"
+                body = f'printf "%s\\n" "{gen} {core["pid"]} $core shared {candidate["pid"]} {identity} {port}" 0 "" > "$SS_EXIT_OWNER_FILE"\n'
+                result = subprocess.run(["sh"], input=setup + body + 'ss_egress_open_socks .', text=True, timeout=4)
+                self.assertEqual(result.returncode, expected)
+
+    def test_optional_dns7_and_naive_socks_are_loopback_and_keep_original_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg = root / 'base.json'
+            capture = root / 'applied.json'
+            for binary in ('xray', 'naive'):
+                file = root / binary
+                file.write_text('#!/bin/sh\nf=${2#-config=}\n[ -n "$f" ] || f=$1\ncp "$f" "$CAPTURE"\n')
+                file.chmod(0o755)
+            common = function('ss_start_optional_socks') + r'''
+ss_tcp_listening(){ [ "$1" = 23456 ]; }
+ss_private_dir(){ mktemp -d; }
+ss_process_start_time(){ :; }
+ss_wait_core_ready(){
+    printf '%s|%s\n' "$2" "$3" > "$CAPTURE.ports"
+    wait "$1"; return "$WAIT_RC"
+}
+echo_date(){ :; }
+'''
+            arm_jq = ROOT / 'shadowsocks/bin/jq'
+            if shutil.which('qemu-arm'):
+                common += f'jq(){{ qemu-arm {shlex.quote(str(arm_jq))} "$@"; }}\n'
+            for binary, original in [('xray', {'inbounds':[{'tag':'in-dns','port':7913},{'tag':'in-redir','port':3333}], 'outbounds':[{'tag':'current'}]}),
+                                     ('naive', {'listen':'redir://0.0.0.0:3333','proxy':'https://example.com'})]:
+                cfg.write_text(json.dumps(original))
+                for wait_rc in (0, 1):
+                    result = subprocess.run(['sh', '-c', common + '\nss_start_optional_socks "$1" "$2"', 'test', binary, str(cfg)], text=True,
+                        env={**os.environ,'PATH':tmp+':'+os.environ['PATH'],'CAPTURE':str(capture),'DNSF_PORT':'7913','mangle':'1','ss_foreign_dns':'7','WAIT_RC':str(wait_rc)},
+                        capture_output=True, timeout=10)
+                    self.assertEqual(result.returncode, wait_rc, result.stderr)
+                    self.assertEqual(json.loads(cfg.read_text()), original)
+                    applied = json.loads(capture.read_text())
+                    tcp, udp = Path(str(capture)+'.ports').read_text().strip().split('|')
+                    ports = list(map(int, tcp.split()))
+                    self.assertEqual(ports[0], 3333)
+                    self.assertNotEqual(ports[1], 23456)
+                    if binary == 'xray':
+                        self.assertEqual(applied['inbounds'][:-1], original['inbounds'])
+                        self.assertEqual(applied['outbounds'], original['outbounds'])
+                        self.assertEqual(applied['inbounds'][-1]['listen'], '127.0.0.1')
+                        self.assertEqual(applied['inbounds'][-1]['port'], ports[1])
+                        self.assertCountEqual(udp.split(), ['3333','7913'])
+                    else:
+                        self.assertEqual(applied['listen'], [original['listen'],f'socks://127.0.0.1:{ports[1]}'])
+                        self.assertEqual(applied['proxy'], original['proxy'])
+
+    def test_temporary_libev_socks_uses_active_config_loopback_and_reaps_its_child(self):
+        scripts = ROOT / 'shadowsocks/scripts'
+        with child() as (_, core), tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            active = root / 'active.json'
+            active.write_text(json.dumps({'server':'198.51.100.55', 'local_address':'0.0.0.0','local_port':3333}))
+            helper = (scripts / 'ss_egress_socks.sh').read_text().replace('/koolshare/ss/ss.json', str(active))
+            fake = '''#!/usr/bin/env python3
+import json, os, pathlib, socket, sys, time
+p=pathlib.Path(os.environ["DATA"])
+cfg=json.loads(pathlib.Path(sys.argv[2]).read_text())
+(p/"argv").write_text(json.dumps(sys.argv[3:]))
+s=socket.socket(); s.bind((cfg["local_address"],cfg["local_port"])); s.listen(); time.sleep(12)
+'''
+            for binary in ('ss-local','rss-local'):
+                (root/binary).write_text(fake)
+                (root/binary).chmod(0o755)
+            for mode in ('ss', 'ssr'):
+                command = f'scripts={shlex.quote(str(scripts))}\n'+helper+f'''
+SS_EXIT_OWNER_FILE="$DATA/owner"
+generation=1-1
+core_time=$(ss_process_start_time {core["pid"]})
+printf '%s\\n' "1-1 {core["pid"]} $core_time {mode} 0 0 0" 2 "obfs=http;obfs-host=example.com" > "$SS_EXIT_OWNER_FILE"
+ss_egress_open_socks "$DATA" || exit 1
+pid=$SS_EGRESS_CHILD
+ss_egress_socks_alive || exit 2
+ss_egress_close_socks
+[ ! -d "/proc/$pid" ]
+'''
+                result = subprocess.run(['sh'], input=command, text=True, capture_output=True, timeout=10,
+                    env={**os.environ, 'PATH':name+':'+os.environ['PATH'], 'DATA':name})
+                self.assertEqual(result.returncode,0,result.stderr)
+                args=json.loads((root/'argv').read_text())
+                self.assertEqual(args, ['--plugin','obfs-local','--plugin-opts','obfs=http;obfs-host=example.com'] if mode=='ss' else [])
+                config=json.loads((root/'socks.json').read_text())
+                self.assertEqual(config['local_address'],'127.0.0.1')
+                self.assertEqual(config['server'],'198.51.100.55')
+                self.assertGreaterEqual(config['local_port'],40000)
+
     def test_own_tcp_and_udp_require_two_stable_samples(self):
         with child() as (_, info):
             started = time.monotonic()

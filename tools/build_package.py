@@ -4,7 +4,7 @@
 Uses only Python's standard library. Run from any directory:
   python3 tools/build_package.py sync
   python3 tools/build_package.py verify
-  python3 tools/build_package.py build --output dist/shadowsocks-5.3.9.tar.gz
+  python3 tools/build_package.py build --output dist/shadowsocks-5.3.10.tar.gz
 
 Source is read-only. Only shadowsocks/ss/binaries.list entries are distributed;
 versioned ARM builds take precedence over the older source shadowsocks/bin

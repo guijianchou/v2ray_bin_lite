@@ -121,6 +121,8 @@ ss_wait_core_ready(){
 					ready=$((ready + 1))
 					if [ "$ready" -ge 2 ]; then
 						case " $udp_ports " in *' 3333 '*) ss_udp_record_core "$pid" "$identity" || return 1 ;; esac
+						case " $tcp_ports " in *' 3333 '*) SS_EXIT_CORE_PID=$pid; SS_EXIT_CORE_TIME=$identity ;; esac
+						case " $tcp_ports " in *' 23456 '*) SS_EXIT_SOCKS_PID=$pid; SS_EXIT_SOCKS_TIME=$identity; SS_EXIT_PORT=23456 ;; esac
 						return 0
 					fi
 				else
