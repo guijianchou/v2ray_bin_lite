@@ -123,7 +123,7 @@ class ConfigSnapshotTests(unittest.TestCase):
         self.assertTrue(payload["ss_basic_password"].endswith("=") and not payload["ss_basic_password"].endswith("=="))
         self.assertTrue(payload["ss_wan_black_ip"].endswith("=="))
         encoded = base64.b64encode(json.dumps(payload).encode()).decode()
-        script = self.jq_wrapper() + f'. {shlex.quote(str(SNAPSHOT))}\n' + r'''
+        script = self.jq_wrapper() + f'. {shlex.quote(str(SNAPSHOT.with_name("ss_compat.sh")))}\n. {shlex.quote(str(SNAPSHOT))}\n' + r'''
 base64_decode(){ base64 -d; }
 ss_config_capture || exit 1
 ss_config_import || exit 2
@@ -155,13 +155,13 @@ printf 'PW=%s\nBLK=%s\nOPTS=%s\nORIG=%s\nACL=%s\n' \
         for bad in bad_records:
             with self.subTest(bad=bad):
                 encoded = base64.b64encode(json.dumps(bad).encode()).decode()
-                script = self.jq_wrapper() + f'. {shlex.quote(str(SNAPSHOT))}\nbase64_decode(){{ base64 -d; }}\n'
+                script = self.jq_wrapper() + f'. {shlex.quote(str(SNAPSHOT.with_name("ss_compat.sh")))}\n. {shlex.quote(str(SNAPSHOT))}\nbase64_decode(){{ base64 -d; }}\n'
                 script += f'SS_CONFIG_APPLY_RECORD={shlex.quote(encoded)}\nss_config_capture\n'
                 res = subprocess.run(["sh"], input=script, capture_output=True, text=True, timeout=15)
                 self.assertNotEqual(res.returncode, 0, f"Unexpectedly accepted {bad}")
 
     def test_dbus_snapshot_ignores_foreign_ss_keys_and_rejects_unstable_dbus(self):
-        script = f'. {shlex.quote(str(SNAPSHOT))}\n' + r'''
+        script = f'. {shlex.quote(str(SNAPSHOT.with_name("ss_compat.sh")))}\n. {shlex.quote(str(SNAPSHOT))}\n' + r'''
 sleep(){ :; }
 dbus(){
   printf 'ss_basic_enable=1\nss_basic_server=a.example\nssh_port=22\nssr_legacy=1\nss_basic_state_china=ok\nss_basic_xray_version=26.6.1\n'
@@ -177,7 +177,7 @@ printf 'SERVER=%s\n' "$ss_basic_server"
         with tempfile.TemporaryDirectory() as tmp:
             counter = Path(tmp) / "count"
             counter.write_text("0\n")
-            unstable = f'. {shlex.quote(str(SNAPSHOT))}\nCOUNTER={shlex.quote(str(counter))}\n' + r'''
+            unstable = f'. {shlex.quote(str(SNAPSHOT.with_name("ss_compat.sh")))}\n. {shlex.quote(str(SNAPSHOT))}\nCOUNTER={shlex.quote(str(counter))}\n' + r'''
 sleep(){ :; }
 dbus(){
   n=$(cat "$COUNTER"); n=$((n+1)); printf '%s\n' "$n" > "$COUNTER"
@@ -312,7 +312,7 @@ ss-redir(){ printf '<%s>\n' "$@" > "$CAP"; }
             self.assertIn("<obfs=http;obfs-host=a b.example>", argv)
 
     def test_bootstrap_ipv4_fallback_and_no_trailing_newline(self):
-        script = f'. {shlex.quote(str(DNS_HELPER))}\n' + r'''
+        script = f'. {shlex.quote(str(DNS_HELPER.with_name("ss_compat.sh")))}\n. {shlex.quote(str(DNS_HELPER))}\n' + r'''
 nslookup(){ return 1; }
 resolveip(){ printf '203.0.113.42'; }
 ip=$(ss_dns_bootstrap_ipv4 proxy.example.com 114.114.114.114) || exit 1

@@ -2,6 +2,7 @@
 
 # shadowsocks script for AM380 merlin firmware
 # by sadog (sadoneli@gmail.com) from koolshare.cn
+. /koolshare/scripts/ss_compat.sh
 . /koolshare/scripts/ss_migrate.sh
 
 TARGET_BIN=$(cat /koolshare/ss/binaries.list) || exit 1

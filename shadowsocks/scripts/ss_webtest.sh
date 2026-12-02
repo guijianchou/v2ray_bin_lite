@@ -1,5 +1,6 @@
 #!/bin/sh
 
+. "$(dirname "$0")/ss_compat.sh"
 . /koolshare/scripts/ss_socket.sh
 . "$(dirname "$0")/ss_xray_config.sh"
 . "$(dirname "$0")/ss_hy2.sh"
@@ -30,9 +31,8 @@ unset SS_CONFIG_APPLY_RECORD
 ss_hy2_migrate_legacy || exit 1
 ss_config_capture && ss_config_import || exit 1
 [ -z "$request" ] || [ "$request" = "$ssconf_basic_test_request" ] || exit 1
-SS_WEBTEST_DIR=$(mktemp -d /tmp/ss-webtest.XXXXXX) || exit 1
+SS_WEBTEST_DIR=$(ss_private_dir /tmp/ss-webtest) || exit 1
 chmod 700 "$SS_WEBTEST_DIR"
-alias echo_date='echo 【$(TZ=UTC-8 date -R +%Y年%m月%d日\ %X)】:'
 
 case "$ssconf_basic_test_domain" in
 	https://www.google.com.hk/)

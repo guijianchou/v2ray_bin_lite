@@ -761,14 +761,22 @@ test('Rule updates cannot advance the node baseline or erase an unsaved main dra
   assert.equal(E('ss_basic_server').value,'unsaved-main.example.com');
 });
 
-test('Package version and offline-upgrade guidance never request an upstream package or version', () => {
-  const {context:c,E}=fixture('Trojan');c.db_ss.ss_basic_version_local='5.3.5';c.version_show();
-  assert.equal(c.requests.length,0);assert.equal(E('ss_local_version_label').textContent,'当前版本：5.3.5');
-  assert(source.includes('id="ss_offline_upgrade"'));assert(source.includes('使用离线安装升级'));
-  assert(!source.includes('380_armv5_packge/config.json.js'));
-  const menu=fs.readFileSync('shadowsocks/res/ss-menu.js','utf8');
-  const hint=menu.slice(menu.indexOf('} else if (itemNum == 12) {'),menu.indexOf('} else if (itemNum == 13) {'));
-  assert(hint.includes('软件中心的离线安装'));assert(!hint.includes('curl '));assert(!hint.includes('https://'));
+test('Version checks are explicit, compare numeric components, and offer an actual published package for offline installation', () => {
+  const {context:c,E}=fixture('Trojan');c.db_ss.ss_basic_version_local='5.3.9';c.version_show();
+  assert.equal(c.requests.length,0);assert.equal(E('ss_local_version_label').textContent,'当前版本：5.3.9');
+  const check=()=>{c.checkSsPackageUpdate();const req=c.requests.pop();assert.equal(req.url,'https://raw.githubusercontent.com/guijianchou/v2ray_bin_lite/main/shadowsocks/ss/version');return req;};
+  const text=()=>E('ss_update_feedback').textContent;
+  check().success('5.3.9\n');assert(text().includes('已是最新'));
+  check().success('5.3.8');assert(text().includes('本机版本高于'));
+  check().success('5.3.X');assert(text().includes('格式无效'));
+  check().error({status:0});assert(text().includes('重试'));assert(!E('ss_check_update').disabled);
+  check().success('v5.3.10\n');c.checkSsPackageUpdate();assert.equal(c.requests.length,1);
+  let release=c.requests.pop();assert.equal(release.url,'https://api.github.com/repos/guijianchou/v2ray_bin_lite/releases/latest');
+  release.error({status:404});assert(text().includes('暂无已发布'));assert.equal(E('ss_update_download').style.display,'none');
+  check().success('5.3.10');c.requests.pop().success({tag_name:'v5.3.10',assets:[{name:'source.tar.gz',size:20,state:'uploaded'}]});assert(text().includes('暂无可升级'));
+  check().success('5.3.10');c.requests.pop().success({tag_name:'v5.3.10',assets:[{name:'shadowsocks-5.3.10.tar.gz',size:20,state:'uploaded'}]});
+  assert.equal(E('ss_update_download').href,'https://github.com/guijianchou/v2ray_bin_lite/releases/download/v5.3.10/shadowsocks-5.3.10.tar.gz');
+  assert.equal(E('ss_update_download').style.display,'');assert(text().includes('离线安装'));
 });
 
 test('Ephemeral one-shot action keys are never stripped or cached across repeated triggers', () => {
@@ -971,9 +979,45 @@ test('Closing diagnostics ignores late responses and returns focus to the launch
   c.requests[3].success('SS_DIAG 10-1\nstale XU6J03M6');
   assert.equal(E('proc_status').value, '');
   c.timers.pop()();
-  c.requests[4].success('SS_DIAG ' + token + '\nfresh XU6J03M6');
+  assert.equal(c.requests[4].url, '/cmdRet_check.htm');
+  c.requests[4].success('SS_DIAG ' + token + '\ncollecting');
+  assert.equal(E('proc_status').value, 'collecting');
+  assert(E('ss_diag_refresh').disabled);
+  c.timers.pop()();
+  c.requests[5].success('firmware output\r\nSS_DIAG ' + token + '\r\nfresh\r\nSS_DIAG_END ' + token + '\r\nXU6J03M6');
   assert.equal(E('proc_status').value.trim(), 'fresh');
   assert.equal(E('ss_diag_refresh').disabled, false);
+});
+
+test('Connection status preserves Merlin latency and timestamp and accepts legacy probe markup', () => {
+  const {context:c, E} = fixture();
+  const old = c.connectionReading("国外链接 【2026-12-01 12:31:08】 <font color='#FF0000'> X</font>");
+  assert(old.includes('检测失败') && old.includes('12:31:08') && old.includes('2026-12-01'));
+  const current = c.connectionReading("国内链接 【2026-12-01 12:31:09】 <span class='ss-chip ss-chip-ok'>✓&nbsp;&nbsp;23 ms</span>");
+  assert(current.includes('23 ms') && current.includes('12:31:09'));
+  assert(c.connectionReading('国外链接 ✓&nbsp;&nbsp;0 ms').includes('0 ms'));
+  assert(!c.connectionReading('国外连接 <img src=x>未知').includes('<img'));
+  c.get_ss_status_data(); c.db_ss_basic_enable = {ss_basic_enable: '1'};
+  c.requests[0].success(); c.requests[1].success(['', '国内链接 ✓ 20 ms']);
+  assert(E('ss_state2').innerHTML.includes('等待首次检测') && E('ss_state3').innerHTML.includes('20 ms'));
+});
+
+test('Runtime summary keeps UDP and DNS warnings visible and preserves expanded details on refresh', () => {
+  const {context:c, E} = fixture();
+  c.udp_runtime = {ss_runtime_udp_state: 'quic_game', ss_runtime_udp_probe: 'warn',
+    ss_runtime_udp_probe_text: 'Game端口没有命中', ss_runtime_dns_state: 'default',
+    ss_runtime_dns_fastlookup: 'want_but_off', ss_runtime_dns_query_state: 'degraded'};
+  E('ss_state4_more').open = true;
+  c.update_udp_indicator(); c.update_dns_indicator();
+  assert(E('ss_state4').innerHTML.includes('核对游戏端口'));
+  assert(E('ss_state4_detail').textContent.includes('没有命中'));
+  assert(E('ss_state4_more').open);
+  assert(E('ss_state5').innerHTML.includes('fastlookup 未生效') && E('ss_state5').innerHTML.includes('查询超时'));
+  c.udp_runtime = {ss_runtime_udp_state: 'disabled', ss_runtime_dns_state: 'off', ss_runtime_dns_text:'插件未启用'};
+  c.update_udp_indicator(); c.update_dns_indicator(); c.setStatusPower(true);
+  assert.equal(E('ss_status1').getAttribute('data-off'), 'true');
+  assert.equal(E('ss_state4_row').getAttribute('data-quiet'), 'true');
+  assert.equal(E('ss_state5_row').getAttribute('data-quiet'), 'true');
 });
 
 console.log(JSON.stringify({ completeSaveRegressions: passed }));

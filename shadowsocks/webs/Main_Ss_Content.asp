@@ -85,6 +85,7 @@ function init() {
 	mount_node_dialog();
 	show_menu(menu_hook);
 	update_ss_ui(db_ss);
+	setStatusPower(db_ss.ss_basic_enable === "0");
 	loadAllConfigs();
 	decode_show();
 	update_ssh_bypass_form();
@@ -1021,6 +1022,7 @@ function submit_ss_configuration(post_dbus, savedNode) {
 	post_dbus["current_page"] = "Main_Ss_Content.asp";
 	// 所有校验完成且即将提交时才暂停轮询，拒绝保存不会留下永久 Waiting。
 	checkss = 10001;
+	setStatusPower(false);
 	connectionStatus("正在应用");
 	push_data(post_dbus, savedNode);
 }
@@ -1042,8 +1044,7 @@ function push_data(obj, savedNode) {
 			var wasPaused = checkss >= 10000;
 			checkss = 0;
 			if (wasPaused) setTimeout(get_ss_status_data, 4000);
-			E("ss_state2").innerHTML = "配置保存失败，请重试";
-			E("ss_state3").innerHTML = "配置保存失败，请重试";
+			connectionStatus("配置保存失败，请重试", "crit");
 			alert("配置保存失败，请重试。");
 		},
 		success: function(response) {
@@ -1102,163 +1103,79 @@ function update_ss_ui(obj) {
 	E("ss_basic_v2ray_json").value = do_js_beautify(Base64.decode(E("ss_basic_v2ray_json").value));
 }
 
-// UDP代理状态指示：显示后端回写的"本次实际生效"状态，而不是用户在下拉框里选的档位。
-// 两者会不一致——档位可能被节点核心能力、内核TPROXY探测、fwmark/table310冲突就地降级，
-// 这些降级只改运行时变量、不写 ss_basic_udp_sync，所以只回显下拉框等于把偏差原样搬到界面上。
-// 数据来源：ssconfig.sh 的 write_udp_runtime_state()，在全部降级判定与 hook 下发之后回写 dbus。
-// 运行时快照：由 refresh_udp_runtime() 从 /dbconf?p=ss_runtime 拉取并覆盖。
-// 【注意前缀是 ss_runtime 不是 ss_runtime_udp】——DNS 那条链路的状态键也在这个前缀下，
-// 一次拉全。谁把它改窄成 ss_runtime_udp，DNS 那一行会永久停在"未知"。
-// 不能直接用 db_ss —— 那是页面载入那一刻的快照，而提交后本页既不 reload 也不重取 dbus
-// （push_data -> get_realtime_log -> hideSSLoadingBar 就结束了），于是用户改完档位点提交，
-// 看到的还是上一次运行的状态，恰好是他唯一会盯着这行看的时刻。
 var udp_runtime = null;
 var udp_poll_tick = 0;
 
 function udp_rt(key) {
-	if (udp_runtime && typeof(udp_runtime[key]) != "undefined") return udp_runtime[key];
-	if (typeof(db_ss) != "undefined" && typeof(db_ss[key]) != "undefined") return db_ss[key];
-	return undefined;
+	var source = udp_runtime || db_ss;
+	return source[key];
 }
 
-// 从 dbus 重新拉取 ss_runtime_* 后重绘。/dbconf?p=<前缀> 会返回一段
-// "var db_<前缀> = {...}" 的 JS（get_ss_status_data 拉 ss_basic_enable 用的就是这个机制）。
-// 前缀取 ss_runtime 而不是 ss_runtime_udp：DNS 那条链路也有运行时状态要显示，一次拉全。
 function refresh_udp_runtime() {
-	$.ajax({
-		type: "get",
-		url: "/dbconf?p=ss_runtime",
-		dataType: "script",
+	$.ajax({ url: "/dbconf?p=ss_runtime", dataType: "script", cache: false, timeout: 6000,
 		success: function() {
-			if (typeof(db_ss_runtime) != "undefined") udp_runtime = db_ss_runtime;
-			update_udp_indicator();
-			update_dns_indicator();
+			if (typeof db_ss_runtime !== "undefined") udp_runtime = db_ss_runtime;
 		},
-		error: function() { update_udp_indicator(); update_dns_indicator(); }
+		complete: function() { update_udp_indicator(); update_dns_indicator(); }
 	});
 }
 
-// UDP代理状态指示：显示后端回写的"本次实际生效"状态，而不是用户在下拉框里选的档位。
-// 两者会不一致——档位可能被节点核心能力、内核TPROXY探测、fwmark/table310冲突就地降级，
-// 这些降级只改运行时变量、不写 ss_basic_udp_sync。
-// 显示两段信息：
-//   档位段  <- ss_runtime_udp_state  由 ssconfig.sh write_udp_runtime_state 回写（配置层）
-//   检测段  <- ss_runtime_udp_probe  由 ss/cru/udp.sh 回写（监听、路由与规则是否就绪）
-// QUIC 与 Game 均检查实际转发链路；就绪表示本机路径完整，不等同远端已连通。
-function update_udp_indicator() {
-	if (!E("ss_state4")) return;
-	var udp_state = udp_rt("ss_runtime_udp_state");
-	var udp_text  = udp_rt("ss_runtime_udp_text");
-	var probe     = udp_rt("ss_runtime_udp_probe");
-	var probe_txt = udp_rt("ss_runtime_udp_probe_text");
-	var probe_at  = udp_rt("ss_runtime_udp_probe_time");
-
-	function esc(s) {
-		return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-	}
-	function chip(cls, label) {
-		return '<span class="ss-chip ss-chip-' + cls + '">' + esc(label) + '</span>';
-	}
-
-	if (typeof(udp_state) == "undefined" || udp_state == "") {
-		$("#ss_state4").html("UDP代理 " + chip("idle", "未知") +
-			'<span class="ss-chip-note">应用一次配置后自动刷新</span>').attr("title", "");
-		return;
-	}
-	// 档位（配置层）：[芯片文案, 芯片样式]
-	var udp_map = {
-		"off":             ["关闭",      "idle"],
-		"disabled":        ["未启用",    "idle"],
-		"quic":            ["仅QUIC",    "ok"],
-		"quic_game":       ["QUIC+Game", "ok"],
-		"full":            ["全量UDP",   "ok"],
-		"game":            ["游戏模式",  "ok"],
-		// 【能力不支持(黄) vs 环境故障(红)】这两类要分开，原来一律标红是误导：
-		//   node   —— Hysteria2 受本固件内核限制，或 naive/anytls 未配置透明UDP入站
-		//   plugin —— SIP003 simple-obfs 没有UDP通路
-		//     这两类链路本身是好的，是【这个节点或协议提供不了UDP加速】，
-		//     用户需要换支持当前UDP路径的节点，标红会让人误以为插件环境损坏。
-		//   kernel —— 内核不接受TPROXY / fwmark 0x07 被占 / 路由表310被占
-		//     这才是真故障：换节点也没用，必须红灯。
-		"degraded_node":   ["节点不支持UDP加速", "warn"],
-		"degraded_plugin": ["传输层不支持UDP",   "warn"],
-		"degraded_kernel": ["内核/环境故障",     "crit"]
-	};
-	// 运行检测：[芯片文案, 芯片样式]。off 不出芯片，档位本来就关着。
-	// pass 仅兼容旧运行快照；新版 QUIC 也会检查，等待新结果时不能显示成已通过。
-	// warn：链路本身是好的，但配置多半有问题 —— 目前唯一来源是「Game端口疑似填错」
-	// （该端口零命中，同时兜底链在放行境外非443 UDP）。它不是故障、也不该是绿灯。
-	// 注意这里【故意没有 unsupported】：那种情况配置层芯片已经写明"节点不支持UDP加速"，
-	// 实测层再挂一枚同义芯片是噪音。与 off 不出芯片是同一个道理。
-	var probe_map = {
-		"pass": ["等待检测",       "skip"],
-		"ok":   ["链路就绪",       "ok"],
-		"flow": ["有流量",         "ok"],
-		"warn": ["Game端口疑似填错", "warn"],
-		"fail": ["异常",           "crit"]
-	};
-	var udp_hit = udp_map[udp_state] || ["未知", "idle"];
-	var html = "UDP代理 " + chip(udp_hit[1], udp_hit[0]);
-	if (probe_map[probe]) html += chip(probe_map[probe][1], probe_map[probe][0]);
-
-	// 只有需要用户动手的两种情况才把原因摊在行内；其余留给 tooltip，避免状态条变成一堵字墙
-	if (udp_state.indexOf("degraded") == 0 && udp_text) {
-		// 说明文字的颜色跟着芯片的严重度走：能力不支持是黄的，环境故障才是红的
-		var deg_cls = (udp_hit[1] == "crit") ? "ss-chip-note-crit" : "ss-chip-note-warn";
-		html += '<span class="ss-chip-note ' + deg_cls + '">' + esc(udp_text) + '</span>';
-	} else if (probe == "fail" && probe_txt) {
-		html += '<span class="ss-chip-note ss-chip-note-crit">' + esc(probe_txt) + '</span>';
-	} else if (probe == "warn" && probe_txt) {
-		// warn 的文案里带着"下一步该跑什么命令"，必须摊在行内，收进 tooltip 就等于没有
-		html += '<span class="ss-chip-note ss-chip-note-warn">' + esc(probe_txt) + '</span>';
-	}
-
-	var tip = (udp_text || "");
-	if (probe_txt) tip = tip + (tip ? "\n" : "") + "检测：" + probe_txt + (probe_at ? " @" + probe_at : "");
-	// 芯片自带颜色，清掉早期版本留下的行内 color，免得盖住芯片配色
-	$("#ss_state4").html(html).attr("title", tip).css("color", "");
+function statusChip(kind, label) {
+	return '<span class="ss-chip ss-chip-' + kind + '">' + tableText(label) + '</span>';
 }
 
-// DNS劫持状态指示。数据由 ssconfig.sh 的 write_dns_runtime_state() 回写。
-function update_dns_indicator() {
-	if (!E("ss_state5")) return;
-	var st = udp_rt("ss_runtime_dns_state");
-	var txt = udp_rt("ss_runtime_dns_text");
+// Keep the disclosure itself in the DOM so polling cannot close it or move keyboard focus.
+function runtimeIndicator(id, html, detail, quiet) {
+	if (!E(id)) return;
+	E(id).innerHTML = html;
+	E(id + "_detail").textContent = detail || "";
+	E(id + "_more").hidden = !detail;
+	E(id + "_row").setAttribute("data-quiet", quiet ? "true" : "false");
+}
 
-	function esc(s) {
-		return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-	}
-	if (typeof(st) == "undefined" || st == "") {
-		$("#ss_state5").html('DNS劫持 <span class="ss-chip ss-chip-idle">未知</span>' +
-			'<span class="ss-chip-note">应用一次配置后自动刷新</span>').attr("title", "");
-		return;
-	}
-	var map = {
-		"off":     ["关闭", "idle"],
-		"default": ["默认", "ok"],
-		"fail": ["失败", "crit"]
+function update_udp_indicator() {
+	var state = udp_rt("ss_runtime_udp_state"), probe = udp_rt("ss_runtime_udp_probe");
+	var setting = udp_rt("ss_runtime_udp_text") || "", report = udp_rt("ss_runtime_udp_probe_text") || "";
+	var time = udp_rt("ss_runtime_udp_probe_time");
+	var modes = {off: "关闭", disabled: "未启用", quic: "QUIC", quic_game: "QUIC + Game", full: "全量 UDP", game: "游戏模式"};
+	var degraded = {
+		degraded_node: ["warn", "节点不支持透明 UDP"],
+		degraded_plugin: ["warn", "传输插件不支持 UDP"],
+		degraded_kernel: ["crit", "透明代理规则异常"]
 	};
-	var hit = map[st] || ["未知", "idle"];
-	var html = 'DNS劫持 <span class="ss-chip ss-chip-' + hit[1] + '">' + esc(hit[0]) + '</span>';
-
-	if (txt) html += '<span class="ss-chip-note' + (st == "fail" ? ' ss-chip-note-crit' : '') + '">' + esc(txt) + '</span>';
-	// dnsmasq-fastlookup 的【实际】状态。用户反馈过"开了替换也检测不出来" ——
-	// 此前界面上确实无处可看：档位是请求值，是否真的挂上取决于 mount_dnsmasq 的 --test
-	// 预检（不兼容会静默放弃替换、只打一行日志）。want_but_off 就是那个差异，标红。
-	var fl = udp_rt("ss_runtime_dns_fastlookup");
-	if (fl == "on") {
-		html += '<span class="ss-chip ss-chip-ok">fastlookup</span>';
-	} else if (fl == "want_but_off") {
-		html += '<span class="ss-chip ss-chip-crit">fastlookup未生效</span>' +
-			'<span class="ss-chip-note ss-chip-note-crit">已选替换但实际未挂载，多为与当前dnsmasq配置不兼容（--test未通过）</span>';
+	var probes = {pass: ["skip", "等待检测"], ok: ["ok", "本机链路就绪"], flow: ["ok", "有流量"],
+		warn: ["warn", "请核对游戏端口"], fail: ["crit", "本机链路异常"]};
+	var stopped = state === "off" || state === "disabled";
+	var result = degraded[state], local = probes[probe];
+	var html = result ? statusChip(result[0], result[1]) : statusChip(stopped || !modes[state] ? "idle" : "ok", modes[state] || "未知");
+	if (modes[state] && !stopped) {
+		html += local ? statusChip(local[0], local[1]) : statusChip("skip", "等待检测");
+		if (state === "quic" && setting.indexOf("Game端口未配置") !== -1) html += statusChip("warn", "游戏端口未生效");
 	}
-	var qst = udp_rt("ss_runtime_dns_query_state");
-	if (qst == "degraded") {
-		html += '<span class="ss-chip ss-chip-warn">DNS查询暂不可达</span>' +
-			'<span class="ss-chip-note ss-chip-note-warn">本地DNS服务已启动，但启动期实际解析超时或失败</span>';
-	}
+	var detail = setting;
+	if (report && report !== setting) detail += (detail ? "\n" : "") + report;
+	if (time && !stopped) detail += "\n最近检测 " + time;
+	if (!state) detail = "应用配置后可读取实际档位与本机链路状态。";
+	runtimeIndicator("ss_state4", html, detail, stopped);
+}
 
-	$("#ss_state5").html(html).attr("title", txt || "").css("color", "");
+function update_dns_indicator() {
+	var state = udp_rt("ss_runtime_dns_state"), detail = udp_rt("ss_runtime_dns_text") || "";
+	var fast = udp_rt("ss_runtime_dns_fastlookup"), query = udp_rt("ss_runtime_dns_query_state");
+	var states = {off: ["idle", "关闭"], default: ["ok", "接管 UDP/53"], fail: ["crit", "规则异常"]};
+	var value = states[state] || ["idle", "未知"];
+	var html = statusChip(value[0], value[1]);
+	if (!state) detail = "应用配置后可读取 DNS 劫持状态。";
+	if (fast === "on") html += statusChip("ok", "fastlookup");
+	if (fast === "want_but_off") {
+		html += statusChip("crit", "fastlookup 未生效");
+		detail += "\n已请求替换 dnsmasq，但实际未挂载，请检查配置预检和挂载日志。";
+	}
+	if (query === "degraded") {
+		html += statusChip("warn", "DNS 查询超时或失败");
+		detail += "\n本地 DNS 服务已启动，启动时的实际解析超时或失败。";
+	}
+	runtimeIndicator("ss_state5", html, detail, state === "off" && fast !== "want_but_off" && fast !== "on" && query !== "degraded");
 }
 
 function is_retired_koolgame_node(node) {
@@ -1491,21 +1408,8 @@ function verifyFields(r) {
 		pop_node_add();
 	}
 
-	//basic pannel status show
-	if (db_ss["ss_basic_mode"] == "0") {
-		$("#mode_state").html("运行状态");
-	} else if (db_ss["ss_basic_mode"] == "1") {
-		$("#mode_state").html("运行状态【gfwlist模式】");
-	} else if (db_ss["ss_basic_mode"] == "2") {
-		$("#mode_state").html("运行状态【大陆白名单模式】");
-	} else if (db_ss["ss_basic_mode"] == "3") {
-		$("#mode_state").html("运行状态【游戏模式】");
-	} else if (db_ss["ss_basic_mode"] == "5") {
-		$("#mode_state").html("运行状态【全局模式】");
-	} else if (db_ss["ss_basic_mode"] == "6") {
-		$("#mode_state").html("运行状态【回国模式】");
-	}
-
+	var modeNames = {"1": "gfwlist 模式", "2": "大陆白名单模式", "3": "游戏模式", "5": "全局模式", "6": "回国模式"};
+	E("mode_state").textContent = modeNames[db_ss.ss_basic_mode] || "";
 	update_udp_indicator();
 	update_dns_indicator();
 
@@ -3149,9 +3053,97 @@ function version_show() {
 	if (label) label.textContent = "当前版本：" + (db_ss["ss_basic_version_local"] || "未知");
 }
 
-function connectionStatus(text) {
-	E("ss_state2").innerHTML = "国外连接 · <span class='ss-chip ss-chip-idle'>" + text + "</span>";
-	E("ss_state3").innerHTML = "国内连接 · <span class='ss-chip ss-chip-idle'>" + text + "</span>";
+// The package builder publishes numeric X.Y.Z versions. Compare components (5.3.10 > 5.3.9).
+function ssPackageVersion(text) {
+	var value = $.trim(String(text || ""));
+	return /^v?(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})\.(?:0|[1-9]\d{0,5})$/.test(value) ? value.replace(/^v/, "") : "";
+}
+function ssComparePackageVersion(a, b) {
+	var aa = a.split("."), bb = b.split(".");
+	for (var i = 0; i < 3; i++) if (+aa[i] != +bb[i]) return +aa[i] > +bb[i] ? 1 : -1;
+	return 0;
+}
+function checkSsPackageUpdate() {
+	var button = E("ss_check_update"), status = E("ss_update_feedback"), link = E("ss_update_download");
+	if (button.disabled) return;
+	var local = ssPackageVersion(db_ss.ss_basic_version_local);
+	link.style.display = "none";
+	link.removeAttribute("href");
+	if (!local) { status.textContent = "无法识别本机版本，请刷新页面后重试。"; return; }
+	button.disabled = true;
+	status.textContent = "正在检查…";
+	function finish(message) {
+		status.textContent = message;
+		button.disabled = false;
+	}
+	$.ajax({
+		url: "https://raw.githubusercontent.com/guijianchou/v2ray_bin_lite/main/shadowsocks/ss/version",
+		dataType: "text", cache: false, timeout: 8000,
+		error: function() { finish("无法读取 GitHub 版本，请稍后重试。"); },
+		success: function(text) {
+			var remote = ssPackageVersion(text);
+			if (!remote) { finish("GitHub 返回的版本格式无效，可重新检查。"); return; }
+			var difference = ssComparePackageVersion(remote, local);
+			if (difference == 0) { finish("已是最新版本。"); return; }
+			if (difference < 0) { finish("本机版本高于仓库版本 " + remote + "。"); return; }
+			var info = "仓库版本 " + remote + "。";
+			status.textContent = info + "正在查找安装包…";
+			$.ajax({
+				url: "https://api.github.com/repos/guijianchou/v2ray_bin_lite/releases/latest",
+				dataType: "json", cache: false, timeout: 8000,
+				error: function(xhr) {
+					finish(info + (xhr && xhr.status == 404 ? "暂无已发布的离线包。" : "无法查询发布包，可稍后重试。"));
+				},
+				success: function(release) {
+					var version = release && ssPackageVersion(release.tag_name);
+					if (version && !release.draft && !release.prerelease && ssComparePackageVersion(version, local) > 0) {
+						var assets = release.assets || [];
+						for (var i = 0; i < assets.length; i++) {
+							var asset = assets[i];
+							if (!asset || asset.state != "uploaded" || asset.size <= 0 ||
+							    (asset.name != "shadowsocks-" + version + ".tar.gz" && asset.name != "shadowsocks.tar.gz")) continue;
+							link.href = "https://github.com/guijianchou/v2ray_bin_lite/releases/download/" +
+								encodeURIComponent(release.tag_name) + "/" + encodeURIComponent(asset.name);
+							link.textContent = "下载 " + version + " 离线包";
+							link.style.display = "";
+							finish(info + "下载后请在软件中心的离线安装页面上传。");
+							return;
+						}
+					}
+					finish(info + "暂无可升级的已发布离线包。");
+				}
+			});
+		}
+	});
+}
+
+function setStatusPower(off) {
+	E("ss_status1").setAttribute("data-off", off ? "true" : "false");
+}
+
+function connectionStatus(text, kind) {
+	var html = statusChip(kind || "idle", text);
+	E("ss_state2").innerHTML = html;
+	E("ss_state3").innerHTML = html;
+}
+
+// Merlin's /ss_status returns the two nvram strings written by the cron scripts.
+// Both the original <font> format and the newer chip format contain plain probe values.
+function connectionReading(line) {
+	var text = typeof line === "string" ? line.replace(/<[^>]*>/g, "").replace(/&nbsp;|&#160;|\u00a0/g, " ").trim() : "";
+	var stamp = /【([^】]+)】/.exec(text);
+	var latency = /(\d+(?:\.\d+)?)\s*ms\b/i.exec(text);
+	var outcome = text.replace(/【[^】]*】/, "").replace(/^(?:国外|国内)(?:链接|连接)[\s·:：-]*/, "").trim();
+	var html;
+	if (/(?:^|\s)[xX×✗✘](?:\s|$)|失败|超时/.test(outcome)) html = statusChip("crit", "检测失败");
+	else if (latency) html = statusChip("ok", latency[1] + " ms");
+	else if (/✓|✔/.test(outcome)) html = statusChip("ok", "可访问");
+	else html = statusChip("idle", outcome || "等待首次检测");
+	if (stamp) {
+		var full = stamp[1], parts = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})$/.exec(full);
+		html += '<span class="ss-check-time" title="检测时间 ' + tableText(full) + '">' + tableText(parts ? parts[2] : full) + '</span>';
+	}
+	return html;
 }
 
 function get_ss_status_data() {
@@ -3162,13 +3154,15 @@ function get_ss_status_data() {
 		setTimeout(get_ss_status_data, 4000 + Math.floor(Math.random() * 4000));
 	}
 	function failed() {
-		if (checkss < 10000) connectionStatus("读取失败，稍后重试");
+		if (checkss < 10000) { setStatusPower(false); connectionStatus("读取失败，稍后重试", "warn"); }
 	}
 	$.ajax({ url: "/dbconf?p=ss_basic_enable", dataType: "script", cache: false, timeout: 6000,
 		error: function() { failed(); next(); },
 		success: function() {
 			if (checkss >= 10000) return;
-			if (db_ss_basic_enable.ss_basic_enable !== "1") {
+			var off = db_ss_basic_enable.ss_basic_enable !== "1";
+			setStatusPower(off);
+			if (off) {
 				connectionStatus("代理已关闭");
 				next();
 				return;
@@ -3176,11 +3170,8 @@ function get_ss_status_data() {
 			$.ajax({ url: "/ss_status", dataType: "json", timeout: 6000, cache: false,
 				success: function(lines) {
 					if (checkss >= 10000) return;
-					if (!lines || !lines[0] || !lines[1]) connectionStatus("等待首次检测");
-					else {
-						E("ss_state2").innerHTML = lines[0];
-						E("ss_state3").innerHTML = lines[1];
-					}
+					E("ss_state2").innerHTML = connectionReading(lines && lines[0]);
+					E("ss_state3").innerHTML = connectionReading(lines && lines[1]);
 				}, error: failed, complete: next });
 		}
 	});
@@ -3647,9 +3638,9 @@ function close_proc_status() {
 }
 
 function get_proc_status() {
-	var seq = ++diagnosticRead, attempts = 0;
+	var seq = ++diagnosticRead, deadline = Date.now() + 55000, sawReport = false;
 	var token = Date.now() + "-" + Math.floor(Math.random() * 1000000000);
-	var header = "SS_DIAG " + token + "\n";
+	var header = "\nSS_DIAG " + token + "\n", end = "\nSS_DIAG_END " + token + "\n", failure = "\nSS_DIAG_ERROR " + token + "\n";
 	var dialog = E("detail_status"), output = E("proc_status"), info = E("ss_diag_info");
 	clearTimeout(diagnosticTimer);
 	E("ss_diag_overlay").style.display = "";
@@ -3658,29 +3649,36 @@ function get_proc_status() {
 		E("ss_diag_close").focus();
 	}
 	E("ss_diag_refresh").disabled = true;
-	info.textContent = "正在检测…";
+	info.textContent = "正在提交检测请求…";
+	output.placeholder = "正在等待路由器返回进程与路由信息…";
 	output.value = "";
 	function finish(message) {
 		if (seq !== diagnosticRead) return;
 		info.textContent = message;
+		if (!output.value) output.placeholder = message;
 		E("ss_diag_refresh").disabled = false;
 	}
 	function again() {
 		if (seq !== diagnosticRead) return;
-		if (++attempts >= 35) finish("读取超时，可以重新检测。");
+		if (Date.now() >= deadline) finish(sawReport ? "报告未读完，可重新检测。" : "未收到本次诊断输出，可重新检测。");
 		else diagnosticTimer = setTimeout(read, 850);
 	}
 	function read() {
 		if (seq !== diagnosticRead) return;
-		$.ajax({ url: "/res/ss_proc_status.htm", dataType: "text", cache: false, timeout: 3500,
+		$.ajax({ url: "/cmdRet_check.htm", dataType: "text", cache: false, timeout: 3500,
 			success: function(report) {
 				if (seq !== diagnosticRead) return;
-				report = report.replace(/\r\n/g, "\n");
-				if (report.indexOf(header) !== 0) { again(); return; }
-				report = report.slice(header.length);
-				var complete = report.indexOf("XU6J03M6") !== -1;
-				output.value = report.replace("XU6J03M6", "");
-				if (complete) finish("检测完成");
+				report = "\n" + report.replace(/\r\n/g, "\n") + "\n";
+				var start = report.indexOf(header);
+				if (start === -1) { again(); return; }
+				sawReport = true;
+				report = report.slice(start + header.length);
+				var completed = report.indexOf(end), failed = report.indexOf(failure);
+				var body = completed >= 0 ? report.slice(0, completed) : failed >= 0 ? report.slice(0, failed) : report.trim();
+				if (body !== output.value) output.value = body;
+				info.textContent = "正在收集进程与路由信息…";
+				if (failed >= 0) finish("检测失败，请查看输出后重试。");
+				else if (completed >= 0) finish("检测完成");
 				else again();
 			}, error: again });
 	}
@@ -3694,7 +3692,11 @@ function get_proc_status() {
 	$.ajax({ type: "POST", url: "/applydb.cgi?p=ss", dataType: "text", timeout: 30000,
 		data: $.param({current_page: "Main_Ss_Content.asp", action_mode: " Refresh ",
 			SystemCmd: "ss_proc_status.sh", ss_runtime_diag_request: token}),
-		success: read, error: function() { finish("检测请求失败，可以重试。"); } });
+		success: function() {
+			if (seq !== diagnosticRead) return;
+			info.textContent = "等待读取本次报告…";
+			read();
+		}, error: function() { finish("检测请求失败，可以重试。"); } });
 }
 
 function ss_binary_update(binary_update) {
@@ -3897,7 +3899,10 @@ function set_cron(action) {
 									<td bgcolor="#4D595D" colspan="3" valign="top">
 										<div class="ss-page-header" id="head_illustrate">
 											<h1>Shadowsocks</h1>
-											<div class="ss-header-actions"><button type="button" class="button_gen" onclick="pop_help()">插件帮助</button><a id="return_btn" class="button_gen" href="/Main_Soft_center.asp">返回软件中心</a></div>
+											<div class="ss-header-actions">
+												<button type="button" class="button_gen" onclick="pop_help()">插件帮助</button>
+												<a id="return_btn" href="/Main_Soft_center.asp" aria-label="返回软件中心" title="返回软件中心"><img src="/images/backprev.png" width="40" height="40" alt=""></a>
+											</div>
 										</div>
 										<div id="cmdDesc"></div>
 										<div id="ss_diag_overlay" aria-hidden="true" style="display:none"></div>
@@ -3921,43 +3926,35 @@ function set_cron(action) {
 														<div class="ss-service-controls">
 															<label class="ss-service-switch" title="开启后需保存应用，关闭会立即生效"><input id="ss_basic_enable" class="switch ss-visually-hidden" type="checkbox" aria-label="启用 Shadowsocks"><span class="ss-switch-track" aria-hidden="true"></span><span class="ss-switch-text" aria-hidden="true"></span></label>
 															<span id="ss_local_version_label">当前版本：<% dbus_get_def("ss_basic_version_local", "未知"); %></span>
-															<button id="ss_offline_upgrade" type="button" class="button_gen" onclick="openssHint(12)">使用离线安装升级</button>
+														<button id="ss_check_update" type="button" class="button_gen" onclick="checkSsPackageUpdate()">检查更新</button>
+														<span id="ss_update_feedback" role="status"></span>
+														<a id="ss_update_download" style="display:none" target="_blank" rel="noopener noreferrer">下载离线包</a>
 														</div>
 													</td>
 												</tr>
                                     		</table>
                                     	</div>
-                                    	<div id="ss_status1">
-											<table style="margin:-1px 0px 0px 0px;" width="100%" border="1" align="center" cellpadding="4" cellspacing="0" bordercolor="#6b8fa3" class="FormTable ss-settings-table" >
-											<colgroup><col class="ss-label-column" /><col /></colgroup>
-												<tr id="ss_state">
-												<th id="mode_state" width="35%"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(0)">SS运行状态</a></th>
-											<td>
-												<div class="ss-status-layout">
-													<div class="ss-status-lines">
-														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(0)">
-															<span id="ss_state2">国外连接 - <span class="ss-chip ss-chip-idle">等待读取</span></span>
-															<br/>
-															<span id="ss_state3">国内连接 - <span class="ss-chip ss-chip-idle">等待读取</span></span>
-														</a>
-														<br/>
-														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(116)">
-															<span id="ss_state4">UDP代理 - <span class="ss-chip ss-chip-idle">等待读取</span></span>
-														</a>
-														<br/>
-														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(106)">
-															<span id="ss_state5">DNS劫持 - <span class="ss-chip ss-chip-idle">等待读取</span></span>
-														</a>
-													</div>
-													<div class="ss-status-actions">
-														<a class="button_gen" href="https://ip111.cn/" target="_blank" rel="noopener noreferrer" title="在新窗口打开 ip111.cn">分流检测 ↗</a>
-														<button id="ss_diag_open" type="button" class="button_gen" aria-haspopup="dialog" onclick="get_proc_status()">详细状态</button>
-													</div>
+										<section id="ss_status1" aria-labelledby="ss_runtime_title">
+											<h2 id="ss_runtime_title">运行状态 <span id="mode_state"></span></h2>
+											<div class="ss-status-grid">
+												<div class="ss-status-cell ss-connection">
+													<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(0)">国外连接</a><span id="ss_state2">等待读取</span>
+													<a class="button_gen ss-status-action" href="https://ip111.cn/" target="_blank" rel="noopener noreferrer" title="在新窗口打开 ip111.cn">分流检测 ↗</a>
 												</div>
-											</td>
-												</tr>
-											</table>
-										</div>
+												<div class="ss-status-cell ss-connection">
+													<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(0)">国内连接</a><span id="ss_state3">等待读取</span>
+													<button id="ss_diag_open" type="button" class="button_gen ss-status-action" aria-haspopup="dialog" onclick="get_proc_status()">详细状态</button>
+												</div>
+												<div class="ss-status-cell" id="ss_state4_row">
+													<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(116)">UDP 代理</a><span id="ss_state4">等待读取</span>
+													<details id="ss_state4_more" hidden><summary>UDP 详情</summary><p id="ss_state4_detail"></p></details>
+												</div>
+												<div class="ss-status-cell" id="ss_state5_row">
+													<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(106)">DNS 劫持</a><span id="ss_state5">等待读取</span>
+													<details id="ss_state5_more" hidden><summary>DNS 详情</summary><p id="ss_state5_detail"></p></details>
+												</div>
+											</div>
+										</section>
 										<div id="tablets" role="tablist" aria-label="插件设置">
 											<button type="button" role="tab" id="show_btn1" class="show-btn1" aria-controls="tablet_1">账号设置</button>
 											<button type="button" role="tab" id="show_btn1_1" class="show-btn1_1" aria-controls="ss_node_list_table_td">节点管理</button>

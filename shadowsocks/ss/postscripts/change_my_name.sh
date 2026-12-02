@@ -13,7 +13,7 @@ source /koolshare/scripts/base.sh
 # 读取SS配置
 eval `dbus export ss`
 # 保持打印日志时间格式和ss插件一致
-alias echo_date='echo 【$(TZ=UTC-8 date -R +%Y年%m月%d日\ %X)】:'
+. /koolshare/scripts/ss_compat.sh
 #------------------------------------------
 start_v2ray(){
 	echo_date ："启动v2ray"

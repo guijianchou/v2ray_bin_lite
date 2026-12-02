@@ -6,7 +6,7 @@
 eval `dbus export ss`
 source /koolshare/scripts/base.sh
 . "$(dirname "$0")/ss_dns.sh"
-alias echo_date='echo 【$(TZ=UTC-8 date -R +%Y年%m月%d日\ %X)】:'
+. "$(dirname "$0")/ss_compat.sh"
 
 # -------------------
 

@@ -3,7 +3,11 @@
 Runs production shell functions with external actions stubbed. No core, router,
 host firewall, mounted filesystem or network service is started or changed.
 """
+import os
+from pathlib import Path
+import shutil
 import subprocess
+import tempfile
 import unittest
 
 from test_retired_features import CLEANUP, STARTUP, function
@@ -100,6 +104,70 @@ LOG_FILE="$LOG"
 
 
 class DnsmasqDiagnosticTests(unittest.TestCase):
+    def test_enabled_xray_report_reaches_web_log_with_process_and_route_sections(self):
+        sources = ROOT / "shadowsocks/scripts"
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            bin_dir = base / "bin"
+            bin_dir.mkdir()
+            for tool in ("awk", "cat", "cut", "date", "dirname", "grep", "head", "mkdir",
+                         "mv", "rm", "sed", "tee", "wc"):
+                (bin_dir / tool).symlink_to(shutil.which(tool))
+            def executable(name, content):
+                path = bin_dir / name
+                path.write_text("#!/bin/sh\n" + content + "\n")
+                path.chmod(0o755)
+            executable("dbus", """case "$2" in
+                ss_runtime_diag_request) echo 12-34;;
+                ss_basic_enable) echo 1;;
+                ss_basic_type|ss_foreign_dns) echo 3;;
+                ss_basic_mode|ss_basic_udp_sync) echo 2;;
+                *_version) echo fixture;;
+                esac""")
+            executable("pidof", '[ "$1" = xray ] && echo 9672')
+            for tool in ("iptables", "ip", "netstat", "mount", "ps", "dnsmasq"):
+                executable(tool, 'echo "fixture $0 $*"')
+            (base / "ss_compat.sh").write_bytes((sources / "ss_compat.sh").read_bytes())
+            (base / "version").write_text("test\n")
+            script = (sources / "ss_proc_status.sh").read_text().replace(
+                "/tmp/", folder + "/").replace("/koolshare/ss/version", str(base / "version")).replace(
+                "/koolshare/bin/dnsmasq", str(bin_dir / "dnsmasq"))
+            path = base / "ss_proc_status.sh"
+            path.write_text(script)
+            result = subprocess.run(["/bin/bash", str(path)], cwd=base, env={**os.environ, "PATH": str(bin_dir)},
+                                    text=True, capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("not found", result.stdout + result.stderr)
+            self.assertIn("pid：9672", result.stdout)
+            self.assertIn("ip rule / table 310", result.stdout)
+            self.assertEqual(result.stdout.splitlines()[-1], "SS_DIAG_END 12-34")
+
+    def test_command_log_stream_on_firmware_without_mktemp_or_cksum(self):
+        scripts = ROOT / "shadowsocks/scripts"
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            stub = base / "bin"
+            stub.mkdir()
+            for tool in ("dirname", "mkdir", "tee", "mv", "rm"):
+                (stub / tool).symlink_to(Path("/usr/bin") / tool)
+            (base / "ss_compat.sh").write_bytes((scripts / "ss_compat.sh").read_bytes())
+            report = base / "last.log"
+            script = (scripts / "ss_proc_status.sh").read_text().replace(
+                "/tmp/ss_proc_status.log", str(report)).replace("/tmp/ss_proc_status", str(base / "job"))
+            (base / "ss_proc_status.sh").write_text(script)
+            (stub / "dbus").write_text("#!/bin/sh\ncase \"$1:$2\" in\n"
+                "get:ss_runtime_diag_request) echo 123-4;;\n"
+                "get:ss_basic_enable) [ \"$FAIL\" = 0 ] && echo 0;;\n*) exit 1;;\nesac\n")
+            (stub / "dbus").chmod(0o755)
+            for failure, marker in (("0", "SS_DIAG_END"), ("1", "SS_DIAG_ERROR")):
+                result = subprocess.run(["/bin/sh", str(base / "ss_proc_status.sh")], cwd=base,
+                    env={**os.environ, "PATH": str(stub), "FAIL": failure}, capture_output=True, text=True)
+                self.assertEqual(result.stderr, "")
+                self.assertEqual(result.stdout.splitlines()[0], "SS_DIAG 123-4")
+                self.assertIn(marker + " 123-4", result.stdout.splitlines())
+                self.assertEqual(report.read_text(), result.stdout + "XU6J03M6\n")
+                self.assertEqual(report.stat().st_mode & 0o777, 0o600)
+
     def test_display_keeps_real_success_and_failure_exit_codes(self):
         source = (ROOT / "shadowsocks/scripts/ss_proc_status.sh").read_text(encoding="utf-8")
         start = source.index('\techo "  fastlookup 与当前配置兼容性实测（--test）："')

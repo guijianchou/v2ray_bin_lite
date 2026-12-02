@@ -81,7 +81,8 @@ exec /bin/mv "$@"
             for name,source in executables.items():
                 target=tools/name;target.write_text(source);target.chmod(0o755)
             source=(SCRIPTS/'ss_v2ray_xray.sh').read_text().replace('/koolshare/',str(router)+'/').replace('/tmp/ss_core_',str(folder/'tmp/ss_core_'))
-            updater=folder/'updater.sh';updater.write_text(source)
+            updater=router/'scripts/updater.sh';updater.write_text(source)
+            (updater.parent/'ss_compat.sh').write_text((SCRIPTS/'ss_compat.sh').read_text())
             env={**os.environ,'PATH':str(tools)+':'+os.environ['PATH'],'TEST_DB':str(database),'SCENARIO':scenario,
                  'DOWNLOAD_BIN':str(download),'RULE_STATE':str(rules),'TRACE':str(trace),'TEST_DIR':str(folder),
                  'INSTALLED_BIN':str(binary),'LOCK_FILE':str(folder/'lock')}

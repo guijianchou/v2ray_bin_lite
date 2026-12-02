@@ -1,6 +1,29 @@
 #!/bin/sh
 # IPv4 DNS helpers. nslookup belongs to the firmware; do not depend on timeout/netstat applets.
 
+ss_dns_cdn_cache(){
+	(
+	local source="$1" cache="$2" resolver="$3" port="$4" digest header current folder
+	digest=$(ss_content_md5 < "$source") || exit 1
+	header="# CDN $digest $resolver#$port"
+	if [ -s "$cache" ] && IFS= read -r current < "$cache" && [ "$current" = "$header" ]; then
+		echo_date "复用 CDN 加速列表，加速 DNS：$resolver"
+		exit 0
+	fi
+	folder=$(ss_private_dir "$cache.new") || exit 1
+	trap 'rm -rf "$folder"' EXIT
+	trap 'exit 1' HUP TERM INT
+	# Keep the key and the rows in one file. A reader always sees a completed version.
+	LC_ALL=C sort -u "$source" > "$folder/domains" || exit 1
+	awk -v header="$header" -v endpoint="$resolver#$port" '
+		BEGIN {print header}
+		NF {print "server=/." $0 "/" endpoint}
+	' "$folder/domains" > "$folder/cache" || exit 1
+	mv -f "$folder/cache" "$cache" || exit 1
+	echo_date "已生成 CDN 加速列表，加速 DNS：$resolver"
+	)
+}
+
 ss_dns_normalize_domains(){
 	awk '
 	{
@@ -56,7 +79,7 @@ ss_dns_query_ipv4(){
 	local domain="$1" resolver="$2" seconds="${3:-2}" folder query guard status=1
 	case "$seconds" in 1|2|3|4|5) ;; *) seconds=2 ;; esac
 	[ "$(printf '%s\n' "$domain" | ss_dns_normalize_domains)" = "$domain" ] || return 1
-	folder=$(mktemp -d /tmp/ss-dns-query.XXXXXX) || return 1
+	folder=$(ss_private_dir /tmp/ss-dns-query) || return 1
 	nslookup "$domain" "$resolver" >"$folder/answer" 2>/dev/null & query=$!
 	ss_dns_deadline "$seconds" "$query" >/dev/null 2>&1 & guard=$!
 	wait "$query" 2>/dev/null && status=0
@@ -90,7 +113,7 @@ ss_dns_bootstrap_ipv4(){
 	if [ "$resolver" != 223.5.5.5 ]; then
 		answer=$(ss_dns_query_ipv4 "$host" 223.5.5.5 2) && { printf '%s\n' "$answer" | sed -n '1p'; return 0; }
 	fi
-	folder=$(mktemp -d /tmp/ss-bootstrap.XXXXXX) || return 1
+	folder=$(ss_private_dir /tmp/ss-bootstrap) || return 1
 	resolveip -4 -t 2 "$host" >"$folder/answer" 2>/dev/null & query=$!
 	ss_dns_deadline 2 "$query" >/dev/null 2>&1 & guard=$!
 	status=1; wait "$query" 2>/dev/null && status=0
@@ -125,7 +148,7 @@ ss_dns_warm_lists(){
 	local batch domain setname pid status elapsed ip owner="$$" owner_identity
 	case "$budget" in 1|2|3|4|5|6|7|8|9|10) ;; *) budget=8 ;; esac
 	case "$parallel" in 1|2|3|4) ;; *) parallel=3 ;; esac
-	folder=$(mktemp -d /tmp/ss-dns-warm.XXXXXX) || exit 0
+	folder=$(ss_private_dir /tmp/ss-dns-warm) || exit 0
 	owner_identity=$(ss_dns_process_identity "$owner") || { rm -rf "$folder"; exit 0; }
 	trap 'for pid in $pids $guard; do kill "$pid" 2>/dev/null; done; for pid in $pids $guard; do wait "$pid" 2>/dev/null; done; rm -rf "$folder"' EXIT
 	trap 'exit 1' TERM INT HUP

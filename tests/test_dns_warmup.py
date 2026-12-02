@@ -53,7 +53,7 @@ print('Address 3: 2001:db8::1')
         self.temp.cleanup()
 
     def run_shell(self, body, extra=None, timeout=15):
-        script = f'. {shlex.quote(str(HELPER))}\nbase64_decode(){{ base64 -d; }}\necho_date(){{ echo "$*"; }}\n'
+        script = f'. {shlex.quote(str(HELPER.with_name("ss_compat.sh")))}\n. {shlex.quote(str(HELPER))}\nbase64_decode(){{ base64 -d; }}\necho_date(){{ echo "$*"; }}\n'
         script += f'ipset(){{ cat >> {shlex.quote(str(self.folder / "ipset"))}; }}\n' + body
         return subprocess.run(["bash"], input=script, text=True, capture_output=True,
                               env={**self.env, **(extra or {})}, timeout=timeout)
@@ -132,7 +132,7 @@ print('Address 3: 2001:db8::1')
                 self.assertEqual(result.stdout, "")
 
     def test_killed_apply_cannot_write_late_results_into_new_sets(self):
-        script = f'. {shlex.quote(str(HELPER))}\nbase64_decode(){{ base64 -d; }}\necho_date(){{ :; }}\n'
+        script = f'. {shlex.quote(str(HELPER.with_name("ss_compat.sh")))}\n. {shlex.quote(str(HELPER))}\nbase64_decode(){{ base64 -d; }}\necho_date(){{ :; }}\n'
         script += f'ipset(){{ cat >> {shlex.quote(str(self.folder / "ipset"))}; }}\n'
         script += f'ss_wan_white_domain={encoded("slow.example")}\nss_dns_warm_lists\n'
         process = subprocess.Popen(["bash"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -198,7 +198,7 @@ print('Address 3: 2001:db8::1')
                 record = self.folder / "ss_host.conf"
                 initial = "address=/old.example/198.51.100.2\n"
                 record.write_text(initial)
-                script = f'. {shlex.quote(str(HELPER))}\n' + self.reboot_body(record)
+                script = f'. {shlex.quote(str(HELPER.with_name("ss_compat.sh")))}\n. {shlex.quote(str(HELPER))}\n' + self.reboot_body(record)
                 process = subprocess.Popen(["bash"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                            text=True, env={**self.env, "DNS_QUERY_DELAY": "0.5"})
                 process.stdin.write(script)

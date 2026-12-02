@@ -54,8 +54,8 @@ ss_config_capture(){
 		[ "$attempt" -lt 3 ] || return 1
 	fi
 	[ -n "$SS_CONFIG_SNAPSHOT" ] || return 1
+	SS_CONFIG_REVISION=$(printf '%s' "$SS_CONFIG_SNAPSHOT" | ss_content_md5) || return 1
 	SS_CONFIG_FROZEN=1
-	SS_CONFIG_REVISION=$(printf '%s' "$SS_CONFIG_SNAPSHOT" | cksum | awk '{print $1 "-" $2}')
 }
 
 ss_config_get(){

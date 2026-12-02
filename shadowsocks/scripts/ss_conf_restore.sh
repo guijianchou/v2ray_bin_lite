@@ -4,9 +4,9 @@ source /koolshare/scripts/base.sh
 . "$(dirname "$0")/ss_migrate.sh"
 . "$(dirname "$0")/ss_hy2.sh"
 . "$(dirname "$0")/ss_lifecycle.sh"
-alias echo_date='echo 【$(TZ=UTC-8 date -R +%Y年%m月%d日\ %X)】:'
+. "$(dirname "$0")/ss_compat.sh"
 
-restore_work=$(mktemp -d /tmp/ss_conf_restore.XXXXXX) || exit 1
+restore_work=$(ss_private_dir /tmp/ss_conf_restore) || exit 1
 restore_changed=0
 restore_stopped=0
 restore_locked=0

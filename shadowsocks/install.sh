@@ -4,7 +4,7 @@
 # by sadog (sadoneli@gmail.com) from koolshare.cn
 
 eval `dbus export ss`
-alias echo_date='echo 【$(TZ=UTC-8 date -R +%Y年%m月%d日\ %X)】:'
+. /tmp/shadowsocks/scripts/ss_compat.sh
 . /tmp/shadowsocks/scripts/ss_migrate.sh
 . /tmp/shadowsocks/scripts/ss_hy2.sh
 mkdir -p /koolshare/ss

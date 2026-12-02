@@ -3,10 +3,7 @@
 # shadowsocks script for AM380 merlin firmware
 # by sadog (sadoneli@gmail.com) from koolshare.cn
 
-eval `dbus export ss`
-source /koolshare/scripts/base.sh
-source helper.sh
-alias echo_date='echo 【$(TZ=UTC-8 date -R +%Y年%m月%d日\ %X)】:'
+. "$(dirname "$0")/ss_compat.sh"
 
 get_mode_name() {
 	case "$1" in
@@ -308,7 +305,7 @@ check_status(){
 	echo -----------------------------------------------------------
 	echo
 	echo
-	echo ③ 检测iptbales工作状态：
+	echo ③ 检测 iptables 工作状态：
 	echo ----------------------------------------------------- nat表 PREROUTING 链 --------------------------------------------------------
 	iptables -nvL PREROUTING -t nat
 	echo
@@ -467,25 +464,38 @@ check_status(){
 	echo
 }
 
-report=$(mktemp /tmp/ss_proc_status.XXXXXX) || exit 1
-trap 'rm -f "$report"' EXIT
-{
-	case "$ss_runtime_diag_request" in
-		''|*[!0-9-]*) ;;
-		*) printf 'SS_DIAG %s\n' "$ss_runtime_diag_request" ;;
-	esac
+diagnostic_report(){
+	local token="$1" key
+	[ -z "$token" ] || printf 'SS_DIAG %s\n' "$token"
+	echo "正在读取本机进程和 IPv4 路由…"
+	if ! ss_basic_enable=$(dbus get ss_basic_enable); then
+		echo "读取插件启用状态失败，请检查 dbus 服务。"
+		[ -z "$token" ] || printf 'SS_DIAG_ERROR %s\n' "$token"
+		return 1
+	fi
 	if [ "$ss_basic_enable" = "1" ]; then
+		for key in ss_basic_type ss_basic_mode ss_basic_method ss_basic_rss_protocol ss_basic_rss_obfs \
+			ss_basic_koolgame_udp ss_basic_v2ray_use_json ss_basic_trojan_binary ss_basic_udp_sync \
+			ss_basic_dns_hijack ss_basic_dnsmasq_fastlookup ss_basic_ssh_bypass ss_basic_ssh_port \
+			ss_dns_china ss_foreign_dns ss_basic_xray_version ss_basic_hysteria_version \
+			ss_basic_naive_version ss_basic_anytls_version; do
+			export "$key=$(dbus get "$key")"
+		done
 		check_status
 	else
-		echo 插件尚未启用！
+		echo "插件未启用。"
 	fi
-	echo XU6J03M6
-} > "$report" 2>&1
-mv -f "$report" /tmp/ss_proc_status.log || exit 1
+	[ -z "$token" ] || printf 'SS_DIAG_END %s\n' "$token"
+}
 
-# 这个脚本原本只写日志文件、不打终端 —— 因为它是给网页用的：
-# res/ss_proc_status.htm 通过 <% nvram_dump("ss_proc_status.log","") %> 把文件灌进页面。
-# 但它同时也是文档里推荐的命令行诊断入口，在 ssh 里直接跑会"什么都没输出"，
-# 让人以为脚本坏了。这里在【标准输出是终端】时把结果一并打出来；
-# 网页那条路径走的是文件，不受影响。
-if [ -t 1 ]; then sed '/^SS_DIAG [0-9-]*$/d' /tmp/ss_proc_status.log; fi
+# The firmware streams command output to /cmdRet_check.htm. Keep the last report
+# in its existing file for command-line users and cached versions of the page.
+token=$(dbus get ss_runtime_diag_request)
+case "$token" in ''|*[!0-9-]*) token= ;; esac
+[ ! -t 1 ] || token=
+report_dir=$(ss_private_dir /tmp/ss_proc_status) || { diagnostic_report "$token"; exit $?; }
+trap 'rm -rf "$report_dir"' EXIT
+trap 'exit 1' HUP INT TERM
+umask 077
+diagnostic_report "$token" 2>&1 | tee "$report_dir/report" || exit 1
+printf 'XU6J03M6\n' >> "$report_dir/report" && mv -f "$report_dir/report" /tmp/ss_proc_status.log

@@ -183,6 +183,7 @@ if action in ("remove", "set"): p.write_text(json.dumps(data))
         (self.root / "scripts/ss_lifecycle.sh").write_text("ss_lifecycle_lock(){ :; }\nss_lifecycle_unlock(){ :; }\n")
         (self.root / "ss/ssconfig.sh").write_text('printf "%s\\n" "$1" >> "$RESTORE_TRACE"\n[ "$RESTORE_STOP_FAIL" != 1 ] || [ "$1" != stop ]\n')
         env = {**env, "RESTORE_TRACE": str(self.folder / "restore.trace")}
+        (self.root / "scripts/ss_compat.sh").write_text(HELPER.with_name("ss_compat.sh").read_text())
         (self.root / "scripts/ss_migrate.sh").write_text(HELPER.read_text())
         (self.root / "scripts/ss_hy2.sh").write_text((ROOT / "shadowsocks/scripts/ss_hy2.sh").read_text())
         source = (ROOT / "shadowsocks/scripts/ss_conf_restore.sh").read_text()

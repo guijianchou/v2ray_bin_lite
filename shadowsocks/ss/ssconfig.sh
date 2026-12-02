@@ -16,7 +16,7 @@ source helper.sh
 ACTION=${1:-$ACTION}
 LOCK_FILE=/var/lock/koolss.lock
 # Variable definitions
-alias echo_date='echo 【$(TZ=UTC-8 date -R +%Y年%m月%d日\ %X)】:'
+. "$(dirname "$0")/../scripts/ss_compat.sh"
 LOG_FILE=/tmp/syslog.log
 CONFIG_FILE=/koolshare/ss/ss.json
 V2RAY_CONFIG_FILE_TMP="/tmp/v2ray_tmp.json"
@@ -912,15 +912,10 @@ create_dnsmasq_conf(){
 				echo_date 提示：cdn.conf规则量较大，如CPU占用偏高可考虑【替换为dnsmasq-fastlookup】（详见Web端说明）。
 				# cdn列表按"cdn.txt内容md5+加速DNS"缓存于/tmp：同一次开机内切换节点/重启插件直接复用，
 				# 免去11万+行的sed/sort/去重开销(ARMv7上数秒)；cdn.txt更新或更换加速DNS后自动重新生成。
-				CDN_CACHE_KEY="$(md5sum /koolshare/ss/rules/cdn.txt 2>/dev/null | awk '{print $1}')_${CDN}_${DNSC_PORT}"
-				if [ -s /tmp/sscdn.cache ] && [ "$(cat /tmp/sscdn.cache.key 2>/dev/null)" == "$CDN_CACHE_KEY" ];then
-					echo_date 复用本次开机已生成的cdn加速列表缓存，加速用的dns：$CDN
-				else
-					echo_date 生成cdn加速列表到/tmp/sscdn.cache，加速用的dns：$CDN
-					echo "#for china site CDN acclerate" > /tmp/sscdn.cache
-					cat /koolshare/ss/rules/cdn.txt | sed "s/^/server=&\/./g" | sed "s/$/\/&$CDN#$DNSC_PORT/g" | sort | awk '{if ($0!=line) print;line=$0}' >> /tmp/sscdn.cache
-					echo "$CDN_CACHE_KEY" > /tmp/sscdn.cache.key
-				fi
+				ss_dns_cdn_cache /koolshare/ss/rules/cdn.txt /tmp/sscdn.cache "$CDN" "$DNSC_PORT" || {
+					echo_date "生成 CDN 加速列表失败。"
+					return 1
+				}
 				ln -sf /tmp/sscdn.cache /tmp/sscdn.conf
 			fi
 		fi

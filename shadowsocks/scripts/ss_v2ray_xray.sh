@@ -3,7 +3,7 @@
 source /koolshare/scripts/base.sh
 . /koolshare/scripts/ss_socket.sh
 . /koolshare/scripts/ss_lifecycle.sh
-alias echo_date='echo 【$(TZ=UTC-8 date -R +%Y年%m月%d日\ %X)】:'
+. "$(dirname "$0")/ss_compat.sh"
 
 update_request=$(dbus get ss_binary_update)
 case "$update_request" in
@@ -12,7 +12,7 @@ case "$update_request" in
 	4) core_bin=hysteria ;;
 	*) echo_date "未知的核心更新请求，已中止。"; echo XU6J03M6; exit 1 ;;
 esac
-update_work=$(mktemp -d "/tmp/ss_core_${core_bin}.XXXXXX") || exit 1
+update_work=$(ss_private_dir "/tmp/ss_core_${core_bin}") || exit 1
 update_locked=0
 update_changed=0
 update_had_binary=0

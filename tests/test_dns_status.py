@@ -25,7 +25,8 @@ class DnsStatusTests(unittest.TestCase):
     def status(self, node_type, marker, rss_protocol=""):
         # Stop after the production process-status section, before all firewall
         # and filesystem diagnostics. Process lookups and version output are mocked.
-        fragment = function(STATUS, "check_status").split('\n\techo ③ 检测iptbales工作状态：', 1)[0] + "\n}"
+        fragment, _ = function(STATUS, "check_status").split('\n\techo ③ 检测 iptables 工作状态：', 1)
+        fragment += "\n}"
         script = function(STATUS, "get_status_node_type") + "\n"
         script += function(STATUS, "get_mode_name") + "\n" + function(STATUS, "get_dns_name") + "\n"
         script += r'''

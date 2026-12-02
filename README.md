@@ -1,12 +1,13 @@
 # Shadowsocks for koolshare Merlin 380 ARM
 
-当前版本：**5.3.7** · 目标：网件 R7000 / 梅林 380 / Linux 2.6.36.4。
+当前版本：**5.3.8** · 目标：网件 R7000 / 梅林 380 / Linux 2.6.36.4。
 
 本次修复协议配置、节点保存、UDP 策略路由和名单 DNS 预解析问题。范围限于 IPv4，暂不新增 IPv6 支持。
 实现位于 `shadowsocks/`，上游参照及二进制来源位于 `Source/v2ray_bin-main/`。
 
 ## 本版变化
 
+- 5.3.8：运行状态按连接分行显示，恢复固件返回图标和项目版本检查。详细状态通过固件命令日志读取本次报告，启动脚本适配缺少 `cksum` 和 `mktemp` 的 380 固件。
 - 5.3.7：调整设置页导航、账号和 SOCKS5 表单，改进节点、访问控制、规则、备份和诊断操作的反馈。
 - 5.3.6：AnyTLS 默认证书校验；正式运行和测速共用协议配置；修复节点保存污染、Fragment、Naive 转义和 Socks5 插件参数；明确拒绝当前核心不支持的旧 h2/mKCP 模板及 VMess REALITY。
 - 5.3.6：UDP 使用明确策略优先级并核验实际规则链；黑白名单预解析改为有预算的并发查询，遵循本机 DNS 分流；解析失败或节点切换不会误写旧结果并重启。
@@ -72,12 +73,12 @@ node tests/test_ui.cjs
 node tests/test_ui_save.cjs
 node tests/test_ui_socks5.cjs
 python3 tools/build_package.py verify
-python3 tools/build_package.py build --output dist/shadowsocks-5.3.7.tar.gz
+python3 tools/build_package.py build --output dist/shadowsocks-5.3.8.tar.gz
 ```
 
 `build` 只同步 `shadowsocks/ss/binaries.list` 中的二进制，优先使用 Source 的版本目录；AnyTLS 使用固定源码构建的证书验证补丁并校验构建锁。检查来源校验和、ARM ELF、Shell LF/无 BOM，再构建 `shadowsocks/` 顶层离线包，校验每个成员的内容并输出 `.sha256` 与 `.binaries.json`。包内有清单以外的文件时会拒绝打包。不下载或改写 Source。
 
-安装入口：软件中心的离线安装，选择 `dist/shadowsocks-5.3.7.tar.gz`。升级后强刷页面，再保存应用。
+安装入口：软件中心的离线安装，选择 `dist/shadowsocks-5.3.8.tar.gz`。升级后强刷页面，再保存应用。
 
 **验证边界：**本地规则回归、JavaScript、布局预览、ARM QEMU 版本命令和归档检查不代替 R7000 真机测试。尤其 shadowsocks-libev v3.3.6 使用固件 uClibc 动态库，需要在设备上确认启动；Hysteria2 v2.14.0 的新 Go 运行时也需要旧内核启动验证。安装前保留原包和配置备份。
 

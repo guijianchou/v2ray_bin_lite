@@ -455,7 +455,7 @@ if action in ('set', 'remove'): path.write_text(json.dumps(data))
             (tools / "sh").write_text('#!/bin/sh\nexec bash "$@"\n')
             (tools / "sh").chmod(0o755)
             (scripts / "base.sh").write_text('base64_decode(){ base64 -d; }\n')
-            for name in ("ss_hy2.sh", "ss_migrate.sh"):
+            for name in ("ss_compat.sh", "ss_hy2.sh", "ss_migrate.sh"):
                 (scripts / name).write_text((ROOT / "shadowsocks/scripts" / name).read_text())
             (folder / "koolshare/ss").mkdir()
             (folder / "koolshare/ss/version").write_text("test-version\n")

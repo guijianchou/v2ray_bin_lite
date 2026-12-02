@@ -6,7 +6,7 @@
 eval `dbus export ss`
 source /koolshare/scripts/base.sh
 . /koolshare/scripts/ss_socket.sh
-alias echo_date='echo 【$(TZ=UTC-8 date -R +%Y年%m月%d日\ %X)】:'
+. /koolshare/scripts/ss_compat.sh
 
 kill_socks5(){
 	local pid

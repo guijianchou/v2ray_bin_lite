@@ -67,7 +67,7 @@ const hy2Rows=[...account.matchAll(/<tr id="(ss_basic_hy2_[^"]+)" class="ss-hy2-
 assert.equal(hy2Rows.length,9);
 for(const [,id,html] of hy2Rows){assert(html.includes('<th>'),id);assert(html.includes('<td>'),id);assert(!html.includes('<tr'),id);}
 assert(!account.includes('class="ss-hy2"'));
-assert.equal((source.match(/<colgroup><col class="ss-label-column"/g)||[]).length,7);
+assert.equal((source.match(/<colgroup><col class="ss-label-column"/g)||[]).length,6);
 assert.equal((source.match(/id="ss_basic_hy2_global_json"/g)||[]).length,1);
 assert(global.includes('id="ss_basic_ssh_port"'));
 assert(!global.includes('id="ss_basic_ssh_port_note"'));
@@ -77,4 +77,4 @@ assert(source.includes('"ss_basic_dns_hijack", "ss_basic_ssh_bypass"'));
 assert(!source.includes('ss_online_action'));assert(!menu.includes('action == 13'));assert(!menu.includes('订阅'));
 assert(source.includes('function add_ss_node_conf'));assert(source.includes('function edit_ss_node_conf'));assert(source.includes('function remove_conf_table'));assert(source.includes('function download_SS_node'));
 assert(/\b9:\s*"恢复配置"/.test(menu));
-console.log(JSON.stringify({inlineScriptsCompiled:blocks,sshPortCases:14,udpForcedOffSave:'passed',hy2VisibilityAndSubforms:'passed',hy2SiblingRows:hy2Rows.length,sharedColumnTables:7}));
+console.log(JSON.stringify({inlineScriptsCompiled:blocks,sshPortCases:14,udpForcedOffSave:'passed',hy2VisibilityAndSubforms:'passed',hy2SiblingRows:hy2Rows.length,sharedColumnTables:6}));

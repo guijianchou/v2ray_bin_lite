@@ -4,7 +4,7 @@
 # by sadog (sadoneli@gmail.com) from koolshare.cn
 
 source /koolshare/scripts/base.sh
-alias echo_date='echo 【$(TZ=UTC-8 date -R +%Y年%m月%d日\ %X)】:'
+. "$(dirname "$0")/ss_compat.sh"
 
 echo_date 开始清理shadowsocks配置...
 confs=`dbus list ss | cut -d "=" -f 1 | sed '/_webtest_\|ssid_\|ssserver_\|ss_node_table\|_state_/d'`

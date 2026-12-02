@@ -133,7 +133,7 @@ class ProtocolSupport(unittest.TestCase):
             for number, node in enumerate(nodes, 1):
                 for key, value in (dict(method="aes-128-gcm", password='p"ass', mode="2", port="443") | node).items():
                     values[f"ssconf_basic_{key}_{number}"] = value
-            stubs = f'. {shlex.quote(str(ROOT / "shadowsocks/scripts/ss_dns.sh"))}\n' + r'''
+            stubs = f'. {shlex.quote(str(ROOT / "shadowsocks/scripts/ss_compat.sh"))}\n. {shlex.quote(str(ROOT / "shadowsocks/scripts/ss_dns.sh"))}\n' + r'''
 dbus(){ case "$1" in get) eval 'printf %s "${'"$2"'-}"' ;; list) for k in $(compgen -v "$2"); do eval 'printf "%s=%s\n" "$k" "${'"$k"'-}"'; done ;; esac; }
 ss_config_get(){ dbus get "$1"; }
 ss_config_list(){ dbus list "$1"; }
