@@ -1,200 +1,154 @@
 #!/bin/sh
-
-. /koolshare/scripts/ss_socket.sh
-
-# shadowsocks script for AM380 merlin firmware
-# by sadog (sadoneli@gmail.com) from koolshare.cn
-
-eval `dbus export ss`
+# Download privately, then serialize stop/install/start with every runtime writer.
 source /koolshare/scripts/base.sh
+. /koolshare/scripts/ss_socket.sh
+. /koolshare/scripts/ss_lifecycle.sh
 alias echo_date='echo 【$(TZ=UTC-8 date -R +%Y年%m月%d日\ %X)】:'
 
-case $ss_binary_update in
-2)
-	core_bin="xray"
-	;;
-3)
-	core_bin="naive"
-	;;	
-4)
-	core_bin="hysteria"
-	;;	
-*)
-	echo_date "未知的核心更新请求，已中止。"
-	dbus remove ss_binary_update >/dev/null 2>&1
-	echo XU6J03M6
-	exit 1
-	;;
+update_request=$(dbus get ss_binary_update)
+case "$update_request" in
+	2) core_bin=xray ;;
+	3) core_bin=naive ;;
+	4) core_bin=hysteria ;;
+	*) echo_date "未知的核心更新请求，已中止。"; echo XU6J03M6; exit 1 ;;
 esac
+update_work=$(mktemp -d "/tmp/ss_core_${core_bin}.XXXXXX") || exit 1
+update_locked=0
+update_changed=0
+update_had_binary=0
+update_stopped=0
+update_stage="/koolshare/bin/.${core_bin}.new.$$"
+update_backup="$update_work/previous"
 
-get_bin_version() {
-    if [ "$core_bin" = "hysteria" ]; then
-        /koolshare/bin/hysteria version | grep 'Version:' | awk -F'[[:space:]]+' '{print $2}'| sed 's/v//g' 
-    else
-        /koolshare/bin/${core_bin} -version 2>/dev/null | head -n 1 | cut -d " " -f2 | sed 's/v//g'
-    fi
+get_bin_version(){
+	local binary=${1:-/koolshare/bin/${core_bin}}
+	if [ "$core_bin" = hysteria ]; then
+		"$binary" version 2>/dev/null | awk '/Version:/ {sub(/^v/, "", $2); print $2; exit}'
+	else
+		"$binary" -version 2>/dev/null | head -n 1 | awk '{sub(/^v/, "", $2); print $2}'
+	fi
 }
 
 refresh_bin_version(){
-	# 先使旧值失效：新文件无法报告版本时，也不能继续显示旧文件的版本。
-	dbus remove "ss_basic_${core_bin}_version" >/dev/null 2>&1
+	dbus remove "ss_basic_${core_bin}_version" >/dev/null 2>&1 || return 1
 	V2RAY_LOCAL_VER=$(get_bin_version)
 	[ -n "$V2RAY_LOCAL_VER" ] || return 1
 	dbus set "ss_basic_${core_bin}_version=$V2RAY_LOCAL_VER"
 }
 
+rollback_binary(){
+	echo_date "核心更新失败，正在还原原程序..."
+	# Failed startup may have partially launched. Stop before restoring its file.
+	sh /koolshare/ss/ssconfig.sh stop || return 1
+	if [ "$update_had_binary" = 1 ]; then
+		cp -p "$update_backup" "$update_stage" || return 1
+		mv -f "$update_stage" "/koolshare/bin/${core_bin}" || return 1
+		refresh_bin_version || return 1
+	else
+		rm -f "/koolshare/bin/${core_bin}" || return 1
+		dbus remove "ss_basic_${core_bin}_version" || return 1
+	fi
+	update_changed=0
+	if [ "$update_had_binary" = 1 ] && [ "$update_stopped" = 1 ] && [ "$(dbus get ss_basic_enable)" = 1 ]; then
+		SS_LIFECYCLE_PRESERVE_ENABLE=1 sh /koolshare/ss/ssconfig.sh start || return 1
+	fi
+	return 0
+}
+
+update_cleanup(){
+	local result=$?
+	trap - EXIT HUP INT TERM
+	[ "$update_changed" = 0 ] || rollback_binary || result=1
+	rm -f "$update_stage"
+	rm -rf "$update_work"
+	[ "$update_locked" = 0 ] || ss_lifecycle_unlock
+	if [ "$(dbus get ss_binary_update)" = "$update_request" ]; then dbus remove ss_binary_update >/dev/null 2>&1; fi
+	echo XU6J03M6
+	exit "$result"
+}
+trap update_cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
 url_main="https://raw.githubusercontent.com/cary-sas/v2ray_bin/main/380_armv5/$core_bin"
-url_back=""
-socksopen_b=$(ss_tcp_listening 23456 && echo 1)
-if [ -n "$socksopen_b" ] && [ "$ss_basic_update_proxy" == "1" ];then
-	echo_date "代理有开启，将使用代理网络..."
-	alias curlxx='curl --connect-timeout 8 -k --socks5-hostname 127.0.0.1:23456 '
+if ss_tcp_listening 23456 && [ "$(dbus get ss_basic_update_proxy)" = 1 ]; then
+	alias curlxx='curl --connect-timeout 8 -k --socks5-hostname 127.0.0.1:23456'
 else
-	echo_date "使用常规网络下载..."
 	alias curlxx='curl --connect-timeout 8 -k'
 fi
 
 get_latest_version(){
-	[ -f "/tmp/${core_bin}_latest_info.txt"  ] && rm -rf /tmp/${core_bin}_latest_info.txt
 	echo_date "检测${core_bin}最新版本..."
-	curlxx $url_main/latest.txt > /tmp/${core_bin}_latest_info.txt
-	if [ "$?" == "0" ];then
-		if [ -z "`cat /tmp/${core_bin}_latest_info.txt`" ];then
-			echo_date "获取${core_bin}最新版本信息失败！使用备用服务器检测！"
-			get_latest_version_backup
-			return 1
-		fi
-		if [ -n "`cat /tmp/${core_bin}_latest_info.txt|grep "404"`" ];then
-			echo_date "获取${core_bin}最新版本信息失败！使用备用服务器检测！"
-			get_latest_version_backup
-			return 1
-		fi
-		V2VERSION=`cat /tmp/${core_bin}_latest_info.txt | sed 's/v//g'` || 0
-		V2VERSION_BASE=${V2VERSION%-*}
-		echo_date "检测到${core_bin}最新版本：v$V2VERSION_BASE"
-		if [ ! -f "/koolshare/bin/${core_bin}"  ];then
-			echo_date "${core_bin}安装文件丢失！重新下载！"
-			CUR_VER="0"
-		else
-			CUR_VER=$(get_bin_version) || 0 
-			echo_date "当前已安装${core_bin}版本：v$CUR_VER"
-		fi
-		COMP=`versioncmp $CUR_VER $V2VERSION_BASE`
-		if [ "$COMP" == "1" ];then
-			[ "$CUR_VER" != "0" ] && echo_date "${core_bin}已安装版本号低于最新版本，开始更新程序..."
-			update_now v$V2VERSION || return 1
-		else
-			refresh_bin_version || return 1
-			echo_date "${core_bin}已安装版本已经是最新，退出更新程序!"
-		fi
-		[ -f "/tmp/${core_bin}" ] &&  rm -rf /tmp/${core_bin}
+	curlxx "$url_main/latest.txt" > "$update_work/latest.txt" || return 1
+	V2VERSION=$(tr -d '\r\n' < "$update_work/latest.txt")
+	V2VERSION=${V2VERSION#v}
+	case "$V2VERSION" in ''|*[!0-9A-Za-z._-]*) echo_date "版本信息无效。"; return 1 ;; esac
+	V2VERSION_BASE=${V2VERSION%-*}
+	CUR_VER=$(get_bin_version)
+	[ -n "$CUR_VER" ] || CUR_VER=0
+	if [ "$(versioncmp "$CUR_VER" "$V2VERSION_BASE")" = 1 ]; then
+		update_now "v$V2VERSION"
 	else
-		echo_date "获取${core_bin}最新版本信息失败！使用备用服务器检测！"
-		get_latest_version_backup
-		return 1
+		ss_lifecycle_lock || return 1
+		update_locked=1
+		refresh_bin_version || return 1
+		echo_date "${core_bin}已安装版本已经是最新。"
 	fi
-	[ -f "/tmp/${core_bin}_latest_info.txt"  ] && rm -rf /tmp/${core_bin}_latest_info.txt
-	return 0
 }
 
 get_latest_version_backup(){
-	echo_date "目前还没有任何备用服务器！"
-	echo_date "获取${core_bin}最新版本信息失败！请检查到你的网络！"
-	echo_date "==================================================================="
+	echo_date "获取${core_bin}最新版本信息失败，请检查网络。"
 	return 1
 }
 
 update_now(){
-	[ -f "/tmp/${core_bin}" ] && rm -rf /tmp/${core_bin}
-	mkdir -p /tmp/${core_bin} && cd /tmp/${core_bin} || return 1
-
-	echo_date "开始下载校验文件：md5sum.txt"
-	curlxx  $url_main/$1/md5sum.txt > /tmp/${core_bin}/md5sum.txt
-	if [ "$?" != "0" ];then
-		echo_date "md5sum.txt下载失败！"
-		md5sum_ok=0
-	else
-		md5sum_ok=1
-		echo_date "md5sum.txt下载成功..."
-	fi
-	
-	echo_date "开始下载${core_bin}程序"
-	curlxx -o /tmp/${core_bin}/${core_bin} $url_main/$1/${core_bin}
-	if [ "$?" != "0" ];then
-		echo_date "${core_bin}下载失败！"
-		v2ray_ok=0
-	else
-		v2ray_ok=1
-		echo_date "${core_bin}程序下载成功..."
-	fi
-
-	if [ "$md5sum_ok" -eq 1 ] && [ "$v2ray_ok" -eq 1 ];then
-		check_md5sum
-	else
-		echo_date "下载失败，请检查你的网络！"
-		echo_date "==================================================================="
-		return 1
-	fi
+	curlxx "$url_main/$1/md5sum.txt" > "$update_work/md5sum.txt" || return 1
+	curlxx -o "$update_work/${core_bin}" "$url_main/$1/${core_bin}" || return 1
+	check_md5sum
 }
 
-
 check_md5sum(){
-	cd /tmp/${core_bin} || return 1
-	echo_date "校验下载的文件!"
-	V2RAY_LOCAL_MD5=`md5sum ${core_bin}|awk '{print $1}'`
-	V2RAY_ONLINE_MD5=`cat md5sum.txt|grep -w ${core_bin}|awk '{print $1}'`
-	if [ "$V2RAY_LOCAL_MD5"x = "$V2RAY_ONLINE_MD5"x ];then
-		echo_date "文件校验通过!"
-		install_binary
-	else
-		echo_date "校验未通过，可能是下载过程出现了什么问题，请检查你的网络！"
-		echo_date "==================================================================="
-		return 1
-	fi
+	local actual expected candidate
+	actual=$(md5sum "$update_work/${core_bin}" | awk '{print $1}')
+	expected=$(awk -v name="$core_bin" '$2 == name || $2 == "*" name {print $1}' "$update_work/md5sum.txt")
+	[ -n "$actual" ] && [ "$actual" = "$expected" ] || { echo_date "核心文件校验失败。"; return 1; }
+	chmod +x "$update_work/${core_bin}" || return 1
+	candidate=$(get_bin_version "$update_work/${core_bin}")
+	[ -n "$candidate" ] && [ "$candidate" = "$V2VERSION_BASE" ] || { echo_date "新核心版本验证失败。"; return 1; }
+	install_binary
 }
 
 install_binary(){
-	local restart_required=0
-	[ "$ss_basic_enable" = "1" ] && restart_required=1
-	echo_date "开始覆盖最新二进制!"
-	# 完整停止会先撤销代理/DNS规则，更新失败时不会遗留指向已退出核心的规则。
-	if [ "$restart_required" = "1" ] || [ -n "$(pidof "$core_bin")" ];then
-		echo_date "通过插件正式停止流程关闭服务..."
-		if ! sh /koolshare/ss/ssconfig.sh stop;then
-			echo_date "插件停止失败，未替换核心文件。"
-			return 1
-		fi
+	ss_lifecycle_lock || return 1
+	update_locked=1
+	if [ -f "/koolshare/bin/${core_bin}" ]; then
+		cp -p "/koolshare/bin/${core_bin}" "$update_backup" || return 1
+		update_had_binary=1
 	fi
-	if ! move_binary;then
-		[ "$restart_required" = "1" ] && dbus set ss_basic_enable=0
-		echo_date "核心更新失败，请检查日志后重新安装。"
-		return 1
+	# The enable value read before downloading is obsolete; only current intent counts.
+	if [ "$(dbus get ss_basic_enable)" = 1 ] || [ -n "$(pidof "$core_bin")" ]; then
+		sh /koolshare/ss/ssconfig.sh stop || return 1
+		update_stopped=1
 	fi
-	if [ "$restart_required" = "1" ];then
-		echo_date "通过插件正式启动流程重建配置和代理规则..."
-		if ! sh /koolshare/ss/ssconfig.sh restart;then
-			dbus set ss_basic_enable=0
-			echo_date "新核心启动失败，插件已停止，请检查日志后重新安装。"
-			return 1
-		fi
+	# Mark before replacement so signals or later failures also restore the old file.
+	update_changed=1
+	move_binary || return 1
+	if [ "$(dbus get ss_basic_enable)" = 1 ]; then
+		SS_LIFECYCLE_PRESERVE_ENABLE=1 sh /koolshare/ss/ssconfig.sh start || return 1
 	fi
+	update_changed=0
+	echo_date "${core_bin}核心更新成功。"
 	return 0
 }
 
 move_binary(){
-	echo_date "开始替换${core_bin}二进制文件... "
-	mv /tmp/${core_bin}/${core_bin} /koolshare/bin/${core_bin} || return 1
-	chmod +x /koolshare/bin/${core_bin} || return 1
+	# Stage on the destination filesystem: rename never exposes a partially copied ELF.
+	cp "$update_work/${core_bin}" "$update_stage" || return 1
+	chmod +x "$update_stage" || return 1
+	mv -f "$update_stage" "/koolshare/bin/${core_bin}" || return 1
 	refresh_bin_version || return 1
-	echo_date "${core_bin}二进制文件替换成功... "
 }
 
 echo_date "==================================================================="
-echo_date "                ${core_bin}程序更新(Shell by sadog)"
-echo_date "==================================================================="
+echo_date "${core_bin}程序更新"
 get_latest_version
-update_result=$?
-dbus remove ss_binary_update >/dev/null 2>&1
-echo_date "==================================================================="
-echo XU6J03M6
-exit "$update_result"
+exit "$?"

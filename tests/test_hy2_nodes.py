@@ -191,7 +191,7 @@ done
         web = definitions(WEB).replace("create_hy2_json(){", "web_create_hy2_json(){")
         # Keep only HY2 web functions and shared boolean helper, avoiding unrelated duplicate definitions.
         web = "\n".join(re.findall(r"(?ms)^(?:hy2_webtest_\w+|web_create_hy2_json|get_function_switch)\(\)\s*\{.*?^\}", web))
-        return main + "\n" + web.replace("/tmp/", str(directory) + "/")
+        return f"SS_WEBTEST_DIR={shlex.quote(str(directory))}\n" + main + "\n" + web.replace("/tmp/", str(directory) + "/")
 
     def test_runtime_and_webtest_switch_between_distinct_real_node_configs(self):
         a = {"bandwidth": {"up": "41 mbps", "down": "83 mbps"},
@@ -459,6 +459,8 @@ if action in ('set', 'remove'): path.write_text(json.dumps(data))
                 (scripts / name).write_text((ROOT / "shadowsocks/scripts" / name).read_text())
             (folder / "koolshare/ss").mkdir()
             (folder / "koolshare/ss/version").write_text("test-version\n")
+            (folder / "koolshare/ss/ssconfig.sh").write_text("exit 0\n")
+            (scripts / "ss_lifecycle.sh").write_text("ss_lifecycle_lock(){ :; }\nss_lifecycle_unlock(){ :; }\n")
             (folder / "ss_conf_backup.txt").write_text("\n".join(f"{key}={value}" for key, value in backup.items()) + "\n")
             source = (ROOT / "shadowsocks/scripts/ss_conf_restore.sh").read_text()
             source = source.replace("/koolshare/", str(folder / "koolshare") + "/").replace("/tmp/ss_conf_", str(folder / "ss_conf_"))

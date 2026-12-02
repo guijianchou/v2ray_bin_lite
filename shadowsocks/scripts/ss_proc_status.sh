@@ -175,6 +175,12 @@ get_status_node_type(){
 
 check_status(){
 	local ss_basic_type=$(get_status_node_type)
+	local ss2022_active=0
+	if [ "$ss_basic_type" = "0" ]; then
+		case "$ss_basic_method" in
+			2022-blake3-aes-128-gcm|2022-blake3-aes-256-gcm|2022-blake3-chacha20-poly1305|none) ss2022_active=1 ;;
+		esac
+	fi
 	#echo
 	SS_REDIR=`pidof ss-redir`
 	SS_TUNNEL=`pidof ss-tunnel`
@@ -199,7 +205,14 @@ check_status(){
 	SMD=$(pidof smartdns)
 	game_on=`dbus list ss_acl_mode|cut -d "=" -f 2 | grep 3`
 
-	if [ "$ss_basic_type" == "0" ];then
+	if [ "$ss_basic_type" == "0" ] && [ "$ss2022_active" = "1" ];then
+		echo_version
+		echo
+		echo ② 检测当前相关进程工作状态：（你正在使用SS2022/Xray,选择的模式是$(get_mode_name $ss_basic_mode),国外DNS解析方案是：$(get_dns_name $ss_foreign_dns)）
+		echo -----------------------------------------------------------
+		echo "程序		状态	PID"
+		[ -n "$XRAY" ] && echo "xray		工作中	pid：$XRAY" || echo "xray	未运行"
+	elif [ "$ss_basic_type" == "0" ];then
 		echo_version
 		echo
 		echo ② 检测当前相关进程工作状态：（你正在使用SS-libev,选择的模式是$(get_mode_name $ss_basic_mode),国外DNS解析方案是：$(get_dns_name $ss_foreign_dns)）
@@ -285,8 +298,8 @@ check_status(){
 			[ -n "$DNS2SOCKS" ] && echo "dns2socks	工作中	pid：$DNS2SOCKS" || echo "dns2socks	未运行"
 			[ -n "$CHINADNSNG" ] && echo "ChinaDNS-NG	工作中	pid：$CHINADNSNG" || echo "ChinaDNS-NG	未运行"	
 		fi
-		[ "$ss_dnschina" == "13" ] &&{
-			[ "$ss_foreign_dns" != "9" ] && [ -n "$SMD" ] && echo "SmartDNS	工作中	pid：$SMD" || echo "SmartDNS	未运行"
+		[ "$ss_dns_china" == "13" ] &&{
+			[ "$ss_foreign_dns" != "9" ] && { [ -n "$SMD" ] && echo "SmartDNS	工作中	pid：$SMD" || echo "SmartDNS	未运行"; }
 		}
 		;;
 	esac
@@ -344,6 +357,8 @@ check_status(){
 	echo "ss_basic_dns_hijack = [$ss_basic_dns_hijack]  (0=关闭 / 1=默认仅UDP53)  <- 用户请求值"
 	echo "ss_runtime_dns_state = [$(dbus get ss_runtime_dns_state)]  <- 实际生效值"
 	echo "ss_runtime_dns_text  = [$(dbus get ss_runtime_dns_text)]"
+	echo "ss_runtime_dns_query_state = [$(dbus get ss_runtime_dns_query_state)]  (ready=探测成功 / degraded=上游暂不可达)"
+	echo "ss_runtime_config_revision = [$(dbus get ss_runtime_config_revision)]"
 	DNS53_LISTEN=$(awk 'FNR>1 {n=split($2,a,":"); if(toupper(a[n])=="0035") {print "yes"; exit}}' /proc/net/udp /proc/net/udp6 2>/dev/null)
 	echo "  dnsmasq 存活情况：pid=[$(pidof dnsmasq)]  UDP/53监听=[${DNS53_LISTEN:-no}]（/proc内核记录）"
 	echo "  dnsmasq-fastlookup 挂载=[$(mount | grep " on /usr/sbin/dnsmasq " | wc -l)]  (档位 ss_basic_dnsmasq_fastlookup=[$ss_basic_dnsmasq_fastlookup])"
@@ -416,6 +431,11 @@ check_status(){
 	iptables -t nat -S SHADOWSOCKS_OUT 2>/dev/null
 	echo
 	echo "-- UDP/3333 透明入站监听 --"
+	if [ -r /tmp/ss_udp_core.owner ]; then
+		echo "  核心所有权记录 (/tmp/ss_udp_core.owner)：$(cat /tmp/ss_udp_core.owner 2>/dev/null)"
+	else
+		echo "  核心所有权记录 (/tmp/ss_udp_core.owner)：无"
+	fi
 	# 以 /proc/net/udp 为准：内核直出，不依赖 busybox netstat 的裁剪情况。
 	# 3333 = 0x0D05，第2列是 local_address(HEXIP:HEXPORT)。
 	PROC_HIT=""

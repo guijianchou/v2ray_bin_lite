@@ -61,7 +61,7 @@ function fixture(kind = 'Trojan') {
   vm.runInContext(scripts, context);
   // Capture the request at the boundary after every production save validation.
   context.actualPushData = context.push_data;
-  context.push_data = post => context.posts.push(post);
+  context.push_data = post => context.posts.push(context.configurationDelta(post));
   context.node_global_max = 4;
   context.checkss = 7;
   E('ss_state2').innerHTML = '国外连接正常';
@@ -98,6 +98,55 @@ let passed = 0;
 function test(name, run) {
   run(); passed++; console.log('PASS ' + name);
 }
+
+test('Pending main saves serialize and reverting to the original value remains an explicit write', () => {
+  const {context:c,E}=fixture('Trojan');
+  c.push_data=c.actualPushData;c.showSSLoadingBar=()=>{};
+  c.db_ss.ss_basic_server='original.example.com';c.db_ss.ssconf_basic_server_1='original.example.com';
+  E('ss_basic_server').value='first.example.com';c.save();
+  E('ss_basic_server').value='original.example.com';c.save();
+  assert.equal(c.requests.length,1);
+  c.requests[0].success('ok');
+  const writes=c.requests.filter(r=>r.url==='/applydb.cgi?p=ss');assert.equal(writes.length,2);
+  const next=Object.fromEntries(new URLSearchParams(writes[1].data));
+  assert.equal(next.ss_basic_server,'original.example.com');
+  assert.equal(next.ssconf_basic_server_1,'original.example.com');
+  writes[1].success('ok');assert.equal(c.db_ss.ss_basic_server,'original.example.com');
+});
+
+test('A failed save releases the queue without advancing the confirmed cache or form baseline', () => {
+  const {context:c,E}=fixture('Trojan');c.push_data=c.actualPushData;c.showSSLoadingBar=()=>{};
+  c.db_ss.ss_basic_server='old.example.com';const baseline=c.mainNodeBaseline;
+  E('ss_basic_server').value='first.example.com';c.save();
+  E('ss_basic_server').value='second.example.com';c.save();
+  c.requests[0].error({status:500});
+  assert.equal(c.requests.length,2);assert.equal(c.db_ss.ss_basic_server,'old.example.com');
+  assert.equal(c.mainNodeBaseline,baseline);assert(c.alerts[0].includes('失败'));
+  c.requests[1].success('ok');assert.equal(c.db_ss.ss_basic_server,'second.example.com');
+});
+
+test('Late editor A acknowledgement cannot clear a newly opened editor B', () => {
+  const {context:c,E}=fixture('Trojan');
+  c.edit_conf_table({id:'dd_node_2'});E('ss_node_table_server').value='saved-A.example.com';c.edit_ss_node_conf('trojan');
+  const write=c.requests.find(r=>r.url==='/applydb.cgi?p=ssconf_basic');assert(write);c.db_ss.ssconf_basic_name_3='B';c.edit_conf_table({id:'dd_node_3'});
+  E('ss_node_table_server').value='unsaved-B.example.com';E('ss_node_table_name').value='B draft';
+  write.success('ok');
+  assert.equal(E('ss_node_table_server').value,'unsaved-B.example.com');assert.equal(E('ss_node_table_name').value,'B draft');
+  assert.equal(c.db_ss.ssconf_basic_server_2,'saved-A.example.com');
+});
+
+test('Node writes share the main-save queue and stale list reads cannot overwrite newer acknowledgements', () => {
+  const {context:c,E}=fixture('Trojan');c.push_data=c.actualPushData;c.showSSLoadingBar=()=>{};
+  E('ss_basic_server').value='main.example.com';c.save();
+  c.edit_conf_table({id:'dd_node_2'});E('ss_node_table_server').value='node.example.com';c.edit_ss_node_conf('trojan');
+  assert.equal(c.requests.filter(r=>r.url.includes('/applydb.cgi')).length,1);c.requests.find(r=>r.url==='/applydb.cgi?p=ss').success('ok');
+  const nodeWrite=c.requests.find(r=>r.url==='/applydb.cgi?p=ssconf_basic');assert(nodeWrite);
+  c.updateSs_node_listView();const stale=c.requests[c.requests.length-1];
+  nodeWrite.success('ok');
+  E('ss_basic_server').value='new.example.com';c.save();const latest=c.requests.filter(r=>r.url==='/applydb.cgi?p=ss').pop();latest.success('ok');
+  stale.success('db_ss = {ss_basic_server:"stale.example.com"};');
+  assert.equal(c.db_ss.ss_basic_server,'new.example.com');
+});
 
 test('Non-HY2 saves ignore invalid hidden forms and preserve saved JSON and switches', () => {
   for (const kind of ['VLESS', 'Trojan', 'SS']) {
@@ -451,7 +500,7 @@ test('Unsaved protocol changes preserve HY2 fields, saved conversion and deletio
   c.edit_conf_table({id:'dd_node_2'});c.trojan_change_off('Trojan');c.edit_ss_node_conf('trojan');
   let post=Object.fromEntries(new URLSearchParams(c.requests.find(r=>r.url==='/applydb.cgi?p=ssconf_basic').data));
   for(const field of c.HY2_NODE_FIELDS) assert.equal(post['ssconf_basic_'+field+'_2'],'');
-  c.remove_conf_table({id:'td_node_2'});post=Object.fromEntries(new URLSearchParams(c.requests.find(r=>r.url.includes('use_rm=1')).data));
+  c.requests.filter(r=>r.url==='/applydb.cgi?p=ssconf_basic').pop().success('ok');c.remove_conf_table({id:'td_node_2'});post=Object.fromEntries(new URLSearchParams(c.requests.find(r=>r.url.includes('use_rm=1')).data));
   for(const field of c.HY2_NODE_FIELDS) assert.equal(post['ssconf_basic_'+field+'_2'],'');
 });
 
@@ -581,7 +630,7 @@ test('Explicit HY2 saves and protocol conversion clear only their target migrati
   E('ss_basic_trojan_binary').value='Trojan';c.save();assert.equal(c.posts[1].ssconf_basic_hy2_migrate_pending_1,'');
   c.edit_conf_table({id:'dd_node_2'});c.edit_ss_node_conf('trojan');
   let post=Object.fromEntries(new URLSearchParams(c.requests.find(r=>r.url==='/applydb.cgi?p=ssconf_basic').data));assert.equal(post.ssconf_basic_hy2_migrate_pending_2,'');
-  c.remove_conf_table({id:'td_node_2'});post=Object.fromEntries(new URLSearchParams(c.requests.find(r=>r.url.includes('use_rm=1')).data));assert.equal(post.ssconf_basic_hy2_migrate_pending_2,'');
+  c.requests.filter(r=>r.url==='/applydb.cgi?p=ssconf_basic').pop().success('ok');c.remove_conf_table({id:'td_node_2'});post=Object.fromEntries(new URLSearchParams(c.requests.find(r=>r.url.includes('use_rm=1')).data));assert.equal(post.ssconf_basic_hy2_migrate_pending_2,'');
   assert(!c.HY2_NODE_FIELDS.includes('hy2_migrate_pending'));
 });
 
@@ -720,6 +769,61 @@ test('Package version and offline-upgrade guidance never request an upstream pac
   const menu=fs.readFileSync('shadowsocks/res/ss-menu.js','utf8');
   const hint=menu.slice(menu.indexOf('} else if (itemNum == 12) {'),menu.indexOf('} else if (itemNum == 13) {'));
   assert(hint.includes('软件中心的离线安装'));assert(!hint.includes('curl '));assert(!hint.includes('https://'));
+});
+
+test('Ephemeral one-shot action keys are never stripped or cached across repeated triggers', () => {
+  const {context:c}=fixture('Trojan');c.push_data=c.actualPushData;c.showSSLoadingBar=()=>{};
+  for (let i = 0; i < 2; i++) {
+    c.push_data({SystemCmd:'ss_v2ray_xray.sh', action_mode:' Refresh ', current_page:'Main_Ss_Content.asp', ss_binary_update:'2'});
+    const req = c.requests.filter(r => r.url === '/applydb.cgi?p=ss').pop();
+    const post = Object.fromEntries(new URLSearchParams(req.data));
+    assert.equal(post.ss_binary_update, '2');
+    req.success('ok');
+    assert.equal(c.db_ss.ss_binary_update, undefined);
+  }
+});
+
+test('Apply snapshot omits deleted keys and scopes ssconf_basic to active node only', () => {
+  const {context:c}=fixture('Trojan');
+  c.db_ss.ssconf_basic_node='1';
+  c.db_ss.ssconf_basic_server_1='active.example.com';
+  c.db_ss.ssconf_basic_server_2='other.example.com';
+  c.db_ss.ssconf_basic_v2ray_json_2='HUGE_UNUSED_NODE_JSON';
+  c.db_ss.ss_acl_mode_1='2';
+  c.db_ss.ss_acl_mode_2='5';
+  const rec = JSON.parse(Buffer.from(c.configurationApplyRecord({ss_basic_enable:'1', ss_acl_mode_2:''}), 'base64').toString('utf8'));
+  assert.equal(rec.ssconf_basic_node, '1');
+  assert.equal(rec.ssconf_basic_server_1, 'active.example.com');
+  assert.equal(rec.ssconf_basic_server_2, undefined);
+  assert.equal(rec.ssconf_basic_v2ray_json_2, undefined);
+  assert.equal(rec.ss_acl_mode_1, '2');
+  assert.equal(rec.ss_acl_mode_2, undefined);
+});
+
+test('ACL addTr and delTr serialize with main save and sync db_ss into ss_config_apply', () => {
+  const {context:c,E}=fixture('Trojan');c.push_data=c.actualPushData;c.showSSLoadingBar=()=>{};
+  c.acl_node_max = 0;
+  E('ss_acl_ip').value='192.168.1.50'; E('ss_acl_name').value='PC'; E('ss_acl_port').value='all'; E('ss_acl_mode').value='5';
+  c.addTr();
+  c.save();
+  assert.equal(c.requests.filter(r => r.url.includes('/applydb.cgi')).length, 1);
+  const aclReq = c.requests.find(r => r.url === '/applydb.cgi?p=ss_acl');
+  assert(aclReq);
+  aclReq.success('ok');
+  assert.equal(c.db_ss.ss_acl_ip_1, '192.168.1.50');
+  const saveReq = c.requests.find(r => r.url === '/applydb.cgi?p=ss');
+  assert(saveReq);
+  const post = Object.fromEntries(new URLSearchParams(saveReq.data));
+  const rec = JSON.parse(Buffer.from(post.ss_config_apply, 'base64').toString('utf8'));
+  assert.equal(rec.ss_acl_ip_1, '192.168.1.50');
+  assert.equal(rec.ss_acl_mode_1, '5');
+  saveReq.success('ok');
+  c.delTr({id:'acl_del_1'});
+  const delReq = c.requests.find(r => r.url === '/applydb.cgi?use_rm=1&p=ss_acl');
+  assert(delReq);
+  delReq.success('ok');
+  assert.equal(c.db_ss.ss_acl_ip_1, undefined);
+  assert.equal(c.db_ss.ss_acl_mode_1, undefined);
 });
 
 console.log(JSON.stringify({ completeSaveRegressions: passed }));

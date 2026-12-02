@@ -65,6 +65,52 @@ class UDPPathIntegrityTests(unittest.TestCase):
         after = Rules(log + "\niptables -t mangle -F SHADOWSOCKS_HOM\n")
         self.assertIn("PROBE=ok", probe_generated(before, after))
 
+    def test_external_prerouting_termination_and_nested_drop_are_reported(self):
+        before, log = generated(sync="3")
+        for external in (
+            "iptables -t mangle -I PREROUTING 1 -i br+ -p udp -j RETURN",
+            "iptables -t mangle -I PREROUTING 1 -i br0 -p udp --dport 7777 -j ACCEPT",
+            "iptables -t mangle -N VPN\niptables -t mangle -A VPN -p udp -j DROP\n"
+            "iptables -t mangle -I PREROUTING 1 -i br+ -j VPN",
+        ):
+            with self.subTest(external=external):
+                after = Rules(log + "\n" + external)
+                self.assertIn("PROBE=fail", probe_generated(before, after, state="quic_game"))
+                self.assertIn("外部规则", probe_generated(before, after, state="quic_game"))
+
+    def test_unrelated_external_rules_do_not_hide_or_false_fail_udp(self):
+        before, log = generated(sync="3")
+        for external in (
+            "iptables -t mangle -I PREROUTING 1 -i eth0 -p udp -j RETURN",
+            "iptables -t mangle -I PREROUTING 1 -i br+ -p tcp -j RETURN",
+            "iptables -t mangle -I PREROUTING 1 -i br+ -p udp --dport 53 -j RETURN",
+            "iptables -t mangle -I PREROUTING 1 -i br+ -p udp -j MARK --set-mark 3",
+            "iptables -t mangle -A PREROUTING -i br+ -p udp -j RETURN",
+            "iptables -t mangle -N VPN\niptables -t mangle -A VPN -p udp -j RETURN\n"
+            "iptables -t mangle -I PREROUTING 1 -i br+ -j VPN",
+        ):
+            with self.subTest(external=external):
+                self.assertIn("PROBE=ok", probe_generated(before, Rules(log + "\n" + external), state="quic_game"))
+
+    def test_hy2_outer_quic_never_enters_lan_guard_or_udp_tproxy(self):
+        hy2, _ = generated(sync="0", values={"ss_basic_type": "4", "mangle": ""})
+        self.assertEqual(hy2.verdict("mangle", "OUTPUT", port=443), "RETURN")
+        self.assertEqual(hy2.verdict("mangle", "PREROUTING", port=443, **{"in": "eth0"}), "RETURN")
+        self.assertEqual(hy2.verdict("filter", "OUTPUT", port=443), "RETURN")
+        self.assertEqual(hy2.verdict("filter", "INPUT", port=443), "RETURN")
+        # Switching from an active full-UDP node first detaches all plugin UDP
+        # entries; a subsequent Xray/SS application can independently rebuild them.
+        for node_type in ("0", "3"):
+            active, log = generated(sync="1", values={"ss_basic_type": node_type})
+            self.assertEqual(active.verdict("mangle", "PREROUTING", port=7777), "TPROXY")
+            out, cleanup = run_shell('clear_udp_rules; clear_udp_route; echo CLEARED',
+                                     values={"RULES": "100: from all fwmark 0x7 lookup 310"})
+            self.assertIn("CLEARED", out)
+            self.assertIn("-F SHADOWSOCKS_GAM", cleanup)
+            self.assertIn("rule del priority 100 fwmark 0x07 table 310", cleanup)
+            self.assertNotIn("-t filter -A OUTPUT", log + cleanup)
+            self.assertNotIn("-t mangle -A OUTPUT", log + cleanup)
+
     def test_removed_mode_target_rule_is_detected_even_if_blacklist_remains(self):
         before, log = generated()
         after = Rules(log)

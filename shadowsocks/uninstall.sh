@@ -68,12 +68,13 @@ for k in ss_runtime_udp_state ss_runtime_udp_text ss_runtime_udp_probe \
          ss_runtime_udp_probe_game_prev ss_runtime_udp_probe_game_prev_t \
          ss_runtime_udp_probe_tproxy_prev ss_runtime_udp_probe_tproxy_prev_t \
          ss_runtime_dns_state ss_runtime_dns_text ss_runtime_dns_fastlookup \
+         ss_runtime_dns_query_state ss_runtime_config_revision ss_config_apply \
          ss_runtime_dns_arbiter ss_runtime_dns_fallback \
          ss_runtime_hy2_udp_unsupported ss_runtime_hy2_server_udp \
          ss_basic_hy2_udp ss_basic_hy2_log_level; do
 	dbus remove "$k" >/dev/null 2>&1
 done
-rm -f /tmp/hysteria.log >/dev/null 2>&1
+rm -f /tmp/hysteria.log /tmp/ss_udp_core.owner /tmp/ss_udp_rules.expected /tmp/ss-cdns.json /tmp/ss_dnsmasq.plan >/dev/null 2>&1
 
 dbus remove softcenter_module_shadowsocks_home_url
 dbus remove softcenter_module_shadowsocks_install

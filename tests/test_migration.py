@@ -176,9 +176,13 @@ if action in ("remove", "set"): p.write_text(json.dumps(data))
     def run_restore(self, backup, env):
         scratch = self.folder / "scratch"
         scratch.mkdir()
-        (scratch / "ss_conf_backup.txt").write_text("\n".join(f"{k}={v}" for k, v in backup.items()) + "\n")
+        if backup is not None:
+            (scratch / "ss_conf_backup.txt").write_text(backup if isinstance(backup, str) else "\n".join(f"{k}={v}" for k, v in backup.items()) + "\n")
         (self.root / "ss/version").write_text("5.3.2\n")
         (self.root / "scripts/base.sh").write_text("")
+        (self.root / "scripts/ss_lifecycle.sh").write_text("ss_lifecycle_lock(){ :; }\nss_lifecycle_unlock(){ :; }\n")
+        (self.root / "ss/ssconfig.sh").write_text('printf "%s\\n" "$1" >> "$RESTORE_TRACE"\n[ "$RESTORE_STOP_FAIL" != 1 ] || [ "$1" != stop ]\n')
+        env = {**env, "RESTORE_TRACE": str(self.folder / "restore.trace")}
         (self.root / "scripts/ss_migrate.sh").write_text(HELPER.read_text())
         (self.root / "scripts/ss_hy2.sh").write_text((ROOT / "shadowsocks/scripts/ss_hy2.sh").read_text())
         source = (ROOT / "shadowsocks/scripts/ss_conf_restore.sh").read_text()
@@ -207,8 +211,9 @@ if action in ("remove", "set"): p.write_text(json.dumps(data))
         self.assertEqual(actual["ss_basic_version_local"], "5.3.2")
         self.assertEqual(actual["ss_basic_update_proxy"], "1")
 
-    def test_failed_restore_migration_keeps_plugin_disabled_and_legacy_source(self):
-        database, env = self.mock_dbus({})
+    def test_failed_restore_migration_restores_original_configuration(self):
+        original = {"ss_basic_enable": "1", "ss_basic_server": "old.example.com"}
+        database, env = self.mock_dbus(original)
         executable = self.folder / "tools/dbus"
         executable.write_text(executable.read_text().replace(
             'elif action == "set":',
@@ -216,9 +221,61 @@ if action in ("remove", "set"): p.write_text(json.dumps(data))
         result = self.run_restore({"ss_basic_enable": "1", "ss_basic_online_links_goss": "1"}, env)
         self.assertNotEqual(result.returncode, 0)
         actual = json.loads(database.read_text())
+        self.assertEqual(actual, original)
+        self.assertEqual((self.folder / "restore.trace").read_text().splitlines(), ["stop", "start"])
+
+    def test_missing_backup_preserves_original_without_stopping(self):
+        original = {"ss_basic_enable": "1", "ss_basic_server": "working.example.com"}
+        database, env = self.mock_dbus(original)
+        result = self.run_restore(None, env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(json.loads(database.read_text()), original)
+        self.assertFalse((self.folder / "restore.trace").exists())
+
+    def test_invalid_backup_is_rejected_before_any_mutation(self):
+        for backup in ("", "ss_basic_server=new\ninvalid line\n", "ss_basic_server=a\nss_basic_server=b\n", "ss_basic_server$(touch bad)=x\n", "unrelated=value\n"):
+            with self.subTest(backup=backup), tempfile.TemporaryDirectory() as directory:
+                case = MigrationTests(); case.setUp()
+                try:
+                    original = {"ss_basic_enable": "1", "ss_basic_server": "working.example.com"}
+                    database, env = case.mock_dbus(original)
+                    result = case.run_restore(backup, env)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(json.loads(database.read_text()), original)
+                    self.assertFalse((case.folder / "restore.trace").exists())
+                finally:
+                    case.doCleanups()
+
+    def test_backup_values_remain_literal_and_stale_apply_record_is_excluded(self):
+        marker = self.folder / "injected"
+        value = f'quote"; touch {marker}; echo "$(touch {marker})`touch {marker}`=tail'
+        database, env = self.mock_dbus({"ss_config_apply": "stale"})
+        result = self.run_restore({"ss_basic_custom": value, "ss_config_apply": "malicious-old-record", "ss_basic_enable": "1"}, env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        actual = json.loads(database.read_text())
+        self.assertEqual(actual["ss_basic_custom"], value)
+        self.assertNotIn("ss_config_apply", actual)
+        self.assertFalse(marker.exists())
         self.assertEqual(actual["ss_basic_enable"], "0")
-        self.assertEqual(actual["ss_basic_online_links_goss"], "1")
-        self.assertNotIn("ss_basic_update_proxy", actual)
+        self.assertEqual((self.folder / "restore.trace").read_text().splitlines(), ["stop"])
+
+    def test_restore_stop_failure_preserves_original_database(self):
+        original = {"ss_basic_enable": "1", "ss_basic_server": "old.example.com"}
+        database, env = self.mock_dbus(original)
+        result = self.run_restore({"ss_basic_server": "new.example.com"}, {**env, "RESTORE_STOP_FAIL": "1"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(json.loads(database.read_text()), original)
+        self.assertEqual((self.folder / "restore.trace").read_text().splitlines(), ["stop"])
+
+    def test_restore_write_failure_removes_partial_import_and_restores_old_settings(self):
+        original = {"ss_basic_enable": "1", "ss_basic_server": "old.example.com", "ssconf_basic_name_7": "old node"}
+        database, env = self.mock_dbus(original)
+        executable = self.folder / "tools/dbus"
+        executable.write_text(executable.read_text().replace('elif action == "set":', 'elif action == "set":\n    if key == "ss_basic_server=new.example.com": raise SystemExit(1)'))
+        result = self.run_restore({"ssconf_basic_name_99": "partial", "ss_basic_server": "new.example.com"}, env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(json.loads(database.read_text()), original)
+        self.assertEqual((self.folder / "restore.trace").read_text().splitlines(), ["stop", "start"])
 
     def test_update_proxy_preference_migrates_only_when_new_key_is_absent(self):
         database, env = self.mock_dbus({})

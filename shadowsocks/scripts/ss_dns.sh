@@ -70,6 +70,53 @@ ss_dns_query_ipv4(){
 	return "$status"
 }
 
+ss_dns_valid_ipv4(){
+	awk -v ip="$1" 'BEGIN {
+		n=split(ip,a,"."); if(n!=4) exit 1;
+		for(i=1;i<=4;i++) if(a[i]!~/^[0-9]+$/ || a[i]>255 || length(a[i])>3 || (length(a[i])>1 && substr(a[i],1,1)=="0")) exit 1;
+		exit !(a[1]>0 && a[1]<224)
+	}'
+}
+
+# At most two seconds per stage (primary, independent fallback, system resolver).
+# Empty/invalid answers are failures even when nslookup exits successfully.
+ss_dns_bootstrap_ipv4(){
+	local host="$1" resolver="$2" answer folder query guard status
+	if ss_dns_valid_ipv4 "$host"; then printf '%s\n' "$host"; return 0; fi
+	host=$(printf '%s\n' "$host" | ss_dns_normalize_domains)
+	[ -n "$host" ] || return 1
+	ss_dns_valid_ipv4 "$resolver" || resolver=114.114.114.114
+	answer=$(ss_dns_query_ipv4 "$host" "$resolver" 2) && { printf '%s\n' "$answer" | sed -n '1p'; return 0; }
+	if [ "$resolver" != 223.5.5.5 ]; then
+		answer=$(ss_dns_query_ipv4 "$host" 223.5.5.5 2) && { printf '%s\n' "$answer" | sed -n '1p'; return 0; }
+	fi
+	folder=$(mktemp -d /tmp/ss-bootstrap.XXXXXX) || return 1
+	resolveip -4 -t 2 "$host" >"$folder/answer" 2>/dev/null & query=$!
+	ss_dns_deadline 2 "$query" >/dev/null 2>&1 & guard=$!
+	status=1; wait "$query" 2>/dev/null && status=0
+	kill "$guard" 2>/dev/null; wait "$guard" 2>/dev/null
+	if [ "$status" = 0 ]; then
+		status=1
+		while IFS= read -r answer || [ -n "$answer" ]; do
+			if ss_dns_valid_ipv4 "$answer"; then printf '%s\n' "$answer"; status=0; break; fi
+		done <"$folder/answer"
+	fi
+	rm -rf "$folder"
+	return "$status"
+}
+
+# Called after dnsmasq and routing are applied. A remote failure is degraded,
+# unlike a missing local DNS process/listener, which aborts startup.
+ss_dns_verify_runtime(){
+	if ss_dns_query_ipv4 www.google.com 127.0.0.1 3 >/dev/null; then
+		dbus set ss_runtime_dns_query_state=ready >/dev/null 2>&1
+		return 0
+	fi
+	dbus set ss_runtime_dns_query_state=degraded >/dev/null 2>&1
+	echo_date "DNS实际查询未成功：本地服务已启动，但上游或网络暂不可达；代理继续运行。"
+	return 1
+}
+
 ss_dns_warm_lists(){
 	# Synchronous bounded work: no detached writer can populate a later restart's sets.
 	(

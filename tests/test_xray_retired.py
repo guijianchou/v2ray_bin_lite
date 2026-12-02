@@ -93,36 +93,46 @@ class WebtestRetirement(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary)
             (folder / "tmp_v2ray.json").write_text('{"outbounds":[{"protocol":"freedom"}]}')
-            shell_functions = "\n".join(function(n) for n in ("create_v2ray_json", "start_webtest"))
-            shell_functions = shell_functions.replace("/tmp/", temporary + "/")
+            shell_functions = "\n".join(function(n) for n in (
+                "create_v2ray_json", "ss_webtest_node_record", "ss_webtest_publish",
+                "ss_webtest_stop_core", "ss_webtest_launch", "start_webtest",
+            ))
+            encoded = base64.b64encode(json.dumps(custom).encode()).decode()
             script = f'. {shlex.quote(str(HELPER))}\n' + shell_functions + r'''
 echo_date(){ :; }
 base64_decode(){ base64 -d; }
+base64_encode(){ base64 | tr -d '\n'; }
 dbus(){
     case "$1:$2" in
         get:ssconf_basic_server_1) echo 127.0.0.1 ;;
         get:ssconf_basic_port_1) echo 443 ;;
         get:ssconf_basic_type_1) echo 3 ;;
         get:ssconf_basic_mode_1) echo 2 ;;
+        get:ssconf_basic_v2ray_use_json_1) echo 1 ;;
+        get:ssconf_basic_v2ray_json_1) printf '%s' "$JSON_ENC" ;;
+        list:ssconf_basic)
+            printf 'ssconf_basic_server_1=127.0.0.1\nssconf_basic_port_1=443\nssconf_basic_type_1=3\nssconf_basic_mode_1=2\nssconf_basic_v2ray_use_json_1=1\nssconf_basic_v2ray_json_1=%s\n' "$JSON_ENC" ;;
         set:*) printf '%s\n' "$2" >> "$RESULT" ;;
     esac
     return 0
 }
+ss_config_get(){ dbus get "$1"; }
+ss_config_list(){ dbus list "$1"; }
 xray(){ echo core-started >> "$STARTED"; }
 speed_test_curl(){ echo curl-started >> "$STARTED"; }
-ss_tcp_listening(){ return 0; }
+ss_wait_core_ready(){ return 0; }
+ss_process_start_time(){ echo 100; }
 sleep(){ :; }
 nu=1
-ssconf_basic_v2ray_use_json_1=1
 '''
+            script += f"SS_WEBTEST_DIR={shlex.quote(temporary)}\n"
             script += f"RESULT={shlex.quote(str(folder / 'result'))}\n"
             script += f"STARTED={shlex.quote(str(folder / 'started'))}\n"
-            encoded = base64.b64encode(json.dumps(custom).encode()).decode()
-            script += f"ssconf_basic_v2ray_json_1={shlex.quote(encoded)}\nstart_webtest\n"
+            script += f"JSON_ENC={shlex.quote(encoded)}\nstart_webtest\n"
             result = subprocess.run(["bash"], input=script, text=True, capture_output=True, timeout=10)
-            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stderr, "")
-            self.assertEqual((folder / "result").read_text().strip(), "ssconf_basic_webtest_1=failed")
+            self.assertIn("ssconf_basic_webtest_1=failed", (folder / "result").read_text().splitlines())
             self.assertFalse((folder / "started").exists())
             self.assertFalse((folder / "tmp_v2ray.json").exists())
             self.assertFalse((folder / "tmp_user.json").exists())

@@ -38,7 +38,7 @@ STARTUP = (
     "create_naive_json", "create_hy2_json", "hy2_prepare_current_profile", "start_ss_redir",
     "start_xray_core", "start_trojango", "start_naiveproxy", "start_hy2",
     "start_anytls", "start_dns", "mount_dnsmasq_now", "load_nat",
-    "auto_start", "write_cron_job", "set_ss_reboot_job",
+    "ss_dns_verify_runtime", "auto_start", "write_cron_job", "set_ss_reboot_job",
     "set_ss_trigger_job", "ss_post_start", "iptables", "ip6tables", "ipset", "ip",
 )
 MOCKS = r'''
@@ -56,6 +56,8 @@ dbus(){
   esac
   return 0
 }
+ss_config_get(){ dbus get "$1"; }
+ss_config_list(){ dbus list "$1"; }
 command_not_found_handle(){ echo "Unexpected command: $*" >&2; exit 95; }
 '''
 

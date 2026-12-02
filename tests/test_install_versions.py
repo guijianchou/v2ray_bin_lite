@@ -89,7 +89,8 @@ class UpgradeVersionTests(unittest.TestCase):
             self.write_binary(folder / "path/xray", "Xray 99.0.0")
             source = "\n".join(function(UPDATER, name) for name in ("get_bin_version", "refresh_bin_version", "move_binary"))
             source = source.replace("/koolshare/bin", str(folder / "installed"))
-            source = source.replace("/tmp/${core_bin}/${core_bin}", str(folder / "download/xray"))
+            source = source.replace("$update_work/${core_bin}", str(folder / "download/xray"))
+            source += "\nupdate_stage=" + shlex.quote(str(folder / "installed/.new")) + "\n"
             source += f'\nPATH={shlex.quote(str(folder / "path"))}:"$PATH"\ncore_bin=xray\n'
             source += 'DB[ss_basic_xray_version]=0.0.1\nmove_binary\nprintf "STATUS=%s\\n" "$?"\n'
             source += 'printf "CACHE=%s\\n" "${DB[ss_basic_xray_version]:-missing}"\n'

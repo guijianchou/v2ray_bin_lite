@@ -2,6 +2,7 @@
 # UDP 状态分为配置结果与运行时就绪情况；QUIC 档也必须检查真实链路。
 # 计数只能证明本机入口/TPROXY 命中，不能证明远端回应或游戏端到端成功。
 source /koolshare/scripts/base.sh
+. /koolshare/scripts/ss_socket.sh
 
 STATE=$(dbus get ss_runtime_udp_state 2>/dev/null)
 STATE_TEXT=$(dbus get ss_runtime_udp_text 2>/dev/null)
@@ -24,12 +25,7 @@ case "$STATE" in
 esac
 
 proc_udp_has_3333(){
-	for f in /proc/net/udp /proc/net/udp6; do
-		[ -r "$f" ] || continue
-		awk 'NR>1 { n=split($2,a,":"); if (toupper(a[n])=="0D05") { found=1; exit } }
-		     END { exit(found ? 0 : 1) }' "$f" 2>/dev/null && return 0
-	done
-	return 1
+	ss_udp_core_ready
 }
 udp_probe_conflicting_rules(){
 	# 启动和运行时共用同一IPv4判据。这里只报告，不修改第三方策略。
@@ -41,14 +37,10 @@ udp3333_ok=0
 i=0
 while [ "$i" -lt 4 ]; do
 	if proc_udp_has_3333; then udp3333_ok=1; break; fi
-	# 只有 /proc 不可读时才依赖可选的 netstat，避免梅林缺共享库时的误报。
-	if [ ! -r /proc/net/udp ] && netstat -unl 2>/dev/null | grep -qE '[:.]3333[[:space:]]'; then
-		udp3333_ok=1; break
-	fi
 	i=$((i + 1))
 	[ "$i" -lt 4 ] && sleep 1
 done
-[ "$udp3333_ok" = "1" ] || add_miss "核心未监听UDP/3333"
+[ "$udp3333_ok" = "1" ] || add_miss "本次核心未持有可接收LAN流量的UDP/3333监听（身份或绑定地址不符）"
 POLICY_RULES=$(ip rule show 2>/dev/null)
 if ! printf '%s\n' "$POLICY_RULES" | grep -qE '^100:[[:space:]]+from all fwmark (0x0*7|7)(/0xffffffff)? lookup 310[[:space:]]*$'; then
 	add_miss "缺少优先级100的fwmark 0x07到table310策略规则，请重新应用配置"
@@ -72,13 +64,17 @@ fi
 # 每次应用保存真实生成的入口、ACL及所用模式链，逐条核验顺序和边界。
 # 主链被删、ACL跳转被删或当前模式链被清空，都不能由其它正常链掩盖。
 ALL_RULES=$(iptables -t mangle -S 2>/dev/null)
-if ! CURRENT_RULES=$(printf '%s\n' "$ALL_RULES" | awk -f /koolshare/scripts/ss_udp_rules.awk); then
+CURRENT_RULES=$(printf '%s\n' "$ALL_RULES" | awk -f /koolshare/scripts/ss_udp_rules.awk)
+RULE_CHECK=$?
+if [ "$RULE_CHECK" = 2 ]; then
+	add_miss "插件入口前有可能截断LAN UDP的外部规则，请检查mangle PREROUTING及其跳转链"
+elif [ "$RULE_CHECK" != 0 ]; then
 	add_miss "插件模式链内TPROXY规则缺失或UDP/3333、标记0x07不匹配"
 fi
 EXPECTED_FILE="${SS_UDP_RULES_FILE:-/tmp/ss_udp_rules.expected}"
 if [ ! -s "$EXPECTED_FILE" ]; then
 	add_miss "缺少本次UDP规则基线，请重新应用配置"
-elif [ "$CURRENT_RULES" != "$(cat "$EXPECTED_FILE")" ]; then
+elif [ "$RULE_CHECK" = 0 ] && [ "$CURRENT_RULES" != "$(cat "$EXPECTED_FILE")" ]; then
 	add_miss "本次UDP入口、ACL或当前模式链发生变化，请重新应用配置"
 fi
 if [ -n "$MISS" ]; then

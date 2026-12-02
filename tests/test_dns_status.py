@@ -34,7 +34,7 @@ ps(){ :; }
 dbus(){ :; }
 echo_version(){ :; }
 ss_foreign_dns=3
-ss_dnschina=13
+ss_dns_china=13
 ss_basic_mode=2
 '''
         for key, value in {"ss_basic_type": node_type, "ss_basic_koolgame_udp": marker,

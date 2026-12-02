@@ -283,6 +283,68 @@ var HY2_DEFAULT_BANDWIDTH_DOWN = "200";
 var hy2FormStates = {};
 var HY2_NODE_FIELDS = ["hy2_json", "hy2_cc_mode", "hy2_fast_open", "hy2_lazy"];
 var mainNodeBaseline = null;
+var ssWriteQueue = [], ssWriteBusy = false, ssWriteEpoch = 0, nodeEditorSession = 0;
+function isEphemeralActionKey(key) {
+	return key == "ss_binary_update" || key == "ss_basic_update_action" || key == "ss_basic_reboot_action";
+}
+function configurationDelta(settings) {
+	var delta = {};
+	for (var key in settings) {
+		if (!isEphemeralActionKey(key)) {
+			if (db_ss[key] === settings[key]) continue;
+			if (db_ss[key] === undefined && settings[key] === "" && !/^ssconf_basic_hy2_migrate_pending_[0-9]+$/.test(key)) continue;
+		}
+		delta[key] = settings[key];
+	}
+	return delta;
+}
+function configurationApplyRecord(settings) {
+	var record = {}, key, val;
+	for (key in db_ss) {
+		if (db_ss[key] !== undefined && db_ss[key] !== "") record[key] = String(db_ss[key]);
+	}
+	for (key in settings) {
+		val = settings[key];
+		if (val === undefined || val === "") delete record[key];
+		else record[key] = String(val);
+	}
+	var activeNode = String(record.ssconf_basic_node || "0");
+	var nodeSuffix = "_" + activeNode;
+	for (key in record) {
+		if (!/^(ss_|ssconf_)/.test(key) || /^ss_runtime_/.test(key) || key == "ss_config_apply" ||
+			isEphemeralActionKey(key) || /(?:_state_|_webtest_|_ping_|_version)/.test(key)) {
+			delete record[key];
+			continue;
+		}
+		if (key.indexOf("ssconf_") == 0 && key != "ssconf_basic_node" &&
+			key.slice(-nodeSuffix.length) != nodeSuffix) {
+			delete record[key];
+		}
+	}
+	return Base64.encode(JSON.stringify(record));
+}
+function drainSsWrites() {
+	if (ssWriteBusy || !ssWriteQueue.length) return;
+	ssWriteBusy = true;
+	ssWriteEpoch++;
+	ssWriteQueue.shift()(function() { ssWriteBusy = false; drainSsWrites(); });
+}
+function queueSsWrite(send) {
+	ssWriteQueue.push(send);
+	drainSsWrites();
+}
+function ssWriteAjax(options, prepare) {
+	queueSsWrite(function(done) {
+		if (prepare) prepare(options);
+		var success = options.success, error = options.error, finished = false;
+		function finish() { if (!finished) { finished = true; done(); } }
+		options.success = function(response) { try { if (success) success(response); } finally { finish(); } };
+		options.error = function(xhr) {
+			try { if (error) error(xhr); else alert("配置保存失败，请重试。"); } finally { finish(); }
+		};
+		try { $.ajax(options); } catch (err) { options.error(err); }
+	});
+}
 var HY2_FORM_FIELDS = ["obfs_type", "obfs_password", "gecko_min", "gecko_max", "cc_mode", "bbr_profile",
 	"bandwidth_up_value", "bandwidth_down_value", "fast_open", "lazy"];
 function hasLegacyHy2Snapshot() {
@@ -356,7 +418,7 @@ function clearHy2NodeSettings(target, node) {
 }
 function cacheSavedNodeSettings(settings) {
 	for (var key in settings) {
-		if (key.indexOf("ssconf_basic_") != 0 && key.indexOf("ss_basic_") != 0) continue;
+		if (!/^ss(?:_|conf_)/.test(key) || isEphemeralActionKey(key)) continue;
 		// applydb.cgi 将空值视作删除；保留空属性会被协议识别当成旧协议标记。
 		if (settings[key] === "") delete db_ss[key];
 		else db_ss[key] = settings[key];
@@ -1025,28 +1087,8 @@ function save() {
 	} else {
 		db_ss["ss_basic_action"] = "0";
 	}
-	// 对象db_ss是已经存在skipd中的，对象dbus是要存进去的
-	// 1 做一个检测，把dbus中与db_ss相同的值给剔除掉
-	// 2 并且，如果一个field在db_ss中是没有（undefined），并且在dbus中是空值（""）的话，也需要剔除掉
-	// 3 两次剔除后剩下的对象用于提交，减少skipd数据写入量
-	// console.log("db_ss:", db_ss);
-	// console.log("dbus:", dbus);
-	var post_dbus = {};
-	for (var key in dbus) {
-		//console.log(key);
-		if(db_ss[key] && dbus[key] && db_ss[key] == dbus[key]){
-			//console.log("0", key, db_ss[key], dbus[key]);
-			continue;
-		}else if(db_ss[key] == undefined && (dbus[key] == "") && !/^ssconf_basic_hy2_migrate_pending_[0-9]+$/.test(key)){
-			//console.log("1", key, db_ss[key], dbus[key]);
-			continue;
-		}else{
-			//console.log("2", key, db_ss[key], dbus[key]);
-			post_dbus[key] = dbus[key];
-		}
-	}
-	console.log("post_dbus", post_dbus);
-	submit_ss_configuration(post_dbus, node_sel);
+	// 保存完整用户意图；真正发出请求时才与已确认的缓存计算差异。
+	submit_ss_configuration(dbus, node_sel);
 }
 
 function submit_ss_configuration(post_dbus, savedNode) {
@@ -1062,12 +1104,18 @@ function submit_ss_configuration(post_dbus, savedNode) {
 
 function push_data(obj, savedNode) {
 	var submittedMain = savedNode !== undefined && String(savedNode) == E("ssconf_basic_node").value ? captureMainNodeForm() : null;
-	$.ajax({
+	ssWriteAjax({
 		type: "POST",
 		url: '/applydb.cgi?p=ss',
 		contentType: "application/x-www-form-urlencoded",
 		dataType: 'text',
 		data: $.param(obj),
+		error: function() {
+			checkss = 0;
+			E("ss_state2").innerHTML = "配置保存失败，请重试";
+			E("ss_state3").innerHTML = "配置保存失败，请重试";
+			alert("配置保存失败，请重试。");
+		},
 		success: function(response) {
 			cacheSavedNodeSettings(obj);
 			if (submittedMain && submittedMain.node == E("ssconf_basic_node").value) {
@@ -1078,6 +1126,10 @@ function push_data(obj, savedNode) {
 			noChange2 = 0;
 			setTimeout("get_realtime_log();", 500);
 		}
+	}, function(options) {
+		var delta = configurationDelta(obj);
+		if (savedNode !== undefined || obj.ss_basic_enable !== undefined) delta.ss_config_apply = configurationApplyRecord(obj);
+		options.data = $.param(delta);
 	});
 }
 
@@ -1252,11 +1304,13 @@ function update_dns_indicator() {
 	}
 	var map = {
 		"off":     ["关闭", "idle"],
-		"default": ["默认", "ok"]
+		"default": ["默认", "ok"],
+		"fail": ["失败", "crit"]
 	};
 	var hit = map[st] || ["未知", "idle"];
 	var html = 'DNS劫持 <span class="ss-chip ss-chip-' + hit[1] + '">' + esc(hit[0]) + '</span>';
 
+	if (txt) html += '<span class="ss-chip-note' + (st == "fail" ? ' ss-chip-note-crit' : '') + '">' + esc(txt) + '</span>';
 	// dnsmasq-fastlookup 的【实际】状态。用户反馈过"开了替换也检测不出来" ——
 	// 此前界面上确实无处可看：档位是请求值，是否真的挂上取决于 mount_dnsmasq 的 --test
 	// 预检（不兼容会静默放弃替换、只打一行日志）。want_but_off 就是那个差异，标红。
@@ -1266,6 +1320,11 @@ function update_dns_indicator() {
 	} else if (fl == "want_but_off") {
 		html += '<span class="ss-chip ss-chip-crit">fastlookup未生效</span>' +
 			'<span class="ss-chip-note ss-chip-note-crit">已选替换但实际未挂载，多为与当前dnsmasq配置不兼容（--test未通过）</span>';
+	}
+	var qst = udp_rt("ss_runtime_dns_query_state");
+	if (qst == "degraded") {
+		html += '<span class="ss-chip ss-chip-warn">DNS查询暂不可达</span>' +
+			'<span class="ss-chip-note ss-chip-note-warn">本地DNS服务已启动，但启动期实际解析超时或失败</span>';
 	}
 
 	$("#ss_state5").html(html).attr("title", txt || "").css("color", "");
@@ -2150,11 +2209,13 @@ function loadAllConfigs(preserveMain) {
 }
 
 function updateSs_node_listView() {
+	var readEpoch = ssWriteEpoch;
 	$.ajax({
 		url: '/dbconf?p=ss',
 		dataType: 'html',
 		error: function(xhr) {},
 		success: function(response) {
+			if (readEpoch !== ssWriteEpoch || ssWriteBusy) return;
 			$.globalEval(response);
 			loadAllConfigs(true);
 		}
@@ -2162,6 +2223,7 @@ function updateSs_node_listView() {
 }
 
 function Add_profile() { //点击节点页面内添加节点动作
+	nodeEditorSession++;
 	loadHy2NodeForm("", "ss_node_table_");
 	checkTime = 2001; //停止节点页面刷新
 	tabclickhandler(0); //默认显示添加ss节点
@@ -2215,6 +2277,7 @@ function Add_profile() { //点击节点页面内添加节点动作
 }
 
 function cancel_add_rule() { //点击添加节点面板上的返回
+	nodeEditorSession++;
 	E("ss_node_table_v2ray_json").value = "";
 	E("vpnc_settings").style.display = "none";
 }
@@ -2495,6 +2558,7 @@ function add_ss_node_conf(flag) { //点击添加按钮动作
 	if (flag == "v2ray" && !xrayInput) return false;
 	var hy2_on = flag == "trojan" && E("ss_node_table_trojan_binary").value == "Hysteria2";
 	if (hy2_on && !validateHy2GlobalJson("ss_node_table_")) return false;
+	var savedSession = nodeEditorSession;
 	var ns = {};
 	var p = "ssconf_basic";
 	var params1 = ["mode", "name", "server", "port", "method", "ss_v2ray_plugin", "ss_v2ray_plugin_opts"]; //for ss
@@ -2559,7 +2623,7 @@ function add_ss_node_conf(flag) { //点击添加按钮动作
     }
 	if (hy2_on) writeHy2NodeSettings(ns, node_global_max, "ss_node_table_");
 	else clearHy2NodeSettings(ns, node_global_max);
-	$.ajax({
+	ssWriteAjax({
 		url: '/applydb.cgi?p=ssconf_basic',
 		contentType: "application/x-www-form-urlencoded",
 		dataType: 'text',
@@ -2567,6 +2631,7 @@ function add_ss_node_conf(flag) { //点击添加按钮动作
 		success: function(response) {
 			cacheSavedNodeSettings(ns);
 			refresh_table();
+			if (savedSession !== nodeEditorSession) return;
 			//尝试将table拉动到最下方
 			E("ss_node_table_server").value = "";
 			if ((E("continue_add_box").checked) == false) { //不选择连续添加的时候，清空其他数据
@@ -2605,11 +2670,13 @@ function add_ss_node_conf(flag) { //点击添加按钮动作
 }
 
 function refresh_table() {
+	var readEpoch = ssWriteEpoch;
 	$.ajax({
 		url: '/dbconf?p=ss',
 		dataType: 'html',
 		error: function(xhr) {},
 		success: function(response) {
+			if (readEpoch !== ssWriteEpoch || ssWriteBusy) return;
 			$.globalEval(response);
 			$("#ss_node_list_table_main").find("tr:gt(0)").remove();
 			$('#ss_node_list_table_main tr:last').after(refresh_html());
@@ -2826,7 +2893,7 @@ function remove_conf_table(o) { //删除节点功能
 	for (var i = 0; i < params.length; i++) {
 		ns[p + "_" + params[i] + "_" + id] = "";
 	}
-	$.ajax({
+	ssWriteAjax({
 		url: '/applydb.cgi?use_rm=1&p=ssconf_basic',
 		contentType: "application/x-www-form-urlencoded",
 		dataType: 'text',
@@ -2835,6 +2902,7 @@ function remove_conf_table(o) { //删除节点功能
 			console.log("error in posting config of table");
 		},
 		success: function(response) {
+			cacheSavedNodeSettings(ns);
 			refresh_table();
 		}
 	});
@@ -2846,6 +2914,7 @@ function edit_conf_table(o) { //编辑节点功能，显示编辑面板
 	var p = "ssconf_basic";
 	id = ids[ids.length - 1];
 	if (block_retired_koolgame_node(id)) return false;
+	nodeEditorSession++;
 	confs = getAllConfigs();
 	var c = confs[id];
 	var params1_base64 = ["password"];
@@ -2940,6 +3009,7 @@ function edit_ss_node_conf(flag) { //编辑节点功能，数据重写
 	if (flag == "v2ray" && !xrayInput) return false;
 	var hy2_on = flag == "trojan" && E("ss_node_table_trojan_binary").value == "Hysteria2";
 	if (hy2_on && !validateHy2GlobalJson("ss_node_table_")) return false;
+	var savedSession = nodeEditorSession;
 	var ns = {};
 	var p = "ssconf_basic";
 	var params1 = ["name", "server", "mode", "port", "method", "ss_v2ray_plugin", "ss_v2ray_plugin_opts"]; //for ss
@@ -2990,7 +3060,7 @@ function edit_ss_node_conf(flag) { //编辑节点功能，数据重写
 	} 
 	if (hy2_on) writeHy2NodeSettings(ns, myid, "ss_node_table_");
 	else clearHy2NodeSettings(ns, myid);
-	$.ajax({
+	ssWriteAjax({
 		url: '/applydb.cgi?p=ssconf_basic',
 		contentType: "application/x-www-form-urlencoded",
 		dataType: 'text',
@@ -3003,6 +3073,7 @@ function edit_ss_node_conf(flag) { //编辑节点功能，数据重写
 			mergeSavedMainNode(editedNode);
 			refresh_table();
 			updateSs_node_listView();
+			if (savedSession !== nodeEditorSession) return;
 			E("ss_node_table_name").value = "";
 			E("ss_node_table_port").value = "";
 			E("ss_node_table_server").value = "";
@@ -3552,12 +3623,13 @@ function addTr() {
 	for (var i = 0; i < params.length; i++) {
 		acls[p + "_" + params[i] + "_" + acl_node_max] = $('#' + p + "_" + params[i]).val();
 	}
-	$.ajax({
+	ssWriteAjax({
 		url: '/applydb.cgi?p=ss_acl',
 		contentType: "application/x-www-form-urlencoded",
 		dataType: 'text',
 		data: $.param(acls),
 		success: function(response) {
+			cacheSavedNodeSettings(acls);
 			confs = getAllConfigs();
 			refresh_acl_table();
 			E("ss_acl_name").value = ""
@@ -3577,23 +3649,26 @@ function delTr(o) {
 	for (var i = 0; i < params.length; i++) {
 		acls[p + "_" + params[i] + "_" + id] = "";
 	}
-	$.ajax({
+	ssWriteAjax({
 		url: '/applydb.cgi?use_rm=1&p=ss_acl',
 		contentType: "application/x-www-form-urlencoded",
 		dataType: 'text',
 		data: $.param(acls),
 		success: function(response) {
+			cacheSavedNodeSettings(acls);
 			refresh_acl_table();
 		}
 	});
 }
 
 function refresh_acl_table(q) {
+	var readEpoch = ssWriteEpoch;
 	$.ajax({
 		url: '/dbconf?p=ss',
 		dataType: 'html',
 		error: function(xhr) {},
 		success: function(response) {
+			if (readEpoch !== ssWriteEpoch || ssWriteBusy) return;
 			$.globalEval(response);
 			$("#ACL_table").find("tr:gt(1)").remove();
 			$('#ACL_table tr:last').after(refresh_acl_html());

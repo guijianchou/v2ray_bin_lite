@@ -1,168 +1,141 @@
-"""Linux/WSL: exercise the complete core update chain without network/router I/O.
+"""Execute the complete updater offline, including its lock and cleanup traps.
 
-Downloads and router commands are mocked. The updater, main stop function and
-main startup-failure cleanup execute their production bodies in a temporary tree.
+Fake router commands operate only on a temporary directory. Download callbacks
+can change enable intent to reproduce a real user action while the network waits.
 """
-
+import json
+import os
 from pathlib import Path
-import re
-import shlex
 import subprocess
 import tempfile
 import unittest
 
-
 ROOT = Path(__file__).resolve().parents[1]
-UPDATER = (ROOT / "shadowsocks/scripts/ss_v2ray_xray.sh").read_text()
-MAIN = (ROOT / "shadowsocks/ss/ssconfig.sh").read_text()
+SCRIPTS = ROOT / 'shadowsocks/scripts'
 
-
-def function(source, name):
-    return re.search(r"(?ms)^" + re.escape(name) + r"\(\)\s*\{.*?^\}", source)[0]
-
-
-MOCKS = r'''
-declare -A DB
-DB[ss_basic_enable]=$ss_basic_enable
-DB[ss_binary_update]=2
-echo_date(){ :; }
-sleep(){ :; }
-pidof(){ return 1; }
-nvram(){ :; }
-unset_lock(){ :; }
-dbus(){
-    printf 'DBUS %s\n' "$*" >> "$TRACE"
-    case "$1" in
-        set) DB[${2%%=*}]=${2#*=} ;;
-        remove) unset 'DB[$2]' ;;
-        *) echo "Unexpected dbus call: $*" >&2; return 97 ;;
-    esac
-    return 0
-}
-versioncmp(){ echo 1; }
-curlxx(){
-    [ "$SCENARIO" != download_failure ] || return 22
-    if [ "$1" = -o ]; then
-        cp "$DOWNLOAD_BIN" "$2"
-    else
-        case "$1" in
-            */latest.txt) echo v26.6.1 ;;
-            */md5sum.txt) md5sum "$DOWNLOAD_BIN" | awk '{print $1 "  xray"}' ;;
-            *) echo "Unexpected download: $*" >&2; return 98 ;;
-        esac
-    fi
-}
-mv(){
-    printf 'REPLACE\n' >> "$TRACE"
-    [ "$SCENARIO" != replace_failure ] || return 1
-    command mv "$@"
-}
-flush_nat(){ printf 'FLUSH_NAT\n' >> "$TRACE"; echo direct > "$RULE_STATE"; }
-restore_conf(){ printf 'RESTORE_DNS\n' >> "$TRACE"; }
-restart_dnsmasq(){ printf 'RESTART_DNS\n' >> "$TRACE"; }
-kill_process(){ :; }
-remove_ss_trigger_job(){ :; }
-remove_ss_reboot_job(){ :; }
-umount_dnsmasq_now(){ :; }
-kill_cron_job(){ :; }
-sh(){
-    [ "$1" = /koolshare/ss/ssconfig.sh ] || { echo "Unexpected script: $*" >&2; return 99; }
-    printf 'MAIN %s\n' "$2" >> "$TRACE"
-    case "$2" in
-        stop) ( disable_ss ) ;;
-        restart)
-            if [ "$SCENARIO" = restart_failure ]; then
-                # This is the actual main startup-failure cleanup, in its own process.
-                ( close_in_five )
-            else
-                echo proxy > "$RULE_STATE"
-                printf 'MAIN_STARTED\n' >> "$TRACE"
-            fi
-            ;;
-        *) return 99 ;;
-    esac
-}
+DBUS = r'''#!/usr/bin/env python3
+import json, os, pathlib, sys
+p=pathlib.Path(os.environ['TEST_DB']); d=json.loads(p.read_text()); action, key=sys.argv[1:3]
+if action=='get': print(d.get(key,''))
+elif action=='set':
+    key,value=key.split('=',1)
+    if os.environ['SCENARIO']=='cache_failure' and value=='26.6.1': sys.exit(1)
+    d[key]=value
+elif action=='remove': d.pop(key,None)
+else: sys.exit(99)
+if action in ('set','remove'): p.write_text(json.dumps(d))
 '''
-
+CURL = r'''#!/usr/bin/env python3
+import hashlib,json,os,pathlib,sys
+scenario=os.environ['SCENARIO']; args=sys.argv[1:]; url=args[-1]
+if scenario=='download_failure': sys.exit(22)
+if url.endswith('/latest.txt'): print('v26.6.1')
+elif url.endswith('/md5sum.txt'): print(hashlib.md5(pathlib.Path(os.environ['DOWNLOAD_BIN']).read_bytes()).hexdigest()+'  xray')
+else:
+    pathlib.Path(args[args.index('-o')+1]).write_bytes(pathlib.Path(os.environ['DOWNLOAD_BIN']).read_bytes())
+    if scenario in ('disable_during_download','enable_during_download'):
+        p=pathlib.Path(os.environ['TEST_DB']); d=json.loads(p.read_text()); d['ss_basic_enable']='0' if scenario.startswith('disable') else '1'; p.write_text(json.dumps(d))
+        if scenario.startswith('disable'): pathlib.Path(os.environ['RULE_STATE']).write_text('direct\n')
+'''
+MAIN = r'''#!/bin/bash
+printf 'MAIN %s\n' "$1" >> "$TRACE"
+# A different open description cannot acquire the parent's lock.
+if flock -n "$LOCK_FILE" true; then echo UNLOCKED >> "$TRACE"; exit 97; fi
+case "$1" in
+    stop)
+        [ "$SCENARIO" != stop_failure ] || exit 1
+        echo direct > "$RULE_STATE" ;;
+    start)
+        [ "$(dbus get ss_basic_enable)" = 1 ] || exit 0
+        [ "$SS_LIFECYCLE_PRESERVE_ENABLE" = 1 ] || exit 98
+        if "$INSTALLED_BIN" -version | grep -q 26.6.1; then
+            if [ "$SCENARIO" = restart_failure ]; then echo direct > "$RULE_STATE"; exit 1; fi
+            if [ "$SCENARIO" = disable_during_start ]; then dbus set ss_basic_enable=0; echo direct > "$RULE_STATE"; exit 1; fi
+        fi
+        echo proxy > "$RULE_STATE"
+        echo STARTED >> "$TRACE" ;;
+    *) exit 99 ;;
+esac
+'''
 
 class CoreUpdateLifecycleTests(unittest.TestCase):
     def run_update(self, scenario, *, enabled=True):
-        names = ("get_bin_version", "refresh_bin_version", "get_latest_version", "get_latest_version_backup",
-                 "update_now", "check_md5sum", "install_binary", "move_binary")
-        body = "\n".join(function(UPDATER, name) for name in names)
-        tail = UPDATER[UPDATER.index('\necho_date "====', UPDATER.index('\nmove_binary(){')):]
-        cleanup = "\n".join(function(MAIN, name) for name in ("disable_ss", "close_in_five"))
-        with tempfile.TemporaryDirectory() as temporary:
-            folder = Path(temporary)
-            (folder / "installed").mkdir()
-            old = folder / "installed/xray"
-            old.write_text('#!/bin/sh\necho "Xray 0.0.1"\n')
-            old.chmod(0o755)
-            download = folder / "new-core"
-            download.write_text('#!/bin/sh\necho "Xray 26.6.1"\n')
-            (folder / "rules").write_text("proxy\n" if enabled else "direct\n")
-            body = body.replace("/koolshare/bin", str(folder / "installed"))
-            body = body.replace("/tmp/${core_bin}", str(folder / "work") + "/${core_bin}")
-            (folder / "work").mkdir()
-            settings = {
-                "TRACE": str(folder / "trace"), "RULE_STATE": str(folder / "rules"),
-                "DOWNLOAD_BIN": str(download), "SCENARIO": scenario,
-                "ss_basic_enable": "1" if enabled else "0", "core_bin": "xray", "url_main": "mock://xray",
-            }
-            source = "\n".join(f"{key}={shlex.quote(value)}" for key, value in settings.items())
-            source += "\n" + cleanup + "\n" + MOCKS + "\n" + body + tail
-            result = subprocess.run(["bash"], input=source, text=True, capture_output=True, timeout=10)
-            self.assertEqual(result.stderr, "")
-            trace = (folder / "trace").read_text().splitlines()
-            rules = (folder / "rules").read_text().strip()
-            binary = old.read_text()
-        self.assertEqual(result.stdout.count("XU6J03M6"), 1)
-        self.assertEqual(trace[-1], "DBUS remove ss_binary_update")
-        return result.returncode, trace, rules, binary
+        with tempfile.TemporaryDirectory() as directory:
+            folder=Path(directory); router=folder/'koolshare'; tools=folder/'tools'
+            for path in (router/'bin',router/'scripts',router/'ss',tools,folder/'tmp'): path.mkdir(parents=True)
+            binary=router/'bin/xray'; binary.write_text('#!/bin/sh\necho "Xray 0.0.1"\n'); binary.chmod(0o755)
+            download=folder/'new-core'; download.write_text('#!/bin/sh\necho "Xray '+('' if scenario=='bad_version' else '26.6.1')+'"\n')
+            database=folder/'db.json'; database.write_text(json.dumps({'ss_basic_enable':'1' if enabled else '0','ss_binary_update':'2','ss_basic_xray_version':'0.0.1'}))
+            rules=folder/'rules'; rules.write_text('proxy\n' if enabled else 'direct\n')
+            trace=folder/'trace'; trace.write_text('')
+            (router/'scripts/base.sh').write_text('')
+            (router/'scripts/ss_socket.sh').write_text('ss_tcp_listening(){ return 1; }\n')
+            (router/'scripts/ss_lifecycle.sh').write_text((SCRIPTS/'ss_lifecycle.sh').read_text())
+            (router/'ss/ssconfig.sh').write_text(MAIN)
+            executables={'dbus':DBUS,'curl':CURL,'sh':'#!/bin/sh\nexec /bin/bash "$@"\n','versioncmp':'#!/bin/sh\necho 1\n', 'pidof':'#!/bin/sh\nexit 1\n',
+                'mv':'''#!/bin/bash
+printf 'REPLACE\\n' >> "$TRACE"
+if [ "$SCENARIO" = replace_failure ] && [ ! -f "$TEST_DIR/mv-failed" ]; then touch "$TEST_DIR/mv-failed"; exit 1; fi
+exec /bin/mv "$@"
+'''}
+            for name,source in executables.items():
+                target=tools/name;target.write_text(source);target.chmod(0o755)
+            source=(SCRIPTS/'ss_v2ray_xray.sh').read_text().replace('/koolshare/',str(router)+'/').replace('/tmp/ss_core_',str(folder/'tmp/ss_core_'))
+            updater=folder/'updater.sh';updater.write_text(source)
+            env={**os.environ,'PATH':str(tools)+':'+os.environ['PATH'],'TEST_DB':str(database),'SCENARIO':scenario,
+                 'DOWNLOAD_BIN':str(download),'RULE_STATE':str(rules),'TRACE':str(trace),'TEST_DIR':str(folder),
+                 'INSTALLED_BIN':str(binary),'LOCK_FILE':str(folder/'lock')}
+            result=subprocess.run(['bash','-O','expand_aliases',str(updater)],env=env,text=True,capture_output=True,timeout=20)
+            self.assertEqual(result.stderr,'',result.stdout+result.stderr)
+            self.assertEqual(result.stdout.count('XU6J03M6'),1)
+            self.assertEqual(list((folder/'tmp').iterdir()),[])
+            self.assertEqual(list((router/'bin').glob('.*.new.*')),[])
+            state=json.loads(database.read_text());self.assertNotIn('ss_binary_update',state)
+            return result.returncode,trace.read_text().splitlines(),rules.read_text().strip(),binary.read_text(),state
 
-    def test_success_restarts_through_main_after_replacing_binary(self):
-        code, trace, rules, binary = self.run_update("success")
-        self.assertEqual(code, 0)
-        self.assertLess(trace.index("MAIN stop"), trace.index("REPLACE"))
-        self.assertLess(trace.index("REPLACE"), trace.index("MAIN restart"))
-        self.assertIn("MAIN_STARTED", trace)
-        self.assertEqual(rules, "proxy")
-        self.assertIn("26.6.1", binary)
+    def test_success_restarts_under_same_lock_after_atomic_replace(self):
+        code,trace,rules,binary,state=self.run_update('success')
+        self.assertEqual(code,0);self.assertEqual(trace,['MAIN stop','REPLACE','MAIN start','STARTED'])
+        self.assertEqual(rules,'proxy');self.assertIn('26.6.1',binary);self.assertEqual(state['ss_basic_xray_version'],'26.6.1')
 
-    def test_failed_restart_runs_real_main_cleanup_and_propagates_failure(self):
-        code, trace, rules, _ = self.run_update("restart_failure")
-        self.assertEqual(code, 1)
-        self.assertIn("MAIN restart", trace)
-        self.assertEqual(trace.count("FLUSH_NAT"), 2)
-        self.assertEqual(trace.count("RESTORE_DNS"), 2)
-        self.assertIn("DBUS set ss_basic_enable=0", trace)
-        self.assertNotIn("MAIN_STARTED", trace)
-        self.assertEqual(rules, "direct")
+    def test_failed_start_rolls_back_old_binary_and_restarts_previous_service(self):
+        code,trace,rules,binary,state=self.run_update('restart_failure')
+        self.assertEqual(code,1);self.assertEqual(trace,['MAIN stop','REPLACE','MAIN start','MAIN stop','REPLACE','MAIN start','STARTED'])
+        self.assertEqual(rules,'proxy');self.assertIn('0.0.1',binary);self.assertEqual(state['ss_basic_enable'],'1');self.assertEqual(state['ss_basic_xray_version'],'0.0.1')
 
-    def test_failed_replacement_leaves_stopped_rules_and_does_not_restart(self):
-        code, trace, rules, binary = self.run_update("replace_failure")
-        self.assertEqual(code, 1)
-        self.assertIn("MAIN stop", trace)
-        self.assertNotIn("MAIN restart", trace)
-        self.assertEqual(rules, "direct")
-        self.assertIn("DBUS set ss_basic_enable=0", trace)
-        self.assertIn("0.0.1", binary)
+    def test_replace_failure_restores_running_old_program(self):
+        code,trace,rules,binary,state=self.run_update('replace_failure')
+        self.assertEqual(code,1);self.assertEqual(rules,'proxy');self.assertIn('0.0.1',binary)
+        self.assertEqual(state['ss_basic_enable'],'1');self.assertIn('STARTED',trace)
 
-    def test_disabled_plugin_stays_disabled_after_successful_update(self):
-        code, trace, rules, binary = self.run_update("success", enabled=False)
-        self.assertEqual(code, 0)
-        self.assertFalse(any(line.startswith("MAIN ") for line in trace))
-        self.assertEqual(rules, "direct")
-        self.assertIn("26.6.1", binary)
+    def test_version_cache_failure_rolls_back_binary_and_cache(self):
+        code,trace,rules,binary,state=self.run_update('cache_failure')
+        self.assertEqual(code,1);self.assertEqual(rules,'proxy');self.assertIn('0.0.1',binary);self.assertEqual(state['ss_basic_xray_version'],'0.0.1')
 
-    def test_download_failure_preserves_running_service(self):
-        code, trace, rules, binary = self.run_update("download_failure")
-        self.assertEqual(code, 1)
-        self.assertFalse(any(line.startswith("MAIN ") for line in trace))
-        self.assertNotIn("REPLACE", trace)
-        self.assertEqual(rules, "proxy")
-        self.assertIn("0.0.1", binary)
+    def test_disabled_plugin_is_not_started(self):
+        code,trace,rules,binary,state=self.run_update('success',enabled=False)
+        self.assertEqual(code,0);self.assertEqual(trace,['REPLACE']);self.assertEqual(rules,'direct');self.assertEqual(state['ss_basic_enable'],'0')
 
+    def test_disable_during_download_prevents_restart(self):
+        code,trace,rules,binary,state=self.run_update('disable_during_download')
+        self.assertEqual(code,0);self.assertEqual(trace,['REPLACE']);self.assertEqual(rules,'direct');self.assertEqual(state['ss_basic_enable'],'0')
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_enable_during_download_is_observed_after_lock(self):
+        code,trace,rules,binary,state=self.run_update('enable_during_download',enabled=False)
+        self.assertEqual(code,0);self.assertEqual(rules,'proxy');self.assertEqual(state['ss_basic_enable'],'1');self.assertIn('MAIN start',trace)
+
+    def test_disable_during_failed_start_prevents_rollback_restart(self):
+        code,trace,rules,binary,state=self.run_update('disable_during_start')
+        self.assertEqual(code,1);self.assertEqual(trace.count('MAIN start'),1);self.assertEqual(rules,'direct');self.assertIn('0.0.1',binary);self.assertEqual(state['ss_basic_enable'],'0')
+
+    def test_download_or_version_failure_preserves_running_program(self):
+        for scenario in ('download_failure','bad_version'):
+            with self.subTest(scenario=scenario):
+                code,trace,rules,binary,state=self.run_update(scenario)
+                self.assertEqual(code,1);self.assertEqual(trace,[]);self.assertEqual(rules,'proxy');self.assertIn('0.0.1',binary)
+
+    def test_stop_failure_does_not_replace_binary_or_enable(self):
+        code,trace,rules,binary,state=self.run_update('stop_failure')
+        self.assertEqual(code,1);self.assertEqual(trace,['MAIN stop']);self.assertEqual(rules,'proxy');self.assertIn('0.0.1',binary);self.assertEqual(state['ss_basic_enable'],'1')
+
+if __name__=='__main__': unittest.main()

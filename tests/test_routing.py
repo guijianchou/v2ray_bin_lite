@@ -27,6 +27,8 @@ dbus(){
   esac
   return 0
 }
+ss_config_get(){ dbus get "$1"; }
+ss_config_list(){ dbus list "$1"; }
 iptables(){
   printf 'iptables %s\n' "$*" >> "$LOG"
   [[ -n "$FAIL_RULE" && "$*" == *"$FAIL_RULE"* ]] && return 1
@@ -80,6 +82,7 @@ def run_shell(body, *, db=None, values=None):
         assignments += "\n".join(f"{k}={shlex.quote(str(v))}" for k, v in (values or {}).items())
         assignments += "\n" + "\n".join(f"DB[{shlex.quote(k)}]={shlex.quote(str(v))}" for k, v in (db or {}).items())
         body = body.replace("/koolshare/scripts/ss_udp_", str(ROOT / "shadowsocks/scripts/ss_udp_"))
+        body = body.replace("/koolshare/scripts/ss_socket.sh", str(ROOT / "shadowsocks/scripts/ss_socket.sh"))
         script = FUNCTIONS + "\n" + MOCKS + "\n" + assignments + "\n" + body
         result = subprocess.run(["bash"], input=script, text=True, capture_output=True, timeout=10)
         if result.returncode:
@@ -213,9 +216,8 @@ class RoutingTests(unittest.TestCase):
 
     def test_hysteria_preamble_forces_saved_udp_off(self):
         preamble = SOURCE[:SOURCE.index("# SSH 跳过匹配目的 TCP 端口")]
-        preamble = preamble.replace("source /koolshare/scripts/base.sh", "").replace("source helper.sh", "")
-        preamble = preamble.replace('. "$(dirname "$0")/../scripts/ss_xray_config.sh"', "")
-        out, _ = run_shell(preamble + '\nprintf "SYNC=%s SAVED=%s MANGLE=%s\\n" "$ss_basic_udp_sync" "${DB[ss_basic_udp_sync]}" "$mangle"',
+        preamble = re.sub(r'(?m)^(?:source|\.)\s+.*$', '', preamble)
+        out, _ = run_shell(preamble + '\ninitialize_runtime\nprintf "SYNC=%s SAVED=%s MANGLE=%s\\n" "$ss_basic_udp_sync" "${DB[ss_basic_udp_sync]}" "$mangle"',
                            values={"ss_basic_type": "4", "ss_basic_trojan_binary": "Hysteria2", "ss_basic_udp_sync": "3", "ss_basic_mode": "2"})
         self.assertIn("SYNC=0 SAVED=0 MANGLE=", out)
 

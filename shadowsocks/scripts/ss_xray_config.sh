@@ -113,3 +113,22 @@ ss_naive_write_config(){
 	' > "$output.tmp" || { rm -f "$output.tmp"; return 1; }
 	mv -f "$output.tmp" "$output"
 }
+
+# SS/SSR runtime and webtest share the same serializer. Never interpolate
+# credentials or plugin parameters into JSON source text.
+ss_libev_write_config(){
+	local output="$1" kind="$2" address="$3" port="$4"
+	case "$kind" in 0|1) ;; *) return 1 ;; esac
+	jq -en --arg kind "$kind" --arg server "$ss_basic_server" --arg port "$ss_basic_port" \
+		--arg address "$address" --arg localport "$port" --arg password "$ss_basic_password" \
+		--arg method "$ss_basic_method" --arg protocol "$ss_basic_rss_protocol" \
+		--arg protocol_param "$ss_basic_rss_protocol_param" --arg obfs "$ss_basic_rss_obfs" \
+		--arg obfs_param "$ss_basic_rss_obfs_param" '
+		def port: tonumber | select(. == floor and . >= 1 and . <= 65535);
+		{server:$server,server_port:($port|port),local_address:$address,local_port:($localport|port),
+		 password:$password,timeout:600,method:$method}
+		+ (if $kind == "1" then {protocol:$protocol,protocol_param:$protocol_param,obfs:$obfs,obfs_param:$obfs_param} else {} end)
+		| select(.server != "" and .method != "")
+	' >"$output.tmp" || { rm -f "$output.tmp"; return 1; }
+	mv -f "$output.tmp" "$output"
+}

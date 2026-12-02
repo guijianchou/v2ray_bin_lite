@@ -109,6 +109,9 @@ ss_hy2_load_profile(){
 	HY2_PROFILE_NODE= HY2_PROFILE_SERVER= HY2_PROFILE_PORT= HY2_PROFILE_PASSWORD= HY2_PROFILE_SNI= HY2_PROFILE_INSECURE=
 	HY2_NODE_JSON= HY2_NODE_CC_MODE= HY2_NODE_FAST_OPEN= HY2_NODE_LAZY=
 	ss_hy2_valid_node "$node" || return 1
+	if [ "${SS_CONFIG_FROZEN:-}" = 1 ]; then
+		snapshot=$SS_CONFIG_SNAPSHOT
+	else
 	if [ "$node" = 0 ]; then
 		[ "$(dbus get ss_basic_trojan_binary)" = Hysteria2 ] || return 1
 	else
@@ -117,6 +120,7 @@ ss_hy2_load_profile(){
 	ss_hy2_init_node "$node" || return 1
 	# 一次读取端点和高级配置；不能混用早先export的ss_basic与后来选中的节点。
 	snapshot=$(dbus list ss) || return 1
+	fi
 	if [ "$current_only" = current ]; then
 		selected=$(ss_hy2_snapshot_get ssconf_basic_node "$snapshot")
 		ss_hy2_valid_node "$selected" || selected=0

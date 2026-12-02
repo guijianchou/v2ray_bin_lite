@@ -64,12 +64,12 @@ class WebtestJson(unittest.TestCase):
             "routing": {"rules": [{"type": "field", "network": "tcp", "outboundTag": "proxy"}]},
         }
         with tempfile.TemporaryDirectory() as temporary:
-            function = function.replace("/tmp/", temporary + "/")
             encoded = base64.b64encode(json.dumps(custom).encode()).decode()
             script = (
                 f'. {shlex.quote(str(ROOT / "shadowsocks/scripts/ss_xray_config.sh"))};\n'
                 'echo_date(){ :; }; base64_decode(){ base64 -d; };\n'
-                'nu=1; ssconf_basic_v2ray_use_json_1=1;\n'
+                'ss_config_get(){ eval \'printf %s "${\'"$1"\'-}"\'; };\n'
+                f'SS_WEBTEST_DIR={shlex.quote(temporary)}; nu=1; ssconf_basic_v2ray_use_json_1=1;\n'
                 f'ssconf_basic_v2ray_json_1={shlex.quote(encoded)};\n'
                 + function + '\ncreate_v2ray_json\n'
             )

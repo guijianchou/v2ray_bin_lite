@@ -8,13 +8,15 @@
 . "$(dirname "$0")/../scripts/ss_socket.sh"
 . "$(dirname "$0")/../scripts/ss_hy2.sh"
 . "$(dirname "$0")/../scripts/ss_dns.sh"
+. "$(dirname "$0")/../scripts/ss_lifecycle.sh"
+. "$(dirname "$0")/../scripts/ss_config_snapshot.sh"
 
-eval `dbus export ss`
 source /koolshare/scripts/base.sh
 source helper.sh
+ACTION=${1:-$ACTION}
+LOCK_FILE=/var/lock/koolss.lock
 # Variable definitions
 alias echo_date='echo 【$(TZ=UTC-8 date -R +%Y年%m月%d日\ %X)】:'
-dbus set ss_basic_version_local=`cat /koolshare/ss/version`
 LOG_FILE=/tmp/syslog.log
 CONFIG_FILE=/koolshare/ss/ss.json
 V2RAY_CONFIG_FILE_TMP="/tmp/v2ray_tmp.json"
@@ -26,21 +28,23 @@ HY2_GLOBAL_CONFIG_FILE="/tmp/hysteria_global.json"
 LOCK_FILE=/var/lock/koolss.lock
 DNSF_PORT=7913
 DNSC_PORT=53
+initialize_runtime(){
+dbus set ss_basic_version_local=`cat /koolshare/ss/version`
 ISP_DNS1=$(nvram get wan0_dns|sed 's/ /\n/g'|grep -v 0.0.0.0|grep -v 127.0.0.1|sed -n 1p)
 ISP_DNS2=$(nvram get wan0_dns|sed 's/ /\n/g'|grep -v 0.0.0.0|grep -v 127.0.0.1|sed -n 2p)
 IFIP_DNS1=`echo $ISP_DNS1|grep -E "([0-9]{1,3}[\.]){3}[0-9]{1,3}|:"`
 IFIP_DNS2=`echo $ISP_DNS2|grep -E "([0-9]{1,3}[\.]){3}[0-9]{1,3}|:"`
-gfw_on=`dbus list ss_acl_mode_|cut -d "=" -f 2 | grep -E "1"`
-chn_on=`dbus list ss_acl_mode_|cut -d "=" -f 2 | grep -E "2|3|4"`
-all_on=`dbus list ss_acl_mode_|cut -d "=" -f 2 | grep -E "5"`
+gfw_on=`ss_config_list ss_acl_mode_|cut -d "=" -f 2 | grep -E "1"`
+chn_on=`ss_config_list ss_acl_mode_|cut -d "=" -f 2 | grep -E "2|3|4"`
+all_on=`ss_config_list ss_acl_mode_|cut -d "=" -f 2 | grep -E "5"`
 lan_ipaddr=$(nvram get lan_ipaddr)
 ip_prefix_hex=`nvram get lan_ipaddr | awk -F "." '{printf ("0x%02x", $1)} {printf ("%02x", $2)} {printf ("%02x", $3)} {printf ("00/0xffffff00\n")}'`
 [ "$ss_basic_mode" == "4" ] && ss_basic_mode=3
-game_on=`dbus list ss_acl_mode|cut -d "=" -f 2 | grep 3`
+game_on=`ss_config_list ss_acl_mode|cut -d "=" -f 2 | grep 3`
 # 有逐主机 ACL 时，「剩余主机」也是有效的游戏模式需求。
-[ "$ss_acl_default_mode" == "3" ] && [ -n "$(dbus list ss_acl_mode_)" ] && game_on=3
+[ "$ss_acl_default_mode" == "3" ] && [ -n "$(ss_config_list ss_acl_mode_)" ] && game_on=3
 [ -n "$game_on" ] || [ "$ss_basic_mode" == "3" ] || [ "$ss_basic_udp_sync" == "1" ] || [ "$ss_basic_udp_sync" == "2" ] || [ "$ss_basic_udp_sync" == "3" ] && mangle=1
-ss_basic_password=`echo $ss_basic_password|base64_decode`
+ss_basic_password=$(printf '%s' "$ss_basic_password" | base64_decode)
 ARG_V2RAY_PLUGIN=""
 
 if [ "$ss_basic_type" == "0" ];then
@@ -51,22 +55,22 @@ if [ "$ss_basic_type" == "0" ];then
 fi
 [ "$SS2022" == "Y" ] && ss_basic_type="3"
 
-# 兼容3.8.9及其以下
-[ -z "$ss_basic_type" ] && {
-	if [ -n "$ss_basic_rss_protocol" ];then
-		ss_basic_type="1"
-	else
-		if [ -n "$ss_basic_koolgame_udp" ];then
-			ss_basic_type="2"
+	# 兼容3.8.9及其以下
+	[ -z "$ss_basic_type" ] && {
+		if [ -n "$ss_basic_rss_protocol" ];then
+			ss_basic_type="1"
 		else
-			if [ -n "$ss_basic_v2ray_use_json" ];then
-				ss_basic_type="3"
+			if [ -n "$ss_basic_koolgame_udp" ];then
+				ss_basic_type="2"
 			else
-				ss_basic_type="0"
+				if [ -n "$ss_basic_v2ray_use_json" ];then
+					ss_basic_type="3"
+				else
+					ss_basic_type="0"
+				fi
 			fi
 		fi
-	fi
-}
+	}
 
 # 游戏模式仅支持SS协议(ss-libev, type 0)节点：其它协议(SSR/V2Ray/Xray/Trojan/Naive/Hysteria2/
 # AnyTLS，含经xray运行的SS2022)跑游戏模式的全量UDP透明代理对路由器负载过重，UDP需求已由
@@ -109,8 +113,7 @@ fi
 #   in-redir(tcp,redirect)+in-tproxy(udp,tproxy带sockopt.tproxy)，见xray_in_redir/xray_in_tproxy，
 #   祖传"单inbound tcp,udp缺sockopt.tproxy导致UDP黑洞"已从结构上消除。
 # naive/anytls 走到这里是本插件未配置透明UDP入站；Hysteria2 则是下面单列的内核架构限制，
-# 不能再归因成“缺配置”或“构建不认 udpTProxy”。anytls 的 -nat 监听是否含 UDP 未经证实，
-# 未证实前也不声称核心本身没有 UDP 能力。
+# 不能再归因成“缺配置”或“构建不认 udpTProxy”。本项目 AnyTLS 的 -nat 实现仅有 IPv4 TCP。
 # 注意filter层兜底guard的适用范围：apply_forward_guard 首行就是 [ "$ss_basic_mode" == "2" ] || return 0，
 # 即"境外QUIC被拦截促TCP回退"只在【大陆白名单/游戏模式】成立；gfwlist/全局/回国模式下没有这道
 # guard，降级后境外UDP（含QUIC）就是明文直连——凡对用户描述此行为处一律要带上模式限定，不能含糊承诺。
@@ -222,6 +225,9 @@ if [ "$ss_basic_type" == "1" ] && [ -n "$ss_basic_rss_obfs" ] && [ "$ss_basic_rs
 	echo_date "提示：Game端口若出现丢包或一会儿掉线，请先把 obfs 换成 plain 或改用其它协议节点验证。"
 fi
 
+return 0
+}
+
 # SSH 跳过匹配目的 TCP 端口；不解析 ssh 协议，也不改动其它插件的规则。
 validate_ssh_port(){
 	case "$1" in ''|0*|*[!0-9]*) return 1 ;; esac
@@ -287,14 +293,47 @@ get_server_resolver(){
 	echo $RESOLVER
 }
 
+ss_clear_consumed_apply_record(){
+	if [ -n "${SS_CONFIG_APPLY_CONSUMED:-}" ] && [ "$(dbus get ss_config_apply)" = "$SS_CONFIG_APPLY_CONSUMED" ]; then
+		dbus remove ss_config_apply >/dev/null 2>&1
+	fi
+}
+
 set_lock(){
-	exec 1000>"$LOCK_FILE"
-	flock -x 1000
+	ss_lifecycle_lock || exit 1
+	[ "${SS_RUNTIME_INITIALIZED:-}" != 1 ] || return 0
+	case "$ACTION" in
+		stop|flush_nat)
+			ss_basic_dnsmasq_fastlookup=$(dbus get ss_basic_dnsmasq_fastlookup)
+			ip_prefix_hex=$(nvram get lan_ipaddr | awk -F "." '{printf ("0x%02x", $1)} {printf ("%02x", $2)} {printf ("%02x", $3)} {printf ("00/0xffffff00\n")}')
+			SS_RUNTIME_INITIALIZED=1
+			return 0
+			;;
+	esac
+	SS_CONFIG_APPLY_CONSUMED=""
+	if [ "${SS_CONFIG_FROM_UI:-}" = 1 ]; then
+		# Waiting applies use the latest complete user request after acquiring the lock.
+		SS_CONFIG_APPLY_RECORD=$(dbus get ss_config_apply)
+	fi
+	SS_CONFIG_APPLY_CONSUMED="${SS_CONFIG_APPLY_RECORD:-}"
+	# Legacy HY2 migration occurs under the lifecycle lock, before the read-only snapshot.
+	if [ -z "${SS_CONFIG_APPLY_RECORD:-}" ]; then
+		ss_hy2_migrate_legacy || { ss_lifecycle_unlock; exit 1; }
+		if [ "$(dbus get ss_basic_type)" = 4 ] && [ "$(dbus get ss_basic_trojan_binary)" = Hysteria2 ]; then
+			ss_hy2_init_node "$(ss_hy2_current_node)" || { ss_lifecycle_unlock; exit 1; }
+		fi
+	fi
+	if ! ss_config_capture || ! ss_config_import; then
+		logger "[科学上网]: 配置正在改变或格式无效，本次应用已中止；现有服务保持运行。"
+		ss_lifecycle_unlock
+		exit 1
+	fi
+	initialize_runtime
+	SS_RUNTIME_INITIALIZED=1
 }
 
 unset_lock(){
-	flock -u 1000
-	rm -rf "$LOCK_FILE"
+	ss_lifecycle_unlock
 }
 
 close_in_five(){
@@ -311,7 +350,10 @@ close_in_five(){
 	echo_date 1
 	sleep 1
 	echo_date 0
-	dbus set ss_basic_enable="0"
+	if [ "${SS_LIFECYCLE_PRESERVE_ENABLE:-}" != 1 ]; then
+		dbus set ss_basic_enable="0"
+		dbus remove ss_config_apply >/dev/null 2>&1
+	fi
 	disable_ss >/dev/null
 	echo_date "插件已关闭！！"
 	echo_date ======================= 梅林固件 - 【科学上网】 ========================
@@ -335,9 +377,13 @@ restore_conf(){
 	rm -rf /tmp/wblist.conf
 	rm -rf /tmp/ss_host.conf
 	rm -rf /tmp/smartdns.conf
+	rm -rf /tmp/ss_dnsmasq.plan
+	rm -rf /tmp/ss-cdns.json
 }
 
 kill_process(){
+	SS_DNS_SOCKS_READY=0
+	ss_udp_forget_core
 	xray_process=`pidof xray`
 	if [ -n "$xray_process" ];then 
 		echo_date 关闭XRay进程...
@@ -450,7 +496,7 @@ is_retired_haproxy_node(){
 	esac
 	[ "$ss_basic_server" = "127.0.0.1" ] || return 1
 	local retired_lb_port
-	retired_lb_port=$(dbus get ss_lb_port)
+	retired_lb_port=$(ss_config_get ss_lb_port)
 	[ -n "$retired_lb_port" ] && [ "$ss_basic_port" = "$retired_lb_port" ]
 }
 
@@ -463,46 +509,24 @@ is_retired_xray_aggregate_node(){
 # ================================= ss start ==============================
 
 resolv_server_ip(){
-	if [ "$ss_basic_type" == "3" ] && [ "$ss_basic_v2ray_use_json" == "1" ];then
-		#echo_date "你使用的v2ray json配置，请自行将v2ray服务器ip地址添加到IP/CIDR白名单！"
-		return 1
-	else
-		IFIP=`echo $ss_basic_server|grep -E "([0-9]{1,3}[\.]){3}[0-9]{1,3}|:"`
-		if [ -z "$IFIP" ];then
-			# 服务器地址强制由114解析，以免插件还未开始工作而导致解析失败
-			echo "server=/$ss_basic_server/$(get_server_resolver)#53" > /jffs/configs/dnsmasq.d/ss_server.conf
-			echo_date 尝试解析节点服务器的ip地址，DNS：$(get_server_resolver)
-			server_ip=`nslookup "$ss_basic_server" $(get_server_resolver) | sed '1,4d' | awk '{print $3}' | grep -v :|awk 'NR==1{print}'`
-			if [ "$?" == "0" ];then
-				server_ip=`echo $server_ip|grep -E "([0-9]{1,3}[\.]){3}[0-9]{1,3}|:"`
-			else
-				echo_date 节点服务器域名解析失败！
-				echo_date 尝试用resolveip方式解析，DNS：系统
-				server_ip=`resolveip -4 -t 2 $ss_basic_server|awk 'NR==1{print}'`
-				if [ "$?" == "0" ];then
-			    	server_ip=`echo $server_ip|grep -E "([0-9]{1,3}[\.]){3}[0-9]{1,3}|:"`
-				fi
-			fi
-
-			if [ -n "$server_ip" ];then
-				echo_date 节点服务器的ip地址解析成功：$server_ip
-				# 解析并记录一次ip，方便插件触发重启设定工作
-				echo "address=/$ss_basic_server/$server_ip" > /tmp/ss_host.conf
-				# 去掉此功能，以免ip发生变更导致问题，或者影响域名对应的其它二级域名
-				#ln -sf /tmp/ss_host.conf /jffs/configs/dnsmasq.d/ss_host.conf
-				ss_basic_server="$server_ip"
-				ss_basic_server_ip="$server_ip"
-				dbus set ss_basic_server_ip="$server_ip"
-			else
-				dbus remove ss_basic_server_ip
-				echo_date 节点服务器的ip地址解析失败，将由ss-redir自己解析.
-			fi
-		else
-			ss_basic_server_ip="$ss_basic_server"
-			dbus set ss_basic_server_ip=$ss_basic_server
-			echo_date 检测到你的节点服务器已经是IP格式：$ss_basic_server,跳过解析... 
+	local original="${SS_CONFIG_SERVER_ORIGINAL:-$ss_basic_server}" resolver server_ip
+	[ "$ss_basic_type" != 3 ] || [ "$ss_basic_v2ray_use_json" != 1 ] || return 0
+	resolver=$(get_server_resolver)
+	ss_basic_server_ip=""
+	if server_ip=$(ss_dns_bootstrap_ipv4 "$original" "$resolver"); then
+		ss_basic_server_ip="$server_ip"
+		ss_basic_server="$server_ip"
+		dbus set "ss_basic_server_ip=$server_ip"
+		if ! ss_dns_valid_ipv4 "$original"; then
+			printf 'server=/%s/%s#53\n' "$original" "$resolver" > /jffs/configs/dnsmasq.d/ss_server.conf
+			printf 'address=/%s/%s\n' "$original" "$server_ip" > /tmp/ss_host.conf
 		fi
+		echo_date "节点服务器 IPv4：$server_ip"
+		return 0
 	fi
+	dbus remove ss_basic_server_ip
+	echo_date "节点服务器解析失败（有界查询及后备均无有效IPv4），已阻止启动。"
+	return 1
 }
 
 ss_arg(){
@@ -517,36 +541,10 @@ ss_arg(){
 }
 # create shadowsocks config file...
 create_ss_json(){
-	if [ "$ss_basic_type" == "0" ];then
-		echo_date 创建SS配置文件到$CONFIG_FILE
-		cat > $CONFIG_FILE <<-EOF
-			{
-			    "server":"$ss_basic_server",
-			    "server_port":$ss_basic_port,
-			    "local_address":"0.0.0.0",
-			    "local_port":3333,
-			    "password":"$ss_basic_password",
-			    "timeout":600,
-			    "method":"$ss_basic_method"
-			}
-		EOF
-	elif [ "$ss_basic_type" == "1" ];then
-		echo_date 创建SSR配置文件到$CONFIG_FILE
-		cat > $CONFIG_FILE <<-EOF
-			{
-			    "server":"$ss_basic_server",
-			    "server_port":$ss_basic_port,
-			    "local_address":"0.0.0.0",
-			    "local_port":3333,
-			    "password":"$ss_basic_password",
-			    "timeout":600,
-			    "protocol":"$ss_basic_rss_protocol",
-			    "protocol_param":"$ss_basic_rss_protocol_param",
-			    "obfs":"$ss_basic_rss_obfs",
-			    "obfs_param":"$ss_basic_rss_obfs_param",
-			    "method":"$ss_basic_method"
-			}
-		EOF
+	case "$ss_basic_type" in 0|1) ;; *) return 0 ;; esac
+	if ! ss_libev_write_config "$CONFIG_FILE" "$ss_basic_type" 0.0.0.0 3333; then
+		echo_date "SS/SSR配置生成失败，请检查服务器、端口及加密方式。"
+		return 1
 	fi
 }
 
@@ -613,219 +611,116 @@ get_dns_name() {
 }
 
 start_sslocal(){
-	if [ "$ss_basic_type" == "1" ];then
-		echo_date 开启ssr-local，提供socks5代理端口：23456
-		rss-local -l 23456 -c $CONFIG_FILE -u -f /var/run/sslocal1.pid >/dev/null 2>&1
-	elif  [ "$ss_basic_type" == "0" ];then
-		echo_date 开启ss-local，提供socks5代理端口：23456
-		if [ "$ss_basic_ss_v2ray_plugin" == "0" ];then
-			ss-local -l 23456 -c $CONFIG_FILE -u -f /var/run/sslocal1.pid >/dev/null 2>&1
-		else
-			ss-local -l 23456 -c $CONFIG_FILE $ARG_V2RAY_PLUGIN -u -f /var/run/sslocal1.pid >/dev/null 2>&1
-		fi
-	elif [ "$ss_basic_type" == "4" ] && [ "$ss_basic_trojan_binary" == "Trojan-Go" ]; then
-		echo_date Trojan-Go 使用 Xray 内置 socks5 入站端口：23456
-	elif [ "$ss_basic_type" == "5" ] ; then
-		echo_date 开启Naive Proxy，提供socks代理端口：23456 
-		naive $NAIVE2_CONFIG_FILE >/dev/null 2>&1 &		
+	[ "$SS_DNS_SOCKS_READY" != 1 ] || return 0
+	local status=0 pidfile=/var/run/sslocal1.pid
+	case "$ss_basic_type" in
+		0|1)
+			rm -f "$pidfile"
+			set -- -l 23456 -c "$CONFIG_FILE" -f "$pidfile"
+			if [ "$ss_basic_type" = 1 ]; then
+				rss-local "$@" 8>&- >/dev/null 2>&1 || status=$?
+			else
+				if [ "$ss_basic_ss_v2ray_plugin" = 2 ] && [ -n "$ss_basic_ss_v2ray_plugin_opts" ]; then
+					set -- "$@" --plugin obfs-local --plugin-opts "$ss_basic_ss_v2ray_plugin_opts"
+				fi
+				ss-local "$@" 8>&- >/dev/null 2>&1 || status=$?
+			fi
+			[ "$status" = 0 ] && ss_wait_core_ready "$pidfile" 23456 "" || {
+				echo_date "DNS所需SOCKS进程未能建立本次监听23456。"; return 1;
+			}
+			;;
+		5) ss_dns_launch naive 23456 "" naive "$NAIVE2_CONFIG_FILE" || return 1 ;;
+		3|4) : ;; # Main core readiness already verified its own SOCKS inbound.
+		*) return 1 ;;
+	esac
+	SS_DNS_SOCKS_READY=1
+}
+
+ss_dns_normalize_mode(){
+	local previous="$ss_foreign_dns"
+	if [ "$ss_basic_mode" = 6 ]; then
+		ss_foreign_dns=8
+	else
+		case "$ss_foreign_dns" in
+			4) [ "$ss_basic_type" = 0 ] && [ "$ss_basic_ss_v2ray_plugin" != 2 ] || ss_foreign_dns=3 ;;
+			7) [ "$ss_basic_type" = 3 ] && [ "$SS2022" != Y ] || ss_foreign_dns=3 ;;
+			5) [ "$ss_dns_china" != 13 ] || ss_foreign_dns=3 ;;
+			1|2|3|6|9|10) ;;
+			*) ss_foreign_dns=3 ;;
+		esac
+	fi
+	if [ "$previous" != "$ss_foreign_dns" ]; then
+		echo_date "DNS方案${previous:-未设置}不适用当前节点，改用方案$ss_foreign_dns。"
+		dbus set "ss_foreign_dns=$ss_foreign_dns"
 	fi
 }
 
+ss_dns_launch(){
+	local name="$1" tcp="$2" udp="$3" pid identity
+	shift 3
+	"$@" 8>&- >/dev/null 2>&1 & pid=$!
+	identity=$(ss_process_start_time "$pid")
+	if ! ss_wait_core_ready "$pid" "$tcp" "$udp"; then
+		[ -z "$identity" ] || [ "$(ss_process_start_time "$pid")" != "$identity" ] || kill "$pid" 2>/dev/null
+		echo_date "$name 未能建立本次启动所需监听（TCP:$tcp UDP:$udp）。"
+		return 1
+	fi
+	return 0
+}
+
 start_dns(){
-	if [ "$ss_basic_mode" == "6" -a "$ss_foreign_dns" != "8" ];then
-		ss_foreign_dns="8"
-		dbus set ss_foreign_dns="8"
-	fi
-	
-	# Start ss-local
-	# [ "$ss_basic_type" != "3" ] && start_sslocal
-	
-	# Start cdns
-	if [ "$ss_foreign_dns" == "1" ];then
-		echo_date 开启cdns，用于dns解析...
-		cdns -c /koolshare/ss/rules/cdns.json > /dev/null 2>&1 &
-	fi
-
-	# Start chinadns2
-	if [ "$ss_foreign_dns" == "2" ];then
-		echo_date 开启chinadns2，用于dns解析...
-		clinet_ip="114.114.114.114"
-		public_ip=`nvram get wan0_realip_ip`
-		if [ -z "$public_ip" ];then
-			# 路由公网ip为空则获取
-			public_ip=`curl --connect-timeout 1 --retry 0 --max-time 1 -sk 'http://members.3322.org/dyndns/getip'`
-			if [ "$?" == "0" ] && [ -n "$public_ip" ];then
-				# 获取成功
-				echo_date 你的公网ip地址是：$public_ip
-				dbus set ss_basic_publicip="$public_ip"
-				clinet_ip="$public_ip"
+	local client_ip public_ip ss_real_server_ip dns_config
+	ss_dns_normalize_mode
+	case "$ss_foreign_dns" in
+		1)
+			dns_config=/tmp/ss-cdns.json
+			jq '.global.daemon = false' /koolshare/ss/rules/cdns.json >"$dns_config" || return 1
+			ss_dns_launch cdns "" "$DNSF_PORT" cdns -c "$dns_config" || return 1
+			;;
+		2)
+			public_ip=$(nvram get wan0_realip_ip)
+			client_ip="${public_ip:-${ss_basic_publicip:-114.114.114.114}}"
+			ss_real_server_ip="${ss_basic_server_ip:-8.8.8.8}"
+			ipset test chnroute "$ss_real_server_ip" >/dev/null 2>&1 && ss_real_server_ip=8.8.8.8
+			ss_dns_launch chinadns "" "$DNSF_PORT" chinadns -p "$DNSF_PORT" -s "${ss_chinadns_user:-114.114.114.114,8.8.8.8}" -e "$client_ip,$ss_real_server_ip" -c /koolshare/ss/rules/chnroute.txt || return 1
+			;;
+		3)
+			start_sslocal || return 1
+			ss_dns_launch dns2socks "" "$DNSF_PORT" dns2socks 127.0.0.1:23456 "${ss_dns2socks_user:-8.8.8.8:53}" "127.0.0.1:$DNSF_PORT" || return 1
+			;;
+		4)
+			rm -f /var/run/sstunnel.pid
+			ss-tunnel -c "$CONFIG_FILE" -l "$DNSF_PORT" -L "${ss_sstunnel_user:-8.8.8.8:53}" -u -f /var/run/sstunnel.pid 8>&- >/dev/null 2>&1 || return 1
+			ss_wait_core_ready /var/run/sstunnel.pid "" "$DNSF_PORT" || return 1
+			;;
+		5|10)
+			start_sslocal || return 1
+			ss_dns_launch dns2socks "" 1055 dns2socks 127.0.0.1:23456 "${ss_chinadns1_user:-8.8.8.8:53}" 127.0.0.1:1055 || return 1
+			if [ "$ss_foreign_dns" = 5 ]; then
+				ss_dns_launch chinadns1 "" "$DNSF_PORT" chinadns1 -p "$DNSF_PORT" -s "$CDN,127.0.0.1:1055" -d -c /koolshare/ss/rules/chnroute.txt || return 1
 			else
-				# 获取失败，则自动为114
-				[ -n "$ss_basic_publicip" ] && clinet_ip="$ss_basic_publicip"
+				sed -e '/^server=/d' -e 's/ipset=\/.//g' -e 's/\/gfwlist//g' /koolshare/ss/rules/gfwlist.conf > /tmp/gfwlist.txt
+				ss_dns_launch chinadns-ng "" "$DNSF_PORT" chinadns-ng -N -l "$DNSF_PORT" -c "$CDN#$DNSC_PORT" -t 127.0.0.1#1055 -g /tmp/gfwlist.txt -m /koolshare/ss/rules/cdn.txt -M || return 1
 			fi
-		else
-			# 获取失败，则自动为114
-			clinet_ip="$public_ip"
-		fi
-
-		if [ -n "$ss_basic_server_ip" ];then
-			# 用chnroute去判断SS服务器在国内还是在国外
-			ipset test chnroute $ss_basic_server_ip > /dev/null 2>&1
-			if [ "$?" != "0" ];then
-				# ss服务器是国外IP
-				ss_real_server_ip="$ss_basic_server_ip"
-			else
-				# ss服务器是国内ip （可能用了国内中转，那么用谷歌dns ip地址去作为国外edns标签）
-				ss_real_server_ip="8.8.8.8"
-			fi
-		else
-			# ss服务器可能是域名且没有正确解析
-			ss_real_server_ip="8.8.8.8"
-		fi
-		chinadns -p $DNSF_PORT -s $ss_chinadns_user -e $clinet_ip,$ss_real_server_ip -c /koolshare/ss/rules/chnroute.txt >/dev/null 2>&1 &
+			;;
+		6)
+			ss_real_server_ip="${ss_basic_server_ip:-8.8.8.8}"
+			ipset test chnroute "$ss_real_server_ip" >/dev/null 2>&1 && ss_real_server_ip=8.8.8.8
+			ss_dns_launch https_dns_proxy "" "$DNSF_PORT" https_dns_proxy -u nobody -p "$DNSF_PORT" -b 8.8.8.8,1.1.1.1,8.8.4.4,1.0.0.1 -e "$ss_real_server_ip/16" -r 'https://cloudflare-dns.com/dns-query?ct=application/dns-json&' || return 1
+			;;
+		7) : ;; # Xray startup already verifies its own UDP DNS inbound.
+		8) echo_date "回国模式使用直连DNS。" ;;
+		9) start_sslocal || return 1 ;;
+		*) return 1 ;;
+	esac
+	if [ "$ss_dns_china" = 13 ] || [ "$ss_foreign_dns" = 9 ]; then
+		local smart_ports=""
+		sed '/^#/d; /^$/d' /koolshare/ss/rules/smartdns_template.conf > /tmp/smartdns.conf
+		if [ "$ss_dns_china" != 13 ]; then sed -i '/china/d' /tmp/smartdns.conf; else smart_ports="5335"; fi
+		if [ "$ss_foreign_dns" != 9 ]; then sed -i '/foreign/d' /tmp/smartdns.conf; else smart_ports="$smart_ports $DNSF_PORT"; fi
+		ss_dns_launch smartdns "$smart_ports" "$smart_ports" smartdns -f -c /tmp/smartdns.conf || return 1
 	fi
-	
-	# Start DNS2SOCKS (default)
-	if [ "$ss_foreign_dns" == "3" ] || [ -z "$ss_foreign_dns" ];then
-		[ -z "$ss_foreign_dns" ] && dbus set ss_foreign_dns="3"
-		start_sslocal
-		echo_date 开启dns2socks，用于dns解析...
-		dns2socks 127.0.0.1:23456 "$ss_dns2socks_user" 127.0.0.1:$DNSF_PORT > /dev/null 2>&1 &
-	fi
-	
-	# Start ss-tunnel
-	if [ "$ss_foreign_dns" == "4" ];then
-		if [ "$ss_basic_type" == "1" ];then
-			echo_date 开启ssr-tunnel，用于dns解析...
-			rss-tunnel -c $CONFIG_FILE -l $DNSF_PORT -L $ss_sstunnel_user -u -f /var/run/sstunnel.pid >/dev/null 2>&1
-		elif [ "$ss_basic_type" == "0" ];then
-			echo_date 开启ss-tunnel，用于dns解析...
-			if [ "$ss_basic_ss_v2ray_plugin" == "0" ];then
-				ss-tunnel -c $CONFIG_FILE -l $DNSF_PORT -L $ss_sstunnel_user -u -f /var/run/sstunnel.pid >/dev/null 2>&1
-			else
-				ss-tunnel -c $CONFIG_FILE -l $DNSF_PORT -L $ss_sstunnel_user $ARG_V2RAY_PLUGIN -u -f /var/run/sstunnel.pid >/dev/null 2>&1
-			fi
-		elif [ "$ss_basic_type" == "3" ] || [ "$ss_basic_type" == "4" ];then
-			echo_date V2Ray 或 Trojan 下不支持 ss-tunnel，改用 dns2socks！
-			dbus set ss_foreign_dns=3
-			start_sslocal
-			echo_date 开启dns2socks，用于dns解析...
-			dns2socks 127.0.0.1:23456 "$ss_dns2socks_user" 127.0.0.1:$DNSF_PORT > /dev/null 2>&1 &
-		fi
-	fi
-	
-	#start chinadns1
-	if [ "$ss_foreign_dns" == "5" ]; then
-		# 当国内SmartDNS和国外chiandns1冲突
-		if [ "$ss_dns_china" == "13" -a "$ss_foreign_dns" == "5" ]; then
-			echo_date "！！中国DNS选择SmartDNS和外国DNS选择chiandns1冲突，将外国DNS默认改为dns2socks！！"
-			ss_foreign_dns="3"
-			dbus set ss_foreign_dns="3"
-			start_sslocal
-			echo_date 开启dns2socks，用于chinadns1上游...
-			dns2socks 127.0.0.1:23456 "$ss_dns2socks_user" 127.0.0.1:$DNSF_PORT >/dev/null 2>&1 &
-		else
-			start_sslocal
-			echo_date 开启dns2socks，用于chinadns1上游...
-			dns2socks 127.0.0.1:23456 "$ss_chinadns1_user" 127.0.0.1:1055 >/dev/null 2>&1 &
-			echo_date 开启chinadns1，用于dns解析...
-			chinadns1 -p $DNSF_PORT -s $CDN,127.0.0.1:1055 -d -c /koolshare/ss/rules/chnroute.txt >/dev/null 2>&1 &
-		fi
-	fi
-
-	#start chinadns_ng
-	if [ "$ss_foreign_dns" == "10" ]; then
-		start_sslocal
-		echo_date 开启dns2socks，用于chinadns-ng的国外上游...
-		dns2socks 127.0.0.1:23456 "$ss_chinadns1_user" 127.0.0.1:1055 >/dev/null 2>&1 &
-		sed -e '/^server=/d' -e 's/ipset=\/.//g' -e 's/\/gfwlist//g' /koolshare/ss/rules/gfwlist.conf > /tmp/gfwlist.txt
-		chinadns-ng -N -l ${DNSF_PORT} -c ${CDN}#${DNSC_PORT} -t 127.0.0.1#1055 -g /tmp/gfwlist.txt -m /koolshare/ss/rules/cdn.txt -M >/dev/null 2>&1 &
-	fi
-
-	#start https_dns_proxy
-	if [ "$ss_foreign_dns" == "6" ];then
-		echo_date 开启https_dns_proxy，用于dns解析...
-		if [ -n "$ss_basic_server_ip" ];then
-			# 用chnroute去判断SS服务器在国内还是在国外
-			ipset test chnroute $ss_basic_server_ip > /dev/null 2>&1
-			if [ "$?" != "0" ];then
-				# ss服务器是国外IP
-				ss_real_server_ip="$ss_basic_server_ip"
-			else
-				# ss服务器是国内ip （可能用了国内中转，那么用谷歌dns ip地址去作为国外edns标签）
-				ss_real_server_ip="8.8.8.8"
-			fi
-		else
-			# ss服务器可能是域名且没有正确解析
-			ss_real_server_ip="8.8.8.8"
-		fi
-		https_dns_proxy -u nobody -p 7913 -b 8.8.8.8,1.1.1.1,8.8.4.4,1.0.0.1,145.100.185.15,145.100.185.16,185.49.141.37 -e $ss_real_server_ip/16 -r "https://cloudflare-dns.com/dns-query?ct=application/dns-json&" -d
-	fi
-	
-	# start v2ray DNSF_PORT
-	if [ "$ss_foreign_dns" == "7" ];then
-		# SS2022 也使用 type 3，但其生成器只有 SOCKS/透明入站，没有内置 DNS。
-		if [ "$ss_basic_type" == "3" ] && [ "$SS2022" != "Y" ];then
-			return 0
-		else
-			echo_date 当前节点未配置内置v2ray dns，改用dns2socks！
-			ss_foreign_dns=3
-			dbus set ss_foreign_dns=3
-			start_sslocal
-			echo_date 开启dns2socks，用于dns解析...
-			dns2socks 127.0.0.1:23456 "$ss_dns2socks_user" 127.0.0.1:$DNSF_PORT > /dev/null 2>&1 &
-		fi
-	fi
-
-# 开启SmartDNS
-	if [ "$ss_dns_china" == "13" ] && [ "$ss_foreign_dns" == "9" ]; then
-		# 国内国外都启用SmartDNS （此情况下，如果是gfwlist模式则不用cdn.conf；如果是大陆白名单模式也不需要使用cdn.conf）
-
-		echo_date "开启SmartDNS，用于DNS解析..."
-		#if [ "$(nvram get ipv6_service)" == "disabled" ]; then
-		#	sed 's/# force-AAAA-SOA yes/force-AAAA-SOA yes/g' /koolshare/ss/rules/smartdns_template.conf > /tmp/smartdns.conf
-		#	sed -i '/^#/d /^$/d' /tmp/smartdns.conf
-		#else
-			sed '/^#/d /^$/d' /koolshare/ss/rules/smartdns_template.conf > /tmp/smartdns.conf
-		#fi
-		smartdns -c /tmp/smartdns.conf >/dev/null 2>&1 &
-		start_sslocal
-	elif [ "$ss_dns_china" == "13" ] && [ "$ss_foreign_dns" != "9" ]; then
-		# 国内启用SmartDNS，国外不启用SmartDNS （此情况下，如果是gfwlist模式则不用cdn.conf；如果是大陆白名单模式则是根据国外DNS的选择而决定是否使用cdn.conf）
-		echo_date "开启SmartDNS，用于DNS解析..."
-		#if [ "$(nvram get ipv6_service)" == "disabled" ]; then
-		#	sed 's/# force-AAAA-SOA yes/force-AAAA-SOA yes/g' /koolshare/ss/rules/smartdns_template.conf > /tmp/smartdns.conf
-		#	sed -i '/^#/d /^$/d /foreign/d' /tmp/smartdns.conf
-		#else
-			sed '/^#/d /^$/d /foreign/d' /koolshare/ss/rules/smartdns_template.conf > /tmp/smartdns.conf
-		#fi
-		smartdns -c /tmp/smartdns.conf >/dev/null 2>&1 &
-	elif [ "$ss_dns_china" != "13" ] && [ "$ss_foreign_dns" == "9" ]; then
-		# 国内不启用SmartDNS，国外启用SmartDNS （此情况下，如果是gfwlist模式则不用cdn.conf；如果是大陆白名单模式则需要使用cdn.conf）
-		echo_date "开启SmartDNS，用于DNS解析..."
-		#if [ "$(nvram get ipv6_service)" == "disabled" ]; then
-		#	sed 's/# force-AAAA-SOA yes/force-AAAA-SOA yes/g' /koolshare/ss/rules/smartdns_template.conf > /tmp/smartdns.conf
-		#	sed -i '/^#/d /^$/d /china/d' /tmp/smartdns.conf
-		#else
-			sed '/^#/d /^$/d /china/d' /koolshare/ss/rules/smartdns_template.conf > /tmp/smartdns.conf
-		#fi
-		smartdns -c /tmp/smartdns.conf >/dev/null 2>&1 &
-		start_sslocal
-	fi
-
-	# direct
-	if [ "$ss_foreign_dns" == "8" ];then
-		if [ "$ss_basic_mode" == "6" ];then
-			echo_date 回国模式，国外dns采用直连方案。
-		else
-			echo_date 非回国模式，国外dns不能使用，自动切换到dns2socks方案。
-			dbus set ss_foreign_dns=3
-			start_sslocal
-			echo_date 开启dns2socks，用于dns解析...
-			dns2socks 127.0.0.1:23456 "$ss_dns2socks_user" 127.0.0.1:$DNSF_PORT > /dev/null 2>&1 &
-		fi
-	fi
-	
+	return 0
 }
 #--------------------------------------------------------------------------------------
 
@@ -834,6 +729,7 @@ detect_domain(){
 }
 
 create_dnsmasq_conf(){
+	ss_dns_normalize_mode
 	if [ "$ss_dns_china" == "1" ];then
 		if [ "$ss_basic_mode" == "6" ];then
 			# 使用回国模式的时候，ISP dns是国外的，所以这里直接用114取代
@@ -1066,13 +962,23 @@ create_dnsmasq_conf(){
 		ln -sf /tmp/gfwlist.conf /jffs/configs/dnsmasq.d/gfwlist.conf
 	fi
 
+	# Persist the frozen DNS mode/ACL plan so dnsmasq.postconf consumes the same snapshot.
+	{
+		printf 'ss_basic_mode=%s\n' "$ss_basic_mode"
+		printf 'ss_dns_china=%s\n' "$ss_dns_china"
+		printf 'ss_dns_china_user=%s\n' "$ss_dns_china_user"
+		printf 'ss_direct_user=%s\n' "$ss_direct_user"
+		printf 'gfw_on=%s\n' "$([ -n "$gfw_on" ] && echo 1)"
+		printf 'chn_on=%s\n' "$([ -n "$chn_on" ] && echo 1)"
+		printf 'all_on=%s\n' "$([ -n "$all_on" ] && echo 1)"
+	} > /tmp/ss_dnsmasq.plan 2>/dev/null || :
 	#echo_date 创建dnsmasq.postconf软连接到/jffs/scripts/文件夹.
 	[ ! -L "/jffs/scripts/dnsmasq.postconf" ] && ln -sf /koolshare/ss/rules/dnsmasq.postconf /jffs/scripts/dnsmasq.postconf
 }
 
 start_haveged(){
 	echo_date "启动haveged，为系统提供更多的可用熵！"
-	haveged -w 1024 >/dev/null 2>&1
+	haveged -w 1024 8>&- >/dev/null 2>&1
 }
 
 auto_start(){
@@ -1117,6 +1023,10 @@ start_ss_redir(){
 		echo_date 开启ssr-redir进程，用于透明代理.
 		BIN=rss-redir
 	elif  [ "$ss_basic_type" == "0" ];then
+		if [ "$ss_basic_ss_v2ray_plugin" = "1" ]; then
+			echo_date "当前安装包未包含 v2ray-plugin，请改用 simple-obfs、关闭插件或切换 Xray 节点。"
+			close_in_five
+		fi
 		# ss-libev需要大于160的熵才能正常工作
 		start_haveged
 		echo_date 开启ss-redir进程，用于透明代理.
@@ -1129,18 +1039,22 @@ start_ss_redir(){
 	local redir_udp_ports=""
 	# 守护进程必须写入新PID，旧文件不能作为本次启动成功的证据。
 	rm -f /var/run/shadowsocks.pid || close_in_five
+	set -- -c "$CONFIG_FILE"
+	if [ "$ss_basic_type" = "0" ] && [ "$ss_basic_ss_v2ray_plugin" = "2" ] && [ -n "$ss_basic_ss_v2ray_plugin_opts" ]; then
+		set -- "$@" --plugin obfs-local --plugin-opts "$ss_basic_ss_v2ray_plugin_opts"
+	fi
 	if [ "$mangle" == "1" ];then
 		redir_udp_ports=3333
 		# tcp udp go ss
 		echo_date $BIN的 tcp 走$BIN.
 		echo_date $BIN的 udp 走$BIN.
-		$BIN -c $CONFIG_FILE $ARG_V2RAY_PLUGIN -u -f /var/run/shadowsocks.pid >/dev/null 2>&1 || redir_status=$?
+		set -- "$@" -u
 	else
 		# tcp only go ss
 		echo_date $BIN的 tcp 走$BIN.
 		echo_date $BIN的 udp 未开启.
-		$BIN -c $CONFIG_FILE $ARG_V2RAY_PLUGIN -f /var/run/shadowsocks.pid >/dev/null 2>&1 || redir_status=$?
 	fi
+	"$BIN" "$@" -f /var/run/shadowsocks.pid 8>&- >/dev/null 2>&1 || redir_status=$?
 	if [ "$redir_status" != "0" ]; then
 		echo_date "$BIN 启动失败（退出码 $redir_status），停止加载DNS与代理规则。"
 		close_in_five
@@ -1163,75 +1077,26 @@ get_function_switch() {
 	esac
 }
 
-resolve_node_ip4json(){	
-	
-	# 检测用户json的服务器ip地址
-		node_protocol=$(cat "$V2RAY_CONFIG_FILE" | jq -r .outbounds[0].protocol)
-		case $node_protocol in
-		vmess)
-			node_server=$(cat "$V2RAY_CONFIG_FILE" | jq -r .outbounds[0].settings.vnext[0].address)
-			;;
-		vless)
-			node_server=$(cat "$V2RAY_CONFIG_FILE" | jq -r .outbounds[0].settings.vnext[0].address)
-			;;			
-		socks)
-			node_server=$(cat "$V2RAY_CONFIG_FILE" | jq -r .outbounds[0].settings.servers[0].address)
-			;;
-		trojan)
-			node_server=$(cat "$V2RAY_CONFIG_FILE" | jq -r .outbounds[0].settings.servers[0].address)
-			;;
-		shadowsocks)
-			node_server=$(cat "$V2RAY_CONFIG_FILE" | jq -r .outbounds[0].settings.servers[0].address)
-			;;
-		*)
-			node_server=""
-			;;
-		esac
-
-		if [ -n "$node_server" -a "$node_server" != "null" ];then
-			IFIP_VS=`echo $node_server|grep -E "([0-9]{1,3}[\.]){3}[0-9]{1,3}|:"`
-			if [ -n "$IFIP_VS" ];then
-				ss_basic_server_ip="$node_server"
-				echo_date "检测到你的json配置的${node_protocol}服务器是：$node_server"
-			else
-				echo_date "检测到你的json配置的${node_protocol}服务器：$node_server不是ip格式！"
-				echo_date "为了确保${node_protocol}的正常工作，建议配置ip格式的${node_protocol}服务器地址！"
-				echo_date "尝试解析${node_protocol}服务器的ip地址，DNS：$(get_server_resolver)"
-				# 服务器地址强制由114解析，以免插件还未开始工作而导致解析失败
-				echo "server=/$node_server/$(get_server_resolver)#53" > /jffs/configs/dnsmasq.d/ss_server.conf
-				node_server_ip=`nslookup "$node_server" $(get_server_resolver) | sed '1,4d' | awk '{print $3}' | grep -v :|awk 'NR==1{print}'`
-				if [ "$?" == "0" ]; then
-					node_server_ip=`echo $node_server_ip|grep -E "([0-9]{1,3}[\.]){3}[0-9]{1,3}|:"`
-				else
-					echo_date ${node_protocol}服务器域名解析失败！
-					echo_date 尝试用resolveip方式解析，DNS：系统
-					node_server_ip=`resolveip -4 -t 2 $ss_basic_server|awk 'NR==1{print}'`
-					if [ "$?" == "0" ];then
-						node_server_ip=`echo $node_server_ip|grep -E "([0-9]{1,3}[\.]){3}[0-9]{1,3}|:"`
-					fi
-				fi
-
-				if [ -n "$node_server_ip" ];then
-					echo_date "${node_protocol}服务器的ip地址解析成功：$node_server_ip"
-					# 解析并记录一次ip，方便插件触发重启设定工作
-					echo "address=/$node_server/$node_server_ip" > /tmp/ss_host.conf
-					# 去掉此功能，以免ip发生变更导致问题，或者影响域名对应的其它二级域名
-					#ln -sf /tmp/ss_host.conf /jffs/configs/dnsmasq.d/ss_host.conf
-					ss_basic_server_ip="$node_server_ip"
-				else
-					echo_date "${node_protocol}服务器的ip地址解析失败!插件将继续运行，域名解析将由${node_protocol}自己进行！"
-					echo_date "请自行将${node_protocol}服务器的ip地址填入IP/CIDR白名单中!"
-					echo_date "为了确保${node_protocol}的正常工作，建议配置ip格式的${node_protocol}服务器地址！"
-					#close_in_five
-				fi
-			fi
-		else
-			echo_date "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
-			echo_date "+       没有检测到你的${node_protocol}服务器地址，如果你确定你的配置是正确的        +"
-			echo_date "+   请自行将${node_protocol}服务器的ip地址填入【IP/CIDR】黑名单中，以确保正常使用   +"
-			echo_date "+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++"
-		fi
-	
+resolve_node_ip4json(){
+	local node_protocol node_server node_server_ip resolver
+	node_protocol=$(jq -r '.outbounds[0].protocol // empty' "$V2RAY_CONFIG_FILE") || return 1
+	case "$node_protocol" in
+		vmess|vless) node_server=$(jq -r '.outbounds[0].settings.vnext[0].address // empty' "$V2RAY_CONFIG_FILE") ;;
+		socks|trojan|shadowsocks) node_server=$(jq -r '.outbounds[0].settings.servers[0].address // empty' "$V2RAY_CONFIG_FILE") ;;
+		*) echo_date "自定义出站无可自动解析的节点，请确保其出口地址已加入白名单。"; return 0 ;;
+	esac
+	resolver=$(get_server_resolver)
+	if ! node_server_ip=$(ss_dns_bootstrap_ipv4 "$node_server" "$resolver"); then
+		echo_date "自定义JSON节点解析失败（无有效IPv4），已阻止启动。"
+		return 1
+	fi
+	ss_basic_server_ip="$node_server_ip"
+	dbus set "ss_basic_server_ip=$node_server_ip"
+	if ! ss_dns_valid_ipv4 "$node_server"; then
+		printf 'server=/%s/%s#53\n' "$node_server" "$resolver" > /jffs/configs/dnsmasq.d/ss_server.conf
+		printf 'address=/%s/%s\n' "$node_server" "$node_server_ip" > /tmp/ss_host.conf
+	fi
+	return 0
 }
 
 
@@ -1249,7 +1114,7 @@ create_v2ray_json(){
 	rm -rf "$V2RAY_CONFIG_FILE_TMP"
 	rm -rf "$V2RAY_CONFIG_FILE"
 	if [ "$ss_basic_v2ray_use_json" == "0" ]; then
-		local ss_basic_server="$(dbus get ss_basic_server)" socks_port=23456 dns_port=""
+		local ss_basic_server="${SS_CONFIG_SERVER_ORIGINAL:-$ss_basic_server}" socks_port=23456 dns_port=""
 		if [ "$ss_foreign_dns" = "7" ]; then socks_port=""; dns_port="$DNSF_PORT"; fi
 		if ! ss_xray_write_manual "$ss_basic_v2ray_protocol" "$V2RAY_CONFIG_FILE" "$socks_port" 1 "$mangle" "$dns_port"; then
 			echo_date "Xray节点配置无效；请检查协议、传输及Fragment设置。"
@@ -1258,20 +1123,11 @@ create_v2ray_json(){
 		fi
 	elif [ "$ss_basic_v2ray_use_json" == "1" ]; then
 		echo_date 使用自定义的v2ray json配置文件...
-		echo "$ss_basic_v2ray_json" | base64_decode >"$V2RAY_CONFIG_FILE_TMP"
-		local OB=$(cat "$V2RAY_CONFIG_FILE_TMP" | jq .outbound)
-		local OBS=$(cat "$V2RAY_CONFIG_FILE_TMP" | jq .outbounds)
-
-		# 兼容旧格式：outbound
-		if [ "$OB" != "null" ]; then
-			OUTBOUNDS=$(cat "$V2RAY_CONFIG_FILE_TMP" | jq .outbound)
+		if ! printf '%s' "$ss_basic_v2ray_json" | base64_decode >"$V2RAY_CONFIG_FILE_TMP"; then
+			echo_date "自定义JSON解码失败。"
+			rm -rf "$V2RAY_CONFIG_FILE_TMP"
+			return 1
 		fi
-		
-		# 新格式：outbound[]
-		if [ "$OBS" != "null" ]; then
-			OUTBOUNDS=$(cat "$V2RAY_CONFIG_FILE_TMP" | jq .outbounds[])
-		fi
-		
 		if [ "$ss_foreign_dns" == "7" ]; then
 			local TEMPLATE="{
 								\"log\": {
@@ -1322,34 +1178,39 @@ create_v2ray_json(){
 		fi
 		echo_date 解析V2Ray配置文件...
 
-		# 1) 统一 OUTBOUNDS 为数组
-		OUTBOUNDS_ARR=$(cat "$V2RAY_CONFIG_FILE_TMP" | jq -c '
-		if (.outbounds? // null) != null then
+		# 1) 统一 OUTBOUNDS 为非空数组
+		OUTBOUNDS_ARR=$(jq -ec '
+		if (.outbounds? | type) == "array" and (.outbounds | length) > 0 then
 			.outbounds
-		elif (.outbound? // null) != null then
+		elif (.outbound? | type) == "object" then
 			[ .outbound ]
 		else
-			[]
+			empty
 		end
-		')
+		' "$V2RAY_CONFIG_FILE_TMP" 2>/dev/null) || {
+			echo_date "自定义JSON缺少有效outbounds配置。"
+			rm -rf "$V2RAY_CONFIG_FILE_TMP"
+			return 1
+		}
 
 		# 保留普通自定义出站；不再生成本地聚合的 balancer/observatory。
-		echo "$TEMPLATE" | jq \
+		printf '%s\n' "$TEMPLATE" | jq \
 			--argjson outbounds "$OUTBOUNDS_ARR" \
-			'. + {outbounds: $outbounds}' >"$V2RAY_CONFIG_FILE"
+			'. + {outbounds: $outbounds}' >"$V2RAY_CONFIG_FILE" || {
+			echo_date "自定义Xray配置文件组装失败。"
+			rm -rf "$V2RAY_CONFIG_FILE_TMP" "$V2RAY_CONFIG_FILE"
+			return 1
+		}
 
-	echo_date "V2Ray/Xray 配置文件写入成功: $V2RAY_CONFIG_FILE"
+		echo_date "V2Ray/Xray 配置文件写入成功: $V2RAY_CONFIG_FILE"
 
 
 		# 检测用户json的服务器ip地址
-		resolve_node_ip4json
+		resolve_node_ip4json || return 1
 	fi
 
 	cd /koolshare/bin
-	result=$(xray -test -config="$V2RAY_CONFIG_FILE" | grep "Configuration OK.")
-
-	if [ -n "$result" ]; then
-		echo_date $result
+	if xray run -test -config="$V2RAY_CONFIG_FILE" >/dev/null 2>&1; then
 		echo_date Xray配置文件通过测试!!!
 	else
 		echo_date Xray配置文件没有通过测试，请检查设置!!!
@@ -1360,7 +1221,7 @@ create_v2ray_json(){
 }
 
 create_trojan_json(){
-	local ss_basic_server="$(dbus get ss_basic_server)"
+	local ss_basic_server="${SS_CONFIG_SERVER_ORIGINAL:-$ss_basic_server}"
 	if ! ss_xray_write_manual trojan "$V2RAY_CONFIG_FILE" 23456 1 "$mangle" ""; then
 		echo_date "trojan配置生成失败，请检查节点设置。"
 		close_in_five
@@ -1375,7 +1236,7 @@ create_trojan_json(){
 
 
 create_trojango_json(){
-	local ss_basic_server="$(dbus get ss_basic_server)"
+	local ss_basic_server="${SS_CONFIG_SERVER_ORIGINAL:-$ss_basic_server}"
 	if ! ss_xray_write_manual trojan-go "$V2RAY_CONFIG_FILE" 23456 1 "$mangle" ""; then
 		echo_date "trojan-go配置生成失败，请检查节点设置。"
 		close_in_five
@@ -1389,7 +1250,7 @@ create_trojango_json(){
 }
 
 create_naive_json(){
-	local server="$(dbus get ss_basic_server)"
+	local server="${SS_CONFIG_SERVER_ORIGINAL:-$ss_basic_server}"
 	if ! ss_naive_write_config "$NAIVE_CONFIG_FILE" redir://0.0.0.0:3333 "$ss_basic_naive_protocol" "$ss_basic_naive_user" "$ss_basic_password" "$server" "$ss_basic_port" ||
 	   ! ss_naive_write_config "$NAIVE2_CONFIG_FILE" socks://127.0.0.1:23456 "$ss_basic_naive_protocol" "$ss_basic_naive_user" "$ss_basic_password" "$server" "$ss_basic_port"; then
 		echo_date "Naive配置生成失败。"
@@ -1400,7 +1261,7 @@ create_naive_json(){
 
 
 create_ss2022_json(){
-	local ss_basic_server="$(dbus get ss_basic_server)"
+	local ss_basic_server="${SS_CONFIG_SERVER_ORIGINAL:-$ss_basic_server}"
 	if ! ss_xray_write_manual shadowsocks "$V2RAY_CONFIG_FILE" 23456 1 "$mangle" ""; then
 		echo_date "shadowsocks配置生成失败，请检查节点设置。"
 		close_in_five
@@ -1685,6 +1546,10 @@ hy2_validate_final_json(){
 }
 
 hy2_prepare_current_profile(){
+	if [ -n "$SS_CONFIG_SNAPSHOT" ]; then
+		ss_hy2_load_profile "${ssconf_basic_node:-0}" current
+		return $?
+	fi
 	local node
 	node=$(ss_hy2_current_node)
 	if ! ss_hy2_migrate_legacy; then
@@ -1846,7 +1711,7 @@ start_xray() {
 	# xray start
 	cd /koolshare/bin
 	#export GOGC=30
-	xray run -config=/koolshare/ss/v2ray.json >/dev/null 2>&1 &
+	xray run -config=/koolshare/ss/v2ray.json 8>&- >/dev/null 2>&1 &
 	local xrayPID=$! dns_mode=""
 	[ "$ss_foreign_dns" = "7" ] && dns_mode=dns
 	if ! xray_wait_ready "$xrayPID" "$dns_mode"; then
@@ -1860,7 +1725,7 @@ start_trojan() {
 	# trojan start
 	cd /koolshare/bin
 	#export GOGC=30
-	xray run -config=/koolshare/ss/v2ray.json >/dev/null 2>&1 &
+	xray run -config=/koolshare/ss/v2ray.json 8>&- >/dev/null 2>&1 &
 	local trojanPID=$!
 	if ! xray_wait_ready "$trojanPID"; then
 		echo_date "Trojan未能建立本次启动所需的TCP/UDP监听！"
@@ -1872,7 +1737,7 @@ start_trojan() {
 start_trojango() {
 	# trojan-go start by xray core
 	cd /koolshare/bin
-	xray run -config=$V2RAY_CONFIG_FILE >/dev/null 2>&1 &
+	xray run -config=$V2RAY_CONFIG_FILE 8>&- >/dev/null 2>&1 &
 	local trojangoPID=$!
 	if ! xray_wait_ready "$trojangoPID"; then
 		echo_date "Trojan-Go Xray未能建立本次启动所需的TCP/UDP监听！"
@@ -1885,7 +1750,7 @@ start_trojango() {
 start_naiveproxy() {
 	# naiveproxy start
 	cd /koolshare/bin
-	naive $NAIVE_CONFIG_FILE >/dev/null 2>&1 &
+	naive $NAIVE_CONFIG_FILE 8>&- >/dev/null 2>&1 &
 	local naivePID=$!
 	if ! ss_wait_core_ready "$naivePID" 3333 ""; then
 		echo_date "NaiveProxy未能建立本次启动所需的TCP监听！"
@@ -1898,7 +1763,7 @@ start_naiveproxy() {
 hy2_spawn() {
 	export QUIC_GO_DISABLE_ECN=true
 	cd /koolshare/bin
-	hysteria -c $HY2_CONFIG_FILE -l error --disable-update-check >/dev/null 2>&1 &
+	hysteria -c $HY2_CONFIG_FILE -l error --disable-update-check 8>&- >/dev/null 2>&1 &
 	local hy2PID=$!
 	ss_wait_core_ready "$hy2PID" "3333 23456" "" || return 1
 	echo_date Hysteria2启动成功，pid：$hy2PID
@@ -1917,10 +1782,10 @@ start_hy2() {
 
 start_anytls(){
 	cd /koolshare/bin
-	set -- -socks 127.0.0.1:23456 -nat 0.0.0.0:3333 -s "$(dbus get ss_basic_server):$ss_basic_port" -p "$ss_basic_password"
+	set -- -socks 127.0.0.1:23456 -nat 0.0.0.0:3333 -s "${SS_CONFIG_SERVER_ORIGINAL:-$ss_basic_server}:$ss_basic_port" -p "$ss_basic_password"
 	[ -n "$ss_basic_trojan_sni" ] && set -- "$@" -sni "$ss_basic_trojan_sni"
 	[ "$ss_basic_allowinsecure" = "1" ] && set -- "$@" -insecure
-	anytls "$@" >> /tmp/anytls.log 2>&1 &
+	anytls "$@" 8>&- >> /tmp/anytls.log 2>&1 &
 	local anytlsPID=$!
 	if ! ss_wait_core_ready "$anytlsPID" "3333 23456" ""; then
 		echo_date "AnyTLS未能建立本次启动所需的TCP监听，请查看/tmp/anytls.log。"
@@ -1933,7 +1798,7 @@ start_ss2022() {
 	# Shadowsocks 2022  start
 	cd /koolshare/bin
 	#export GOGC=30
-	xray run -config=/koolshare/ss/v2ray.json >/dev/null 2>&1 &
+	xray run -config=/koolshare/ss/v2ray.json 8>&- >/dev/null 2>&1 &
 	local ss2022PID=$!
 	if ! xray_wait_ready "$ss2022PID"; then
 		echo_date "Shadowsocks 2022未能建立本次启动所需的TCP/UDP监听！"
@@ -2023,6 +1888,7 @@ delete_udp_route_rules(){
 
 clear_udp_route(){
 	rm -f "${SS_UDP_RULES_FILE:-/tmp/ss_udp_rules.expected}"
+	rm -f "${SS_UDP_OWNER_FILE:-/tmp/ss_udp_core.owner}"
 	delete_udp_route_rules
 	# 任意策略仍引用 table310 时保留本地路由，包括不能安全删除的同 pref 组。
 	ip rule show 2>/dev/null | grep -qE 'lookup 310( |$)' || ip route del local 0.0.0.0/0 dev lo table 310 >/dev/null 2>&1
@@ -2345,20 +2211,21 @@ apply_forward_guard(){
 		forward_guard_rule -A "$chain" -j RETURN
 	done
 
-	acl_list=$(dbus list ss_acl_mode_ 2>/dev/null | cut -d "=" -f 1 | cut -d "_" -f 4 | sort -n)
+	acl_list=$(ss_config_list ss_acl_mode_ 2>/dev/null | cut -d "=" -f 1 | cut -d "_" -f 4 | sort -n)
 	for acl_i in $acl_list; do
-		acl_m=$(dbus get ss_acl_mode_$acl_i)
-		acl_ip=$(dbus get ss_acl_ip_$acl_i)
-		acl_port=$(dbus get ss_acl_port_$acl_i)
+		acl_m=$(ss_config_get ss_acl_mode_$acl_i)
+		acl_ip=$(ss_config_get ss_acl_ip_$acl_i)
+		acl_port=$(ss_config_get ss_acl_port_$acl_i)
 		[ "$acl_m" == "3" ] && [ "$ss_basic_type" != "0" ] && acl_m=2
 		forward_guard_dispatch "$acl_ip" "$acl_m" "$acl_port"
 	done
 	# UDP 默认分支可能把 ss_acl_default_mode 改成 0；从 DBus 取 TCP 的原始模式。
 	# 无逐主机 ACL 时，NAT 使用主模式，忽略保存的“剩余主机”模式。
 	def_mode="$ss_basic_mode"
-	[ -n "$acl_list" ] && def_mode=$(dbus get ss_acl_default_mode)
+	[ -n "$acl_list" ] && def_mode=$(ss_config_get ss_acl_default_mode)
 	[ -n "$def_mode" ] || def_mode="$ss_basic_mode"
-	def_port=$(dbus get ss_acl_default_port)
+	[ "$def_mode" == "3" ] && [ "$ss_basic_type" != "0" ] && def_mode=2
+	def_port=$(ss_config_get ss_acl_default_port)
 	[ -n "$def_port" ] || def_port="$ss_acl_default_port"
 	forward_guard_dispatch "" "$def_mode" "$def_port"
 	forward_guard_rule -A SHADOWSOCKS_FWD -j RETURN
@@ -2414,7 +2281,7 @@ add_white_black_ip(){
 	fi
 	
 	if [ -n "$ss_wan_black_ip" ];then
-		ss_wan_black_ip=`dbus get ss_wan_black_ip|base64_decode|sed '/\#/d'`
+		ss_wan_black_ip=`ss_config_get ss_wan_black_ip|base64_decode|sed '/\#/d'`
 		echo_date 应用IP/CIDR黑名单
 		for ip in $ss_wan_black_ip
 		do
@@ -2518,17 +2385,17 @@ nat_iptables(){
 
 lan_acess_control(){
 	# lan access control
-	acl_nu=`dbus list ss_acl_mode_|cut -d "=" -f 1 | cut -d "_" -f 4 | sort -n`
+	acl_nu=`ss_config_list ss_acl_mode_|cut -d "=" -f 1 | cut -d "_" -f 4 | sort -n`
 	if [ -n "$acl_nu" ]; then
 		for acl in $acl_nu
 		do
-			ipaddr=`dbus get ss_acl_ip_$acl`
-			ipaddr_hex=`dbus get ss_acl_ip_$acl | awk -F "." '{printf ("0x%02x", $1)} {printf ("%02x", $2)} {printf ("%02x", $3)} {printf ("%02x\n", $4)}'`
-			ports=`dbus get ss_acl_port_$acl`
-			proxy_mode=`dbus get ss_acl_mode_$acl`
+			ipaddr=`ss_config_get ss_acl_ip_$acl`
+			ipaddr_hex=`ss_config_get ss_acl_ip_$acl | awk -F "." '{printf ("0x%02x", $1)} {printf ("%02x", $2)} {printf ("%02x", $3)} {printf ("%02x\n", $4)}'`
+			ports=`ss_config_get ss_acl_port_$acl`
+			proxy_mode=`ss_config_get ss_acl_mode_$acl`
 			# 游戏模式仅限SS协议：非SS节点下该主机按大陆白名单处理(TCP走CHN链，UDP不做全量mangle)
 			[ "$proxy_mode" == "3" ] && [ "$ss_basic_type" != "0" ] && proxy_mode=2
-			proxy_name=`dbus get ss_acl_name_$acl`
+			proxy_name=`ss_config_get ss_acl_name_$acl`
 			if [ "$ports" == "all" ];then
 				ports=""
 				echo_date 加载ACL规则：【$ipaddr】【全部端口】模式为：$(get_mode_name $proxy_mode)
@@ -2658,7 +2525,7 @@ write_udp_runtime_state(){
 	# 紧接着跑一次运行层实测，把 ss_runtime_udp_probe* 一起刷新，界面不必等到下一次 cron。
 	# 探测逻辑只有 cru/udp.sh 一份实现（本函数管"配置层档位"，它管"此刻立起来了没有"），
 	# 不在这里复制一遍，避免两处判据漂移。
-	[ -f /koolshare/ss/cru/udp.sh ] && sh /koolshare/ss/cru/udp.sh >/dev/null 2>&1
+	[ -f /koolshare/ss/cru/udp.sh ] && sh /koolshare/ss/cru/udp.sh 8>&- >/dev/null 2>&1
 }
 
 apply_nat_rules(){
@@ -2729,9 +2596,11 @@ apply_nat_rules(){
 	if [ "$mangle" == "1" ]; then
 		if ! load_tproxy; then
 			mangle=""
+			ss_udp_forget_core
 			SS_UDP_DEGRADE="tproxy"
 		elif ! setup_udp_route; then
 			mangle=""
+			ss_udp_forget_core
 		fi
 	fi
 	if [ "$mangle" == "1" ]; then
@@ -2783,11 +2652,12 @@ apply_nat_rules(){
 	# 局域网黑名单（不走ss）/局域网黑名单（走ss）
 	lan_acess_control || return 1
 	#-----------------------FOR ROUTER---------------------
-	# 本机出口统一进入插件专属链，SSH 端口优先于 router 集合和标记代理。
+	# 本机出口统一进入插件专属链，SSH 端口和白名单（含节点服务器 IP）优先于 router 集合和标记代理。
 	nat_iptables -t nat -N SHADOWSOCKS_OUT || return 1
 	if [ -n "$SSH_BYPASS_PORT" ]; then
 		nat_iptables -t nat -A SHADOWSOCKS_OUT -p tcp --dport "$SSH_BYPASS_PORT" -j RETURN || return 1
 	fi
+	nat_iptables -t nat -A SHADOWSOCKS_OUT -p tcp -m set --match-set white_list dst -j RETURN || return 1
 	if [ "$ss_basic_mode" != "6" ]; then
 		nat_iptables -t nat -A SHADOWSOCKS_OUT -p tcp -m set --match-set router dst -j REDIRECT --to-ports 3333 || return 1
 	fi
@@ -2873,27 +2743,67 @@ apply_nat_rules(){
 	return 0
 }
 
+clear_dns_hijack(){
+	local listing index chains chain failed=0
+	listing=$(iptables -t nat -L PREROUTING -v -n --line-numbers 2>/dev/null) || return 1
+	for index in $(printf '%s\n' "$listing" | awk '$4 ~ /^SHADOWSOCKS_DNS_[0-9]+$/ {print $1}' | sort -rn); do
+		iptables -t nat -D PREROUTING "$index" >/dev/null 2>&1 || failed=1
+	done
+	# Never flush a chain that remains hooked after a failed detach.
+	[ "$failed" = 0 ] || return 1
+	chains=$(iptables -t nat -S 2>/dev/null) || return 1
+	for chain in $(printf '%s\n' "$chains" | awk '$1=="-N" && $2 ~ /^SHADOWSOCKS_DNS_[0-9]+$/ {print $2}'); do
+		iptables -t nat -F "$chain" >/dev/null 2>&1 || failed=1
+		iptables -t nat -X "$chain" >/dev/null 2>&1 || failed=1
+	done
+	[ "$failed" = 0 ]
+}
+
 dns_hijack_control(){
-	local VLAN_INDEXS=$(ifconfig | grep -E "^br" | awk '{print $1}' | sed 's/^br//g')
-	for VLAN_INDEX in ${VLAN_INDEXS}
-	do
-		local dest_ipaddr=$(ifconfig br${VLAN_INDEX} | grep "inet addr" | awk '{print $2}'|awk -F ":" '{print $2}')
-		iptables -t nat -N SHADOWSOCKS_DNS_${VLAN_INDEX} >/dev/null 2>&1
-		iptables -t nat -F SHADOWSOCKS_DNS_${VLAN_INDEX} >/dev/null 2>&1
-		iptables -t nat -A SHADOWSOCKS_DNS_${VLAN_INDEX} -p udp -j DNAT --to ${dest_ipaddr}:53
+	local bridge address chain
+	DNS_HIJACK_BRIDGES=$(ifconfig | awk '$1 ~ /^br[0-9]+$/ {print $1}')
+	[ -n "$DNS_HIJACK_BRIDGES" ] || return 1
+	DNS_HIJACK_PLAN=""
+	# Prepare every bridge's unhooked chain before committing any LAN entry.
+	for bridge in $DNS_HIJACK_BRIDGES; do
+		address=$(ifconfig "$bridge" | awk '/inet addr:/ {sub(/^.*inet addr:/, ""); print $1; exit}')
+		printf '%s\n' "$address" | awk -F . 'NF==4 {for(i=1;i<=4;i++) if($i !~ /^[0-9]+$/ || $i>255) exit 1; if($1>0 && $1<224) ok=1} END {exit !ok}' || return 1
+		chain="SHADOWSOCKS_DNS_${bridge#br}"
+		iptables -t nat -N "$chain" >/dev/null 2>&1 || return 1
+		iptables -t nat -A "$chain" -p udp -j DNAT --to "$address:53" || return 1
+		DNS_HIJACK_PLAN="$DNS_HIJACK_PLAN $bridge:$address"
+	done
+}
+
+dns_hijack_verify(){
+	local rules entry bridge address chain
+	rules=$(iptables -t nat -S 2>/dev/null) || return 1
+	for entry in $DNS_HIJACK_PLAN; do
+		bridge=${entry%%:*}; address=${entry#*:}; chain="SHADOWSOCKS_DNS_${bridge#br}"
+		printf '%s\n' "$rules" | awk -v b="$bridge" -v c="$chain" -v addr="$address:53" '
+		$1=="-A" {
+			proto=iface=port=target=dest=""
+			for(i=3;i<NF;i++) {
+				if($i=="-p") proto=$(i+1); if($i=="-i") iface=$(i+1)
+				if($i=="--dport") port=$(i+1); if($i=="-j") target=$(i+1)
+				if($i=="--to-destination" || $i=="--to") dest=$(i+1)
+			}
+			if($2=="PREROUTING" && proto=="udp" && iface==b && port==53 && target==c) hook++
+			if($2==c) {count++; if(proto=="udp" && target=="DNAT" && dest==addr) good++}
+		}
+		END {exit !(hook==1 && count==1 && good==1)}' || return 1
 	done
 }
 
 # 默认劫持(default/1)：原 chromecast 行为，仅把 LAN 客户端 UDP/53 DNAT 到本机 dnsmasq。
 dns_hijack_default(){
-	dns_hijack_control
-	local VLAN_INDEXS=$(ifconfig | grep -E "^br" | awk '{print $1}' | sed 's/^br//g')
-	local INSET_NU_DNS=$((${INSET_NU} + 1))
-	for VLAN_INDEX in ${VLAN_INDEXS}
-	do
-		iptables -t nat -I PREROUTING "${INSET_NU_DNS}" -i br${VLAN_INDEX} -p udp -m udp --dport 53 -j SHADOWSOCKS_DNS_${VLAN_INDEX}
-		let INSET_NU_DNS+=1
+	local bridge index=$((${INSET_NU:-0} + 1))
+	dns_hijack_control || return 1
+	for bridge in $DNS_HIJACK_BRIDGES; do
+		iptables -t nat -I PREROUTING "$index" -i "$bridge" -p udp -m udp --dport 53 -j "SHADOWSOCKS_DNS_${bridge#br}" || return 1
+		index=$((index + 1))
 	done
+	dns_hijack_verify
 }
 
 # 回写当前 DNS 劫持状态，并同步 dnsmasq-fastlookup 的实际挂载状态。
@@ -2922,13 +2832,10 @@ write_dns_runtime_state(){
 }
 
 chromecast(){
-	# 清理旧的默认劫持链跳转（SHADOWSOCKS_DNS_*）
-	chromecast_nu=`iptables -t nat -L PREROUTING -v -n --line-numbers|grep "SHADOWSOCKS_DNS_"|awk '{print $1}'|sort -rn`
-	if [ -n "$chromecast_nu" ]; then
-		for chromecast_index in $chromecast_nu
-		do
-			iptables -t nat -D PREROUTING $chromecast_index >/dev/null 2>&1
-		done
+	if ! clear_dns_hijack; then
+		echo_date "DNS劫持旧规则清理失败，保留代理并停止本次DNS规则下发。"
+		write_dns_runtime_state "fail" "失败：DNS劫持旧规则未能完整清理，请检查iptables；代理继续运行"
+		return 1
 	fi
 	# 升级清理：拆除旧版本“全部”档中可证明归属插件的 DoT/DoH 规则、DNSF 与集合。
 	clean_legacy_dns_force
@@ -2936,7 +2843,15 @@ chromecast(){
 	case "$ss_basic_dns_hijack" in
 		1)
 			echo_date 开启DNS劫持功能\(默认模式\)，防止DNS污染...
-			dns_hijack_default
+			if ! dns_hijack_default; then
+				if clear_dns_hijack; then
+					write_dns_runtime_state "fail" "失败：DNS劫持规则未完整建立，已撤销本次DNS劫持；代理继续运行"
+				else
+					write_dns_runtime_state "fail" "失败：DNS劫持规则写入及回滚失败，可能残留部分规则；请检查iptables"
+				fi
+				echo_date "DNS劫持规则提交失败，未发布开启状态；TCP/UDP代理继续运行。"
+				return 1
+			fi
 			write_dns_runtime_state "default" "默认：只把 LAN 的 UDP/53 劫持到本机dnsmasq（挡不住 DoH/DoT）"
 			;;
 		*)
@@ -2944,13 +2859,14 @@ chromecast(){
 			write_dns_runtime_state "off" "关闭：不劫持，客户端可自定义DNS（黑白名单域名可能因此失效）"
 			;;
 	esac
+	return 0
 }
 # -----------------------------------nat part end--------------------------------------------------------
 
 restart_dnsmasq(){
 	# Restart dnsmasq
 	echo_date 重启dnsmasq服务...
-	service restart_dnsmasq >/dev/null 2>&1
+	service restart_dnsmasq 8>&- >/dev/null 2>&1
 }
 
 load_module(){
@@ -3009,7 +2925,7 @@ set_ss_reboot_job(){
 			cru	a ss_reboot	${ss_basic_time_min} ${ss_basic_time_hour}"	*/"${ss_basic_inter_day} " * * /koolshare/ss/ssconfig.sh restart"
 		fi
 	elif [[	"${ss_reboot_check}" ==	"5"	]];	then
-		check_custom_time=`dbus	get	ss_basic_custom	| base64_decode`
+		check_custom_time=$(ss_config_get ss_basic_custom | base64_decode)
 		echo_date 设置每天${check_custom_time}时的${ss_basic_time_min}分重启插件...
 		cru	a ss_reboot	${ss_basic_time_min} ${check_custom_time}" * * * /koolshare/ss/ssconfig.sh restart"
 	else
@@ -3056,7 +2972,9 @@ load_nat(){
 	#create_ipset
 	add_white_black_ip
 	apply_nat_rules || return 1
-	chromecast
+	# DNS劫持是独立事务：失败状态必须保留，不能用关闭插件掩盖；TCP错误仍向上传播。
+	chromecast || echo_date "警告：DNS劫持未就绪，请查看DNS运行状态；已建立的代理规则保持运行。"
+	return 0
 }
 
 ss_post_start(){
@@ -3067,7 +2985,7 @@ ss_post_start(){
 		trap "" INT QUIT TSTP EXIT
 		echo_date ------------- 【科学上网】 启动后触发脚本: $i -------------
 		if [ -r "$i" ]; then
-			$i start
+			"$i" start 8>&-
 		fi
 		echo_date ----------------- 触发脚本: $i 运行完毕 -----------------
 	done
@@ -3081,7 +2999,7 @@ ss_pre_stop(){
 		trap "" INT QUIT TSTP EXIT
 		echo_date ------------- 【科学上网】 关闭前触发脚本: $i ------------
 		if [ -r "$i" ]; then
-			$i stop
+			"$i" stop 8>&-
 		fi
 		echo_date ----------------- 触发脚本: $i 运行完毕 -----------------
 	done
@@ -3210,6 +3128,7 @@ disable_ss(){
 	dbus set ss_runtime_udp_probe_text="插件未启用" >/dev/null 2>&1
 	dbus set ss_runtime_dns_state="off" >/dev/null 2>&1
 	dbus set ss_runtime_dns_text="插件未启用" >/dev/null 2>&1
+	dbus set ss_runtime_dns_query_state="off" >/dev/null 2>&1
 	# fastlookup 状态也要复位：上面已经卸载，界面不能继续显示已挂载。
 	dbus set ss_runtime_dns_fastlookup="off" >/dev/null 2>&1
 	echo_date ------------------------ 【科学上网】已关闭 ----------------------------
@@ -3217,6 +3136,7 @@ disable_ss(){
 
 apply_ss(){
 	HY2_APPLY_PROFILE=""
+	SS_DNS_SOCKS_READY=0
 	# router is on boot
 	WAN_ACTION=`ps|grep /jffs/scripts/wan-start|grep -v grep`
 	# now stop first
@@ -3272,26 +3192,28 @@ apply_ss(){
 		HY2_APPLY_PROFILE=1
 		# 解析DNS和生成核心配置使用同一节点快照；解析器可修改本地server为IP。
 		ss_basic_server="$HY2_PROFILE_SERVER"
+		SS_CONFIG_SERVER_ORIGINAL="$HY2_PROFILE_SERVER"
 		ss_basic_port="$HY2_PROFILE_PORT"
 		ss_basic_password="$HY2_PROFILE_PASSWORD"
 		ss_basic_trojan_sni="$HY2_PROFILE_SNI"
 		ss_basic_allowinsecure="$HY2_PROFILE_INSECURE"
 	fi
-	resolv_server_ip
+	resolv_server_ip || close_in_five
 	load_module
 	create_ipset
-	create_dnsmasq_conf
-	# do not re generate json on router start, use old one
-	[ -z "$WAN_ACTION" ] && [ "$ss_basic_type" != "3" ] && [ "$ss_basic_type" != "4" ] && create_ss_json
-	[ -z "$WAN_ACTION" ] && [ "$ss_basic_type" = "3" ] && [ "$SS2022" != "Y" ] && create_v2ray_json
-	[ -z "$WAN_ACTION" ] && [ "$ss_basic_type" = "3" ] && [ "$SS2022" == "Y" ] && create_ss2022_json
-	[ -z "$WAN_ACTION" ] && [ "$ss_basic_type" = "4" -a "$ss_basic_trojan_binary" == "Trojan" ] && create_trojan_json
-	[ -z "$WAN_ACTION" ] && [ "$ss_basic_type" = "4" -a "$ss_basic_trojan_binary" == "Trojan-Go" ] && create_trojango_json
-	[ -z "$WAN_ACTION" ] && [ "$ss_basic_type" = "5" ] && create_naive_json
-	# HY2配置随当前节点变化；WAN重启也重建，不能复用上一节点生成的JSON。
-	if [ "$ss_basic_type" = "4" -a "$ss_basic_trojan_binary" == "Hysteria2" ]; then
-		create_hy2_json || close_in_five
-	fi
+	create_dnsmasq_conf || close_in_five
+	# Every restart compiles the same snapshot, including WAN/firewall restarts.
+	# Cached JSON may otherwise retain a different node, DNS mode or UDP listener.
+	case "$ss_basic_type:$ss_basic_trojan_binary" in
+		0:*|1:*) create_ss_json || close_in_five ;;
+		3:*)
+			if [ "$SS2022" = Y ]; then create_ss2022_json || close_in_five
+			else create_v2ray_json || close_in_five; fi ;;
+		4:Trojan) create_trojan_json || close_in_five ;;
+		4:Trojan-Go) create_trojango_json || close_in_five ;;
+		4:Hysteria2) create_hy2_json || close_in_five ;;
+		5:*) create_naive_json || close_in_five ;;
+	esac
 	[ "$ss_basic_type" == "0" ] || [ "$ss_basic_type" == "1" ] && start_ss_redir
 	[ "$ss_basic_type" == "3" ] || [ "$ss_basic_type" == "4" -a "$ss_basic_trojan_binary" == "Trojan" ] && start_xray_core
 	[ "$ss_basic_type" == "4" -a "$ss_basic_trojan_binary" == "Trojan-Go" ] && start_trojango
@@ -3300,7 +3222,7 @@ apply_ss(){
 	[ "$ss_basic_type" == "4" -a "$ss_basic_trojan_binary" == "AnyTLS" ] && start_anytls
 	# type=2(koolgame)已在函数开头熔断返回，此处无需再排除；原版跳过start_dns是因为
 	# koolgame进程自带7913 dns2ss，本分支既无该进程也不该走到这里。
-	start_dns
+	start_dns || close_in_five
 	# dnsmasq替换(fastlookup)：bind mount不影响运行中的进程，由紧随的restart_dnsmasq完成换血；
 	# 放在create_dnsmasq_conf之后、load_nat之前，重启后即为最终形态。
 	mount_dnsmasq_now
@@ -3308,6 +3230,8 @@ apply_ss(){
 	#===load nat start===
 	load_nat || close_in_five
 	#===load nat end===
+	ss_dns_verify_runtime || :
+	dbus set "ss_runtime_config_revision=$SS_CONFIG_REVISION" >/dev/null 2>&1
 	auto_start
 	write_cron_job
 	set_ss_reboot_job
@@ -3351,6 +3275,7 @@ get_status(){
 
 # =========================================================================
 
+trap 'unset_lock' EXIT
 case $ACTION in
 start)
 	set_lock
@@ -3382,10 +3307,17 @@ stop)
 	;;
 restart)
 	set_lock
-	set_ulimit
-	apply_ss
-	SS_START_STATUS=$?
-	write_numbers
+	SS_START_STATUS=0
+	if [ "$ss_basic_enable" = 1 ]; then
+		set_ulimit
+		apply_ss
+		SS_START_STATUS=$?
+		write_numbers
+	else
+		ss_pre_stop
+		disable_ss
+	fi
+	ss_clear_consumed_apply_record
 	echo_date
 	[ "$SS_START_STATUS" == "0" ] && echo_date "Across the Great Wall we can reach every corner in the world!"
 	echo_date

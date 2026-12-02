@@ -74,11 +74,10 @@ class ProtocolSupport(unittest.TestCase):
     def test_runtime_webtest_outbound_parity(self):
         with tempfile.TemporaryDirectory() as folder:
             functions = '\n'.join(function(WEB, n) for n in ("ss_webtest_load_profile", "create_v2ray_json", "create_trojan_json", "create_trojango_json", "create_ss2022_json"))
-            functions = functions.replace("/tmp/", folder + "/")
-            profile = {"nu": "1", "array1": DEFAULTS["ss_basic_server"], "array2": "443", "array3": DEFAULTS["ss_basic_password"], "array4": "aes-128-gcm", "array13": "vmess"}
+            profile = {"SS_WEBTEST_DIR": folder, "nu": "1", "array1": DEFAULTS["ss_basic_server"], "array2": "443", "array3": DEFAULTS["ss_basic_password"], "array4": "aes-128-gcm", "array13": "vmess"}
             for key, value in (DEFAULTS | {"ss_basic_v2ray_network": "ws", "ss_basic_fragment": "1"}).items():
                 profile[key.replace("ss_basic_", "ssconf_basic_") + "_1"] = value
-            script = functions + '\ncreate_v2ray_json\n'
+            script = 'ss_config_get(){ eval \'printf %s "${\'"$1"\'-}"\'; }\n' + functions + '\ncreate_v2ray_json\n'
             result = self.shell(script, profile)
             self.assertEqual(result.returncode, 0, result.stderr)
             actual = json.loads(Path(folder, "tmp_v2ray.json").read_text())["outbounds"]
@@ -88,17 +87,20 @@ class ProtocolSupport(unittest.TestCase):
     def test_webtest_dispatch_is_independent_after_ss2022(self):
         with tempfile.TemporaryDirectory() as folder:
             capture = Path(folder, "dispatch")
-            values = {"CAPTURE": str(capture)}
+            values = {"CAPTURE": str(capture), "SS_WEBTEST_DIR": folder}
             for number, (node_type, method, binary) in enumerate((("0", "2022-blake3-aes-128-gcm", ""), ("4", "", "Hysteria2"), ("4", "", "AnyTLS"), ("5", "", ""), ("3", "", "")), 1):
                 for key, value in dict(type=node_type, method=method, trojan_binary=binary, server="127.0.0.1", port="443", mode="2", password="test").items():
                     values[f"ssconf_basic_{key}_{number}"] = value
             stubs = '\n'.join(f'{name}(){{ :; }}' for name in ("xray", "hysteria", "naive", "sleep", "kill", "ps", "rm", "speed_test_curl"))
-            stubs += '\nbase64_decode(){ cat; }\nss_tcp_listening(){ return 0; }\njq(){ return 1; }\n'
-            stubs += '\ndbus(){ eval \'printf %s "${\'"$2"\'-}"\'; }\n'
+            stubs += '\nbase64_decode(){ cat; }\nss_wait_core_ready(){ return 0; }\nss_process_start_time(){ echo 100; }\njq(){ return 1; }\n'
+            stubs += '\ndbus(){ case "$1" in get) eval \'printf %s "${\'"$2"\'-}"\' ;; list) for k in $(compgen -v "$2"); do eval \'printf "%s=%s\\n" "$k" "${\'"$k"\'-}"\'; done ;; esac; }\n'
+            stubs += '\nss_config_get(){ dbus get "$1"; }\nss_config_list(){ dbus list "$1"; }\n'
+            stubs += '\nss_webtest_publish(){ :; }\nss_webtest_stop_core(){ :; }\nss_webtest_launch(){ "$@"; }\n'
             stubs += '\nanytls(){ echo "$nu:anytls" >> "$CAPTURE"; }\n'
             for name in ("create_ss2022_json", "create_hy2_json", "create_naive_json", "create_v2ray_json"):
                 stubs += f'\n{name}(){{ echo "$nu:{name}" >> "$CAPTURE"; }}\n'
-            result = self.shell(function(WEB, "start_webtest") + '\n' + stubs + '\nfor nu in 1 2 3 4 5; do start_webtest; done\nwait\n', values)
+            funcs = "\n".join(function(WEB, n) for n in ("ss_webtest_node_record", "start_webtest"))
+            result = self.shell(funcs + '\n' + stubs + '\nfor nu in 1 2 3 4 5; do start_webtest; done\nwait\n', values)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(capture.read_text().splitlines(), ["1:create_ss2022_json", "2:create_hy2_json", "3:anytls", "4:create_naive_json", "5:create_v2ray_json"])
 
@@ -119,29 +121,42 @@ class ProtocolSupport(unittest.TestCase):
     def test_webtest_ip_plugin_reset_and_ssr_auth_parameter(self):
         with tempfile.TemporaryDirectory() as folder:
             capture = Path(folder, "args")
-            values = {"CAPTURE": str(capture)}
+            values = {"CAPTURE": str(capture), "SS_WEBTEST_DIR": folder}
             nodes = [dict(type="0", server="198.51.100.1"),
                      dict(type="0", server="node.example", ss_v2ray_plugin="2", ss_v2ray_plugin_opts="obfs=http;obfs-host=some host"),
                      dict(type="0", server="203.0.113.2", ss_v2ray_plugin="0"),
                      dict(type="1", server="198.51.100.2", rss_protocol="auth_chain_a", rss_protocol_param='123:p"ass')]
             for number, node in enumerate(nodes, 1):
-                for key, value in (dict(method="aes-128-gcm", password="test", mode="2", port="443") | node).items():
+                for key, value in (dict(method="aes-128-gcm", password='p"ass', mode="2", port="443") | node).items():
                     values[f"ssconf_basic_{key}_{number}"] = value
-            stubs = r'''
-dbus(){ eval 'printf %s "${'"$2"'-}"'; }
+            stubs = f'. {shlex.quote(str(ROOT / "shadowsocks/scripts/ss_dns.sh"))}\n' + r'''
+dbus(){ case "$1" in get) eval 'printf %s "${'"$2"'-}"' ;; list) for k in $(compgen -v "$2"); do eval 'printf "%s=%s\n" "$k" "${'"$k"'-}"'; done ;; esac; }
+ss_config_get(){ dbus get "$1"; }
+ss_config_list(){ dbus list "$1"; }
 base64_decode(){ cat; }
-ss-local(){ printf 'node=%s:' "$nu" >> "$CAPTURE"; printf '<%s>' "$@" >> "$CAPTURE"; printf '\n' >> "$CAPTURE"; }
+ss_webtest_publish(){ :; }
+ss_webtest_stop_core(){ :; }
+ss_webtest_launch(){ "$@"; }
+ss-local(){
+  printf 'node=%s:server=%s:' "$nu" "$(jq -r .server "$SS_WEBTEST_DIR/tmp_ss.json")" >> "$CAPTURE"
+  printf '<%s>' "$@" >> "$CAPTURE"; printf '\n' >> "$CAPTURE"
+}
 rss-local(){ :; }
-ps(){ :; }; top(){ :; }; kill(){ :; }; rm(){ :; }; speed_test_curl(){ :; }
+nslookup(){ return 1; }
 resolveip(){ echo 192.0.2.1; }
+ps(){ :; }; top(){ :; }; kill(){ :; }; rm(){ :; }; speed_test_curl(){ :; }
 '''
-            result = self.shell(function(WEB, "start_webtest").replace("/tmp/", folder + "/") + '\n' + stubs + '\nfor nu in 1 2 3 4; do start_webtest; done\n', values)
+            funcs = "\n".join(function(WEB, n) for n in ("ss_webtest_load_profile", "ss_webtest_node_record", "start_webtest"))
+            result = self.shell(funcs + '\n' + stubs + '\nfor nu in 1 2 3 4; do start_webtest; done\n', values)
             self.assertEqual(result.returncode, 0, result.stderr)
             lines = capture.read_text().splitlines()
-            self.assertIn('<-s><198.51.100.1>', lines[0])
+            self.assertIn('server=198.51.100.1:', lines[0])
+            self.assertIn('server=192.0.2.1:', lines[1])
             self.assertIn('<--plugin-opts><obfs=http;obfs-host=some host>', lines[1])
-            self.assertIn('<-s><203.0.113.2>', lines[2]); self.assertNotIn('--plugin', lines[2])
-            self.assertEqual(json.loads(Path(folder, "tmp_ss.json").read_text())["protocol_param"], '123:p"ass')
+            self.assertIn('server=203.0.113.2:', lines[2]); self.assertNotIn('--plugin', lines[2])
+            ssr_cfg = json.loads(Path(folder, "tmp_ss.json").read_text())
+            self.assertEqual(ssr_cfg["protocol_param"], '123:p"ass')
+            self.assertEqual(ssr_cfg["password"], 'p"ass')
 
     @unittest.skipUnless(shutil.which("qemu-arm"), "ARM QEMU required")
     def test_firmware_jq_serializes_protocol_and_uri(self):

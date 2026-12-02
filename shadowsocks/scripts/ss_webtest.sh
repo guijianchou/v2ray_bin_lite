@@ -3,12 +3,23 @@
 . /koolshare/scripts/ss_socket.sh
 . "$(dirname "$0")/ss_xray_config.sh"
 . "$(dirname "$0")/ss_hy2.sh"
+. "$(dirname "$0")/ss_dns.sh"
+. "$(dirname "$0")/ss_config_snapshot.sh"
 
 # shadowsocks script for AM380 merlin firmware
 # by sadog (sadoneli@gmail.com) from koolshare.cn
 
 source /koolshare/scripts/base.sh
-eval `dbus export ssconf_basic`
+# One task owns the fixed SOCKS port. Kernel releases this lock even on SIGKILL.
+exec 7>/tmp/ss-webtest.lock
+flock -n 7 || exit 0
+unset SS_CONFIG_APPLY_RECORD
+ss_hy2_migrate_legacy || exit 1
+ss_config_capture && ss_config_import || exit 1
+SS_WEBTEST_DIR=$(mktemp -d /tmp/ss-webtest.XXXXXX) || exit 1
+chmod 700 "$SS_WEBTEST_DIR"
+trap 'rm -rf "$SS_WEBTEST_DIR"' EXIT
+trap 'exit 1' TERM INT HUP
 alias echo_date='echo 【$(TZ=UTC-8 date -R +%Y年%m月%d日\ %X)】:'
 
 case "$ssconf_basic_test_domain" in
@@ -179,17 +190,8 @@ speed_test_curl(){
 		fi
 	fi
 
-	dbus set ssconf_basic_webtest_$nu="$result"
+	ss_webtest_publish "$result"
 }
-
-# flush previous test value in the table
-webtest=`dbus list ssconf_basic_webtest_ | sort -n -t "_" -k 4|cut -d "=" -f 1`
-if [ ! -z "$webtest" ];then
-	for line in $webtest
-	do
-		dbus remove "$line"
-	done
-fi
 
 get_function_switch() {
 	case "$1" in
@@ -206,7 +208,7 @@ get_function_switch() {
 ss_webtest_load_profile(){
 	local field value
 	for field in server port password method v2ray_uuid v2ray_alterid v2ray_security v2ray_network v2ray_network_security v2ray_network_host v2ray_network_path v2ray_network_tlshost v2ray_network_flow v2ray_headtype_tcp v2ray_serviceName fingerprint allowinsecure xray_publicKey xray_shortId v2ray_mux_enable v2ray_mux_concurrency fragment trojan_sni trojan_network; do
-		value=$(eval 'printf %s "${ssconf_basic_'"$field"'_'"$nu"'-}"')
+		value=$(ss_config_get "ssconf_basic_${field}_$nu")
 		export "ss_basic_$field=$value"
 	done
 	ss_basic_server="$array1"; ss_basic_port="$array2"; ss_basic_password="$array3"; ss_basic_method="$array4"
@@ -214,34 +216,34 @@ ss_webtest_load_profile(){
 
 create_v2ray_json(){
 
-	rm -f /tmp/tmp_v2ray.json
-	rm -f /tmp/tmp_user.json
-	rm -f /tmp/tmp_v2ray.final.json
+	rm -f "${SS_WEBTEST_DIR:-/tmp}/tmp_v2ray.json"
+	rm -f "${SS_WEBTEST_DIR:-/tmp}/tmp_user.json"
+	rm -f "${SS_WEBTEST_DIR:-/tmp}/tmp_v2ray.final.json"
 
 	# =========================================================
 	# 1) 优先处理：使用自定义 JSON 配置的节点
 	# =========================================================
-		local use_json=$(eval echo \$ssconf_basic_v2ray_use_json_$nu)
+		local use_json=$(ss_config_get "ssconf_basic_v2ray_use_json_$nu")
 	if [ "$use_json" = "1" ]; then
 		echo_date "webtest: 使用自定义 JSON 节点..."
 
-		local RAW_JSON=$(eval echo \$ssconf_basic_v2ray_json_$nu | base64_decode)
-		echo "$RAW_JSON" > /tmp/tmp_user.json
-		if ss_xray_is_retired_aggregate < /tmp/tmp_user.json; then
+		local RAW_JSON=$(ss_config_get "ssconf_basic_v2ray_json_$nu" | base64_decode)
+		echo "$RAW_JSON" > "${SS_WEBTEST_DIR:-/tmp}/tmp_user.json"
+		if ss_xray_is_retired_aggregate < "${SS_WEBTEST_DIR:-/tmp}/tmp_user.json"; then
 			echo_date "webtest: 旧Xray本地聚合节点已退役，请改选普通节点；本次不启动测速核心。"
-			rm -f /tmp/tmp_user.json
+			rm -f "${SS_WEBTEST_DIR:-/tmp}/tmp_user.json"
 			return 1
 		fi
 
 		echo_date "webtest: 普通 JSON 节点，原样使用 + 追加 23458 socks inbound ..."
 
-		jq '
+		if ! jq '
 			.inbounds = (
 				[
 					{
 						"tag": "webtest-socks",
 						"port": 23458,
-						"listen": "0.0.0.0",
+						"listen": "127.0.0.1",
 						"protocol": "socks",
 						"settings": {
 							"auth": "noauth",
@@ -250,32 +252,35 @@ create_v2ray_json(){
 							"clients": null
 						}
 					}
-				] + (.inbounds // [])
+				]
 			)
-		' /tmp/tmp_user.json > /tmp/tmp_v2ray.json
+		' "${SS_WEBTEST_DIR:-/tmp}/tmp_user.json" > "${SS_WEBTEST_DIR:-/tmp}/tmp_v2ray.json"; then
+			rm -f "${SS_WEBTEST_DIR:-/tmp}/tmp_user.json" "${SS_WEBTEST_DIR:-/tmp}/tmp_v2ray.json"
+			return 1
+		fi
 
-		rm -f /tmp/tmp_user.json
+		rm -f "${SS_WEBTEST_DIR:-/tmp}/tmp_user.json"
 		return 0
 	fi
 
 	ss_webtest_load_profile
-	ss_xray_write_manual "$array13" /tmp/tmp_v2ray.json 23458 0 "" ""
+	ss_xray_write_manual "$array13" "${SS_WEBTEST_DIR:-/tmp}/tmp_v2ray.json" 23458 0 "" ""
 
 }
 
 create_trojan_json(){
 	ss_webtest_load_profile
-	ss_xray_write_manual trojan /tmp/tmp_v2ray.json 23458 0 "" ""
+	ss_xray_write_manual trojan "${SS_WEBTEST_DIR:-/tmp}/tmp_v2ray.json" 23458 0 "" ""
 }
 
 
 create_trojango_json(){
 	ss_webtest_load_profile
-	ss_xray_write_manual trojan-go /tmp/tmp_v2ray.json 23458 0 "" ""
+	ss_xray_write_manual trojan-go "${SS_WEBTEST_DIR:-/tmp}/tmp_v2ray.json" 23458 0 "" ""
 }
 
 create_naive_json(){
-	ss_naive_write_config /tmp/tmp2_naive.json socks://127.0.0.1:23458 "$array15" "$array16" "$array3" "$array1" "$array2"
+	ss_naive_write_config "${SS_WEBTEST_DIR:-/tmp}/tmp2_naive.json" socks://127.0.0.1:23458 "$array15" "$array16" "$array3" "$array1" "$array2"
 }
 
 hy2_webtest_core_version(){
@@ -511,7 +516,7 @@ hy2_webtest_validate_cc_mode_json(){
 }
 
 create_hy2_json(){
-	if ! ss_hy2_migrate_legacy && ! ss_hy2_has_node_settings "$nu"; then
+	if [ "$SS_CONFIG_FROZEN" != 1 ] && ! ss_hy2_migrate_legacy && ! ss_hy2_has_node_settings "$nu"; then
 		echo_date "webtest: Hysteria2 旧设定迁移失败，已跳过该节点测速。"
 		return 1
 	fi
@@ -525,7 +530,7 @@ create_hy2_json(){
 	local hy2_global_json="$HY2_NODE_JSON"
 	local hy2_cc_mode="$HY2_NODE_CC_MODE"
 	local hy2_server="$HY2_PROFILE_SERVER" hy2_port="$HY2_PROFILE_PORT" hy2_auth="$HY2_PROFILE_PASSWORD" hy2_sni="$HY2_PROFILE_SNI"
-	rm -f /tmp/tmp_hysteria.json /tmp/tmp_hysteria.base.json /tmp/tmp_hysteria_global.json /tmp/tmp_hysteria.final.json /tmp/tmp_hysteria.default.json
+	rm -f "${SS_WEBTEST_DIR:-/tmp}/tmp_hysteria.json" "${SS_WEBTEST_DIR:-/tmp}/tmp_hysteria.base.json" "${SS_WEBTEST_DIR:-/tmp}/tmp_hysteria_global.json" "${SS_WEBTEST_DIR:-/tmp}/tmp_hysteria.final.json" "${SS_WEBTEST_DIR:-/tmp}/tmp_hysteria.default.json"
 	[ -n "$hy2_fast_open" ] || hy2_fast_open=1
 	[ -n "$hy2_lazy" ] || hy2_lazy=1
 	[ -n "$hy2_insecure" ] || hy2_insecure=0
@@ -558,26 +563,26 @@ create_hy2_json(){
 			lazy: $lazy,
 			socks5: {listen: "127.0.0.1:23458"}
 		}
-	' >/tmp/tmp_hysteria.base.json; then
+	' >"${SS_WEBTEST_DIR:-/tmp}/tmp_hysteria.base.json"; then
 		echo_date "webtest: Hysteria2 配置生成失败。"
 		return 1
 	fi
 
 	if [ -n "$hy2_global_json" ]; then
-		ss_hy2_decode_json "$hy2_global_json" > /tmp/tmp_hysteria_global.json || return 1
-		if jq -e 'length > 0' /tmp/tmp_hysteria_global.json >/dev/null 2>&1; then
-			hy2_webtest_validate_global_json /tmp/tmp_hysteria_global.json || return 1
+		ss_hy2_decode_json "$hy2_global_json" > "${SS_WEBTEST_DIR:-/tmp}/tmp_hysteria_global.json" || return 1
+		if jq -e 'length > 0' "${SS_WEBTEST_DIR:-/tmp}/tmp_hysteria_global.json" >/dev/null 2>&1; then
+			hy2_webtest_validate_global_json "${SS_WEBTEST_DIR:-/tmp}/tmp_hysteria_global.json" || return 1
 		fi
 		if [ -z "$hy2_cc_mode" ]; then
-			if jq -e 'has("bandwidth")' /tmp/tmp_hysteria_global.json >/dev/null 2>&1; then
+			if jq -e 'has("bandwidth")' "${SS_WEBTEST_DIR:-/tmp}/tmp_hysteria_global.json" >/dev/null 2>&1; then
 				hy2_cc_mode="brutal"
 			else
-				hy2_cc_mode=`jq -r 'if .congestion.type == "bbr" then "bbr" elif .congestion.type == "reno" then "reno" else "bbr" end' /tmp/tmp_hysteria_global.json 2>/dev/null`
+				hy2_cc_mode=`jq -r 'if .congestion.type == "bbr" then "bbr" elif .congestion.type == "reno" then "reno" else "bbr" end' "${SS_WEBTEST_DIR:-/tmp}/tmp_hysteria_global.json" 2>/dev/null`
 			fi
 		fi
-		jq -s '.[0] * .[1]' /tmp/tmp_hysteria.base.json /tmp/tmp_hysteria_global.json > /tmp/tmp_hysteria.final.json || return 1
+		jq -s '.[0] * .[1]' "${SS_WEBTEST_DIR:-/tmp}/tmp_hysteria.base.json" "${SS_WEBTEST_DIR:-/tmp}/tmp_hysteria_global.json" > "${SS_WEBTEST_DIR:-/tmp}/tmp_hysteria.final.json" || return 1
 	else
-		if ! mv /tmp/tmp_hysteria.base.json /tmp/tmp_hysteria.final.json; then
+		if ! mv "${SS_WEBTEST_DIR:-/tmp}/tmp_hysteria.base.json" "${SS_WEBTEST_DIR:-/tmp}/tmp_hysteria.final.json"; then
 			echo_date "webtest: Hysteria2 基础配置临时文件写入失败。"
 			return 1
 		fi
@@ -587,19 +592,19 @@ create_hy2_json(){
 		brutal|bbr|reno) ;;
 		*) echo_date "webtest: Hysteria2 拥塞控制模式不合法。"; return 1 ;;
 	esac
-	if ! hy2_webtest_normalize_cc_json /tmp/tmp_hysteria.final.json /tmp/tmp_hysteria.default.json "$hy2_cc_mode"; then
+	if ! hy2_webtest_normalize_cc_json "${SS_WEBTEST_DIR:-/tmp}/tmp_hysteria.final.json" "${SS_WEBTEST_DIR:-/tmp}/tmp_hysteria.default.json" "$hy2_cc_mode"; then
 		echo_date "webtest: Hysteria2 拥塞控制配置归一失败。"
 		return 1
 	fi
-	if ! hy2_webtest_validate_cc_mode_json /tmp/tmp_hysteria.final.json "$hy2_cc_mode"; then
+	if ! hy2_webtest_validate_cc_mode_json "${SS_WEBTEST_DIR:-/tmp}/tmp_hysteria.final.json" "$hy2_cc_mode"; then
 		echo_date "webtest: Hysteria2 拥塞控制配置与所选模式不一致。"
 		return 1
 	fi
-	if ! jq 'del(.server, .auth, .tls, .fastOpen, .lazy, .socks5)' /tmp/tmp_hysteria.final.json > /tmp/tmp_hysteria_global.json; then
+	if ! jq 'del(.server, .auth, .tls, .fastOpen, .lazy, .socks5)' "${SS_WEBTEST_DIR:-/tmp}/tmp_hysteria.final.json" > "${SS_WEBTEST_DIR:-/tmp}/tmp_hysteria_global.json"; then
 		echo_date "webtest: Hysteria2 最终设定提取失败。"
 		return 1
 	fi
-	if jq -e 'length > 0' /tmp/tmp_hysteria_global.json >/dev/null 2>&1 && ! hy2_webtest_validate_global_json /tmp/tmp_hysteria_global.json; then
+	if jq -e 'length > 0' "${SS_WEBTEST_DIR:-/tmp}/tmp_hysteria_global.json" >/dev/null 2>&1 && ! hy2_webtest_validate_global_json "${SS_WEBTEST_DIR:-/tmp}/tmp_hysteria_global.json"; then
 		echo_date "webtest: Hysteria2 最终设定校验失败。"
 		return 1
 	fi
@@ -610,189 +615,146 @@ create_hy2_json(){
 		(.tls.insecure | type == "boolean") and
 		(.fastOpen | type == "boolean") and (.lazy | type == "boolean") and
 		(.socks5.listen | type == "string" and length > 0)
-	' /tmp/tmp_hysteria.final.json >/dev/null 2>&1; then
+	' "${SS_WEBTEST_DIR:-/tmp}/tmp_hysteria.final.json" >/dev/null 2>&1; then
 		echo_date "webtest: Hysteria2 最终配置校验失败。"
 		return 1
 	fi
-	if ! mv /tmp/tmp_hysteria.final.json /tmp/tmp_hysteria.json; then
+	if ! mv "${SS_WEBTEST_DIR:-/tmp}/tmp_hysteria.final.json" "${SS_WEBTEST_DIR:-/tmp}/tmp_hysteria.json"; then
 		echo_date "webtest: Hysteria2 最终配置写入失败。"
 		return 1
 	fi
-	rm -f /tmp/tmp_hysteria.base.json /tmp/tmp_hysteria_global.json /tmp/tmp_hysteria.default.json
+	rm -f "${SS_WEBTEST_DIR:-/tmp}/tmp_hysteria.base.json" "${SS_WEBTEST_DIR:-/tmp}/tmp_hysteria_global.json" "${SS_WEBTEST_DIR:-/tmp}/tmp_hysteria.default.json"
 	return 0
 }
 
 create_ss2022_json(){
 	ss_webtest_load_profile
-	ss_xray_write_manual shadowsocks /tmp/tmp_v2ray.json 23458 0 "" ""
+	ss_xray_write_manual shadowsocks "${SS_WEBTEST_DIR:-/tmp}/tmp_v2ray.json" 23458 0 "" ""
+}
+
+ss_webtest_node_record(){
+	# node numbers and field names are validated; values are never evaluated.
+	awk -F= -v suffix="_$nu" '
+		$1 ~ /^ssconf_basic_/ && $1 !~ /^ssconf_basic_(webtest|ping)_/ &&
+		substr($1,length($1)-length(suffix)+1)==suffix {print}
+	' | LC_ALL=C sort
+}
+
+ss_webtest_publish(){
+	local current
+	current=$(dbus list ssconf_basic | ss_webtest_node_record) || return 1
+	if [ "$current" != "$SS_WEBTEST_NODE_RECORD" ]; then
+		echo_date "webtest: 节点$nu在测速期间已修改，丢弃旧结果。"
+		return 0
+	fi
+	# Companion profile lets the UI invalidate a result after a later node edit.
+	dbus set "ssconf_basic_webtest_profile_$nu=$(printf '%s' "$SS_WEBTEST_NODE_RECORD" | base64_encode)"
+	dbus set "ssconf_basic_webtest_$nu=$1"
+}
+
+ss_webtest_stop_core(){
+	local child stat parent identity children="" entry
+	[ -n "$SS_WEBTEST_PID" ] && [ -n "$SS_WEBTEST_IDENTITY" ] || return 0
+	[ "$(ss_process_start_time "$SS_WEBTEST_PID")" = "$SS_WEBTEST_IDENTITY" ] || return 0
+	# SIP003 helper processes are children of this invocation's ss-local.
+	for stat in /proc/[0-9]*/stat; do
+		parent=$(awk '{sub(/^.*\) /, ""); print $2}' "$stat" 2>/dev/null)
+		[ "$parent" = "$SS_WEBTEST_PID" ] || continue
+		child=${stat#/proc/}; child=${child%/stat}
+		identity=$(ss_process_start_time "$child") || continue
+		children="$children $child:$identity"
+	done
+	for entry in $children "$SS_WEBTEST_PID:$SS_WEBTEST_IDENTITY"; do
+		child=${entry%%:*}; identity=${entry#*:}
+		[ "$(ss_process_start_time "$child")" = "$identity" ] && kill "$child" 2>/dev/null
+	done
+	# Bounded cleanup: a misbehaving child must not hold the next node's port.
+	sleep 1
+	for entry in $children "$SS_WEBTEST_PID:$SS_WEBTEST_IDENTITY"; do
+		child=${entry%%:*}; identity=${entry#*:}
+		[ "$(ss_process_start_time "$child")" = "$identity" ] && kill -9 "$child" 2>/dev/null
+	done
+	wait "$SS_WEBTEST_PID" 2>/dev/null
+	SS_WEBTEST_PID= SS_WEBTEST_IDENTITY=
+	return 0
+}
+
+ss_webtest_launch(){
+	"$@" 7>&- 8>&- >/dev/null 2>&1 & SS_WEBTEST_PID=$!
+	SS_WEBTEST_IDENTITY=$(ss_process_start_time "$SS_WEBTEST_PID")
+	[ -n "$SS_WEBTEST_IDENTITY" ] && ss_wait_core_ready "$SS_WEBTEST_PID" 23458 ""
 }
 
 start_webtest(){
 (
-	local SS2022_webtest=N ARG_V2RAY_PLUGIN="" server_ip=""
-	array1=`dbus get ssconf_basic_server_$nu`
-	array2=`dbus get ssconf_basic_port_$nu`
-	array3=`dbus get ssconf_basic_password_$nu|base64_decode`
-	array4=`dbus get ssconf_basic_method_$nu`
-	array5=`dbus get ssconf_basic_rss_protocol_param_$nu`
-	array6=`dbus get ssconf_basic_rss_obfs_param_$nu`
-	array7=`dbus get ssconf_basic_rss_protocol_$nu`
-	array8=`dbus get ssconf_basic_rss_obfs_$nu`
-	array9=`dbus get ssconf_basic_ss_v2ray_plugin_$nu`
-	array10=`dbus get ssconf_basic_ss_v2ray_plugin_opts_$nu`
-	array11=`dbus get ssconf_basic_mode_$nu`
-	array12=`dbus get ssconf_basic_type_$nu`	
-	array13=`dbus get ssconf_basic_v2ray_protocol_$nu`
-	array14=`dbus get ssconf_basic_trojan_binary_$nu`
-	array15=`dbus get ssconf_basic_naive_protocol_$nu`
-	array16=`dbus get ssconf_basic_naive_user_$nu`
-
-
-	if [ "$array12" == "0" ];then
-		case $array4 in
-			2022-blake3-aes-128-gcm|2022-blake3-aes-256-gcm|2022-blake3-chacha20-poly1305|none) SS2022_webtest="Y";;
-			*)             SS2022_webtest="N";;
-		esac
+	case "$nu" in ''|0*|*[!0-9]*) return 1 ;; esac
+	local SS2022_webtest=N server_ip="" SS_WEBTEST_PID="" SS_WEBTEST_IDENTITY=""
+	local SS_WEBTEST_NODE_RECORD field index=1
+	SS_WEBTEST_NODE_RECORD=$(ss_config_list ssconf_basic | ss_webtest_node_record)
+	[ -n "$SS_WEBTEST_NODE_RECORD" ] || return 1
+	trap 'ss_webtest_stop_core' EXIT
+	trap 'exit 1' TERM INT HUP
+	for field in server port password method rss_protocol_param rss_obfs_param rss_protocol rss_obfs ss_v2ray_plugin ss_v2ray_plugin_opts mode type v2ray_protocol trojan_binary naive_protocol naive_user; do
+		export "array$index=$(ss_config_get "ssconf_basic_${field}_$nu")"
+		index=$((index + 1))
+	done
+	array3=$(printf '%s' "$array3" | base64_decode) || { ss_webtest_publish failed; return 1; }
+	if [ "$array12" = 0 ]; then
+		case "$array4" in 2022-blake3-aes-128-gcm|2022-blake3-aes-256-gcm|2022-blake3-chacha20-poly1305|none) SS2022_webtest=Y; array12=3 ;; esac
 	fi
-	[ "$SS2022_webtest" == "Y" ] && array12="3"
-
-	# Only a cleanup marker; actual plugin arguments are built with set -- below.
-	[ "$array9" = "2" ] && [ -n "$array10" ] && ARG_V2RAY_PLUGIN=obfs-local
-	
-	if [ "$array11" == "1" ] || [ "$array11" == "2" ] || [ "$array11" == "3" ] || [ "$array11" == "5" ];then
-       # Resolve domain name to IP for SS and SSR
-		if [ "$array12" == "1" ] || [ "$array12" == "0" ];then   
-			IFIP=`echo $array1|grep -E "([0-9]{1,3}[\.]){3}[0-9]{1,3}|:"`
-			server_ip="$array1"
-			if [ -z "$IFIP" ];then
-				server_ip=`resolveip -4 -t 2 "$array1" |awk 'NR==1{print}'`
-			fi 
-		fi
-
-		if [ "$array12" == "1" ];then   #ssr
-			jq -n --arg server "$server_ip" --arg port "$array2" --arg password "$array3" --arg method "$array4" --arg protocol "$array7" --arg protocol_param "$array5" --arg obfs "$array8" --arg obfs_param "$array6" '{server:$server,server_port:($port|tonumber),local_port:23458,password:$password,timeout:600,protocol:$protocol,protocol_param:$protocol_param,obfs:$obfs,obfs_param:$obfs_param,method:$method}' > /tmp/tmp_ss.json || { dbus set ssconf_basic_webtest_$nu=failed; return 0; }
-
-			rss-local -b 0.0.0.0 -l 23458 -c /tmp/tmp_ss.json -f /var/run/sslocal2.pid >/dev/null 2>&1
-			# result=`curl -o /dev/null -s -w %{time_connect}:%{time_starttransfer}:%{time_total}:%{speed_download} --socks5-hostname 127.0.0.1:23458 https://www.google.com/`
-			speed_test_curl
-			kill -9 `ps|grep -w rss-local|grep 23458|awk '{print $1}'` >/dev/null 2>&1
-			rm -f /tmp/tmp_ss.json
-			
-		elif [ "$array12" == "0" ];then   #ss
-			set -- -b 0.0.0.0 -l 23458 -s "$server_ip" -p "$array2" -k "$array3" -m "$array4"
-			if [ "$array9" = "1" ]; then dbus set ssconf_basic_webtest_$nu=failed; return 0; fi
-			if [ "$array9" = "2" ] && [ -n "$array10" ]; then set -- "$@" --plugin obfs-local --plugin-opts "$array10"; fi
-			ss-local "$@" -f /var/run/sslocal3.pid >/dev/null 2>&1
-
-			speed_test_curl
-			ss_local_pid=$(ps|grep -w ss-local|grep 23458|awk '{print $1}')			
-			if [ -n "$ARG_V2RAY_PLUGIN" ];then 
-				v2ray_plugin_pid=$(top -b -n 1 | grep -E 'v2ray-plugin|obfs-local' | awk -v ss_local_pid="$ss_local_pid"  '$2 == ss_local_pid {print $1}')
-				kill -9 $v2ray_plugin_pid  >/dev/null 2>&1
-			fi	
-			kill -9 $ss_local_pid >/dev/null 2>&1
-
-		elif [ "$array12" == "3" ] && [ "$SS2022_webtest" != "Y" ];then   #v2ray
-			if ! create_v2ray_json; then
-				dbus set ssconf_basic_webtest_$nu="failed"
-				return 0
-			fi
-			xray run -config=/tmp/tmp_v2ray.json >/dev/null 2>&1 &
-			local i=0
-			while [ "$i" -lt 20 ]
-			do
-				ss_tcp_listening 23458 && break
-				sleep 1
-				i=$((i + 1))
-			done
-
-			# 用户自定义 observatory 需要额外时间
-			if jq -e '.observatory? // empty' /tmp/tmp_v2ray.json >/dev/null 2>&1; then
-				sleep 5
-			fi
-			speed_test_curl
-			kill -9 `ps|grep 'xray' |grep 'tmp_v2ray'|awk '{print $1}'` >/dev/null 2>&1
-			rm -f /tmp/tmp_v2ray.json /tmp/v2ray_webtest_log.log
-
-		elif [ "$array12" == "3" ] && [ "$SS2022_webtest" == "Y" ];then   #ShadowSocks 2022
-			create_ss2022_json || { dbus set ssconf_basic_webtest_$nu=failed; return 0; }
-			xray run -config=/tmp/tmp_v2ray.json >/dev/null 2>&1 &
-			speed_test_curl
-			kill -9 `ps|grep xray|grep 'tmp_v2ray'|awk '{print $1}'` >/dev/null 2>&1	
-			rm -f /tmp/tmp_v2ray.json /tmp/v2ray_webtest_log.log
-	
-		elif [ "$array12" == "4" -a "$array14" == "Trojan" ];then   #trojan
-			create_trojan_json || { dbus set ssconf_basic_webtest_$nu=failed; return 0; }
-			xray run -config=/tmp/tmp_v2ray.json >/dev/null 2>&1 &
-			speed_test_curl
-			kill -9 `ps|grep xray|grep 'tmp_v2ray'|awk '{print $1}'` >/dev/null 2>&1	
-			rm -f /tmp/tmp_v2ray.json	/tmp/v2ray_webtest_log.log
-
-		elif [ "$array12" == "4" -a "$array14" == "Trojan-Go" ];then   #trojan go
-			create_trojango_json || { dbus set ssconf_basic_webtest_$nu=failed; return 0; }
-			xray run -config=/tmp/tmp_v2ray.json >/dev/null 2>&1 &
-			local i=0
-			while [ "$i" -lt 20 ]
-			do
-				ss_tcp_listening 23458 && break
-				sleep 1
-				i=$((i + 1))
-			done
-			speed_test_curl
-			kill -9 `ps|grep xray|grep 'tmp_v2ray'|awk '{print $1}'` >/dev/null 2>&1
-			rm -f /tmp/tmp_v2ray.json /tmp/v2ray_webtest_log.log
-
-		elif [ "$array12" == "4" -a "$array14" == "Hysteria2" ];then   #Hysteria2
-			if create_hy2_json; then
-				export QUIC_GO_DISABLE_ECN=true
-				hysteria -c /tmp/tmp_hysteria.json -l error --disable-update-check  >/dev/null 2>&1 &
-				speed_test_curl
-				kill -9 `ps|grep hysteria|grep 'tmp_hysteria'|awk '{print $1}'` >/dev/null 2>&1
+	case "$array11" in 1|2|3|5) ;; *) ss_webtest_publish failed; return 1 ;; esac
+	case "$array12:$array14" in
+		0:*|1:*)
+			server_ip=$(ss_dns_bootstrap_ipv4 "$array1" 114.114.114.114) || { ss_webtest_publish failed; return 1; }
+			ss_webtest_load_profile
+			ss_basic_server="$server_ip"
+			ss_basic_rss_protocol="$array7"; ss_basic_rss_protocol_param="$array5"
+			ss_basic_rss_obfs="$array8"; ss_basic_rss_obfs_param="$array6"
+			ss_libev_write_config "$SS_WEBTEST_DIR/tmp_ss.json" "$array12" 127.0.0.1 23458 || { ss_webtest_publish failed; return 1; }
+			set -- -b 127.0.0.1 -l 23458 -c "$SS_WEBTEST_DIR/tmp_ss.json"
+			if [ "$array12" = 1 ]; then
+				ss_webtest_launch rss-local "$@" || { ss_webtest_publish failed; return 1; }
 			else
-				dbus set ssconf_basic_webtest_$nu="failed"
+				[ "$array9" != 1 ] || { ss_webtest_publish failed; return 1; }
+				if [ "$array9" = 2 ] && [ -n "$array10" ]; then set -- "$@" --plugin obfs-local --plugin-opts "$array10"; fi
+				ss_webtest_launch ss-local "$@" || { ss_webtest_publish failed; return 1; }
 			fi
-			rm -f /tmp/tmp_hysteria.json /tmp/tmp_hysteria.base.json /tmp/tmp_hysteria_global.json /tmp/tmp_hysteria.final.json
-
-		elif [ "$array12" == "4" -a "$array14" == "AnyTLS" ];then   #AnyTLS
-			set -- -socks 127.0.0.1:23458 -s "${array1}:${array2}" -p "$array3"
-			local sni="$(eval echo \$ssconf_basic_trojan_sni_$nu)"
-			[ -n "$sni" ] && set -- "$@" -sni "$sni"
-			[ "$(eval echo \$ssconf_basic_allowinsecure_$nu)" = "1" ] && set -- "$@" -insecure
-			anytls "$@" >/dev/null 2>&1 &
-
-			local i=0
-			while [ "$i" -lt 10 ]
-			do
-				ss_tcp_listening 23458 && break
-				sleep 1
-				i=$((i + 1))
-			done
-			speed_test_curl
-			kill -9 `ps|grep -w anytls|grep -w '23458'|awk '{print $1}'` >/dev/null 2>&1
-			
-		elif [ "$array12" == "5" ];then   #naive
-			create_naive_json || { dbus set ssconf_basic_webtest_$nu=failed; return 0; }
-			naive /tmp/tmp2_naive.json >/dev/null 2>&1 &
-			speed_test_curl
-			kill -9 `ps|grep 'naive' | grep 'tmp2_naive'|awk '{print $1}'` >/dev/null 2>&1
-			rm -f  /tmp/tmp2_naive.json
-
-		fi
-
-	else
-		dbus set ssconf_basic_webtest_$nu="failed"
-	fi
+			;;
+		3:*)
+			if [ "$SS2022_webtest" = Y ]; then create_ss2022_json; else create_v2ray_json; fi || { ss_webtest_publish failed; return 1; }
+			ss_webtest_launch xray run "-config=$SS_WEBTEST_DIR/tmp_v2ray.json" || { ss_webtest_publish failed; return 1; }
+			;;
+		4:Trojan|4:Trojan-Go)
+			if [ "$array14" = Trojan ]; then create_trojan_json; else create_trojango_json; fi || { ss_webtest_publish failed; return 1; }
+			ss_webtest_launch xray run "-config=$SS_WEBTEST_DIR/tmp_v2ray.json" || { ss_webtest_publish failed; return 1; }
+			;;
+		4:Hysteria2)
+			create_hy2_json || { ss_webtest_publish failed; return 1; }
+			export QUIC_GO_DISABLE_ECN=true
+			ss_webtest_launch hysteria -c "$SS_WEBTEST_DIR/tmp_hysteria.json" -l error --disable-update-check || { ss_webtest_publish failed; return 1; }
+			;;
+		4:AnyTLS)
+			set -- -socks 127.0.0.1:23458 -s "$array1:$array2" -p "$array3"
+			field=$(ss_config_get "ssconf_basic_trojan_sni_$nu"); [ -z "$field" ] || set -- "$@" -sni "$field"
+			[ "$(ss_config_get "ssconf_basic_allowinsecure_$nu")" != 1 ] || set -- "$@" -insecure
+			ss_webtest_launch anytls "$@" || { ss_webtest_publish failed; return 1; }
+			;;
+		5:*)
+			create_naive_json || { ss_webtest_publish failed; return 1; }
+			ss_webtest_launch naive "$SS_WEBTEST_DIR/tmp2_naive.json" || { ss_webtest_publish failed; return 1; }
+			;;
+		*) ss_webtest_publish failed; return 1 ;;
+	esac
+	speed_test_curl
 )
 }
 
-# start testing
-if [ "$ssconf_basic_test_node" != "0" ];then
+# Only this owner clears/updates selected results; overlapping invocations exit
+# before reading configuration, deleting files, or touching another task's cores.
+if [ "$ssconf_basic_test_node" != 0 ]; then
 	nu="$ssconf_basic_test_node"
 	start_webtest
 else
-	server_nu=`dbus list ssconf_basic_name_ | sort -n -t "_" -k 4 | cut -d "=" -f 1 | cut -d "_" -f 4`
-	for nu in $server_nu
-	do
-		start_webtest
-	done
+	server_nu=$(ss_config_list ssconf_basic_name_ | cut -d= -f1 | sed 's/^ssconf_basic_name_//' | sort -n)
+	for nu in $server_nu; do start_webtest; done
 fi
