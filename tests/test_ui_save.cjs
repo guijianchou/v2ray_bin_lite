@@ -1092,48 +1092,56 @@ test('Exit IPv4 values attach to the correct path and reject stale and malformed
     c.showExitAddresses({ss_runtime_exit_generation:generation, ss_runtime_exit_report:ips});
   }
   report('21-1','21-1 1.2.3.4 5.6.7.8');
-  assert.equal(dom.textContent,'出口 IPv4 1.2.3.4');
-  assert.equal(foreign.textContent,'出口 IPv4 5.6.7.8');
+  assert(dom.innerHTML.includes('IPv4') && dom.innerHTML.includes('1.2.3.4') && dom.getAttribute('data-state')==='ready');
+  assert(foreign.innerHTML.includes('IPv4') && foreign.innerHTML.includes('5.6.7.8') && foreign.getAttribute('data-state')==='ready');
   c.refresh_udp_runtime();c.refresh_udp_runtime();assert.equal(c.requests.length,1);
-  c.resetExitAddresses();assert(dom.textContent.includes('检测中'));
+  c.resetExitAddresses();assert(dom.innerHTML.includes('检测中') && dom.getAttribute('data-state')==='pending');
   c.db_ss_runtime={ss_runtime_exit_generation:'21-1',ss_runtime_exit_report:'21-1 1.2.3.4 5.6.7.8'};
-  c.requests[0].success();c.requests[0].complete();assert(foreign.textContent.includes('检测中'));
-  report('21-1','21-1 1.2.3.4 5.6.7.8');assert(dom.textContent.includes('检测中'));
-  report('21-2','21-1 1.2.3.4 5.6.7.8');assert(dom.textContent.includes('检测中'));
-  report('21-2','21-2 - 8.8.4.4');assert(dom.textContent.includes('不可用'));assert(foreign.textContent.includes('8.8.4.4'));
-  report('21-2','21-2 1.2.3.999 <tag>');assert(dom.textContent.includes('不可用'));assert(foreign.textContent.includes('不可用'));
-  c.setStatusPower(true);assert(dom.hidden && foreign.hidden);assert.equal(foreign.textContent,'');
-  c.setStatusPower(false);report('21-2','21-2 1.2.3.4 5.6.7.8');assert(dom.textContent.includes('检测中'));
-  c.exitWaitingSince-=31000;report('21-2', '');assert(dom.textContent.includes('不可用'));
-  report('21-3','21-3 8.8.4.4 -');assert(dom.textContent.includes('8.8.4.4'));assert(foreign.textContent.includes('不可用'));
+  c.requests[0].success();c.requests[0].complete();assert(foreign.innerHTML.includes('检测中'));
+  report('21-1','21-1 1.2.3.4 5.6.7.8');assert(dom.innerHTML.includes('检测中'));
+  report('21-2','21-1 1.2.3.4 5.6.7.8');assert(dom.innerHTML.includes('检测中'));
+  report('21-2','21-2 - 8.8.4.4');assert(dom.innerHTML.includes('不可用') && dom.getAttribute('data-state')==='error');assert(foreign.innerHTML.includes('8.8.4.4'));
+  report('21-2','21-2 1.2.3.999 <tag>');assert(dom.innerHTML.includes('不可用'));assert(foreign.innerHTML.includes('不可用'));
+  c.setStatusPower(true);assert(dom.hidden && foreign.hidden);assert.equal(foreign.innerHTML,'');assert.equal(foreign.getAttribute('data-state'),'off');
+  c.setStatusPower(false);report('21-2','21-2 1.2.3.4 5.6.7.8');assert(dom.innerHTML.includes('检测中'));
+  c.exitWaitingSince-=31000;report('21-2', '');assert(dom.innerHTML.includes('不可用'));
+  report('21-3','21-3 8.8.4.4 -');assert(dom.innerHTML.includes('8.8.4.4'));assert(foreign.innerHTML.includes('不可用'));
 });
 
-test('Runtime summary keeps UDP and DNS warnings visible and preserves expanded details on refresh', () => {
+test('Runtime summary displays mode-aligned UDP/Game packet chips and keeps DNS warnings without detail toggles', () => {
   const {context:c, E} = fixture();
+  // QUIC + Game shows both UDP包 and Game包 chips.
   c.udp_runtime = {ss_runtime_udp_state: 'quic_game', ss_runtime_udp_probe: 'warn',
+    ss_runtime_udp_pkts: '128', ss_runtime_udp_game_pkts: '0',
     ss_runtime_udp_probe_text: 'Game端口没有命中', ss_runtime_dns_state: 'default',
     ss_runtime_dns_fastlookup: 'want_but_off', ss_runtime_dns_query_state: 'degraded'};
-  const toggle = E('ss_state4_more');
-  toggle.setAttribute('aria-controls', 'ss_state4_detail');
-  c.toggleRuntimeDetail(toggle);
   c.update_udp_indicator(); c.update_dns_indicator();
   assert(E('ss_state4').innerHTML.includes('核对游戏端口'));
-  assert(E('ss_state4_detail').textContent.includes('没有命中'));
-  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
-  assert.equal(E('ss_state4_detail').hidden, false);
-  assert.equal(E('ss_state5_detail').hidden, true);
+  assert(E('ss_state4').innerHTML.includes('UDP包') && E('ss_state4').innerHTML.includes('128'));
+  assert(E('ss_state4').innerHTML.includes('Game包') && E('ss_state4').innerHTML.includes('ss-metric-warn'));
+  assert(E('ss_state4').title.includes('没有命中'));
   assert(E('ss_state5').innerHTML.includes('fastlookup 未生效') && E('ss_state5').innerHTML.includes('查询超时'));
+  // QUIC-only or full UDP shows UDP包 only (no Game包).
+  c.udp_runtime = {ss_runtime_udp_state: 'quic', ss_runtime_udp_probe: 'flow',
+    ss_runtime_udp_pkts: '55', ss_runtime_udp_game_pkts: '99'};
+  c.update_udp_indicator();
+  assert(E('ss_state4').innerHTML.includes('UDP包') && E('ss_state4').innerHTML.includes('55'));
+  assert(!E('ss_state4').innerHTML.includes('Game包'));
+  // Fallback parsing from probe text works when structured keys are absent.
+  c.udp_runtime = {ss_runtime_udp_state: 'quic_game', ss_runtime_udp_probe: 'ok',
+    ss_runtime_udp_probe_text: 'UDP链路就绪；插件TPROXY累计命中77包；Game端口入口累计19包'};
+  c.update_udp_indicator();
+  assert(E('ss_state4').innerHTML.includes('77') && E('ss_state4').innerHTML.includes('19'));
+  // Off / disabled hides both UDP包 and Game包 and marks rows quiet.
   c.udp_runtime = {ss_runtime_udp_state: 'disabled', ss_runtime_dns_state: 'off', ss_runtime_dns_text:'插件未启用'};
   c.update_udp_indicator(); c.update_dns_indicator(); c.setStatusPower(true);
   assert.equal(E('ss_status1').getAttribute('data-off'), 'true');
   assert.equal(E('ss_state4_row').getAttribute('data-quiet'), 'true');
   assert.equal(E('ss_state5_row').getAttribute('data-quiet'), 'true');
-  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
-  assert.equal(toggle.hidden, true);
-  assert.equal(E('ss_state4_detail').hidden, true);
+  assert(!E('ss_state4').innerHTML.includes('UDP包') && !E('ss_state4').innerHTML.includes('Game包'));
 });
 
-test('Apply POST sends apply_id/len, falls back to unframed command output after POST, and strips repeated XU6J03M6', () => {
+test('Apply POST sends apply_id/len, sets action-specific titles, falls back cleanly, and strips repeated XU6J03M6', () => {
   const {context:c, E} = fixture(); c.push_data = c.actualPushData;
   const take = url => {
     const idx = c.requests.findIndex(r => r.url === url);
@@ -1141,10 +1149,13 @@ test('Apply POST sends apply_id/len, falls back to unframed command output after
     return c.requests.splice(idx, 1)[0];
   };
   const seenActions = [];
-  c.showSSLoadingBar = action => seenActions.push([action, c.db_ss.ss_basic_action]);
+  c.showSSLoadingBar = (action, title) => seenActions.push([action, c.db_ss.ss_basic_action, title]);
   c.refresh_udp_runtime = () => {};
+  // Starting from disabled shows 启动代理（大陆白名单模式）, not generic static title.
+  c.db_ss.ss_basic_enable = '0';
   c.save();
-  assert.deepEqual(seenActions, [['2', '2']]);
+  assert.deepEqual(seenActions, [['2', '2', '启动代理（大陆白名单模式）']]);
+  assert.equal(E('loading_block3').textContent, '启动代理（大陆白名单模式）');
   const post = take('/applydb.cgi?p=ss');
   const params = new URLSearchParams(post.data);
   const rawRec = params.get('ss_config_apply');
@@ -1168,30 +1179,35 @@ test('Apply POST sends apply_id/len, falls back to unframed command output after
   c.timers.shift()();
   take('/cmdRet_check.htm').success('【2026】启动代理中...\n');
   assert.equal(E('log_content3').value, '【2026】启动代理中...\n');
-  assert(E('ss_command_log_info').textContent.includes('正在读取运行日志'));
+  assert(E('ss_command_log_info').textContent.includes('正在实时输出日志'));
   c.timers.shift()();
   take('/cmdRet_check.htm').success('【2026】启动代理中...\n【2026】应用完成\nXU6J03M6\nXU6J03M6\n');
   assert.equal(E('log_content3').value, '【2026】启动代理中...\n【2026】应用完成');
   assert(E('ss_command_log_info').textContent.includes('操作已结束'));
+  // Context-aware titles when already enabled: tab save, mode switch, node switch, disable.
+  c.db_ss.ss_basic_enable = '1';
+  c.markSettingsTab('show_btn2');
+  assert.equal(c.resolveApplyTitle({ss_basic_enable: '1', ss_basic_mode: '2'}, '1'), '保存并应用全局设定');
+  assert.equal(c.resolveApplyTitle({ss_basic_enable: '1', ss_basic_mode: '5'}, '1'), '切换为全局模式');
+  assert.equal(c.resolveApplyTitle({ss_basic_enable: '1', ss_basic_mode: '2'}, '2'), '切换节点：HY2');
+  assert.equal(c.resolveApplyTitle({ss_basic_enable: '0'}, undefined), '关闭代理');
 });
 
-test('Expanding runtime details triggers refresh, status polling refreshes every 2nd tick, and tool log waits 500ms', () => {
+test('Tool logs ignore stale SS_APPLY frames, show specific titles, and status polling refreshes odd ticks', () => {
   const {context:c, E} = fixture();
   const delays = [];
   c.setTimeout = (cb, ms) => { delays.push(ms); c.timers.push(cb); };
-  const toggle = E('ss_state4_more');
-  toggle.setAttribute('aria-controls', 'ss_state4_detail');
-  c.toggleRuntimeDetail(toggle);
-  assert.equal(c.requests.filter(r => r.url === '/dbconf?p=ss_runtime').length, 1);
-  // Collapsing must not trigger an extra runtime fetch.
-  c.requests[0].complete();
-  c.toggleRuntimeDetail(toggle);
-  assert.equal(c.requests.filter(r => r.url === '/dbconf?p=ss_runtime').length, 1);
-  // Tool action schedules get_realtime_log after 500ms and strips repeated XU6J03M6.
-  c.requests.length = 0; c.timers.length = 0; delays.length = 0;
+  const seen = [];
+  c.showSSLoadingBar = (action, title) => seen.push([action, title]);
+  // Tool action schedules get_realtime_log after 500ms, ignores stale SS_APPLY output, and strips repeated XU6J03M6.
   c.updatelist(2);
   c.requests.pop().success('ok');
+  assert.deepEqual(seen, [['8', '立即更新规则']]);
+  assert.equal(E('loading_block3').textContent, '立即更新规则');
   assert.equal(delays[0], 500);
+  c.timers.shift()();
+  c.requests.pop().success('SS_APPLY 999-1\nold apply log\nSS_APPLY_END 999-1 0\nXU6J03M6\n');
+  assert.equal(E('log_content3').value, '');
   c.timers.shift()();
   c.requests.pop().success('规则更新成功\nXU6J03M6\nXU6J03M6\n');
   assert.equal(E('log_content3').value, '规则更新成功');

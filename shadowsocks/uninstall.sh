@@ -67,6 +67,7 @@ for k in koolss_log_data ss_runtime_diag_request ss_runtime_test_busy ss_runtime
          ssconf_basic_test_request ss_local_submit_id ss_runtime_apply_id ss_runtime_apply_len \
          ss_runtime_udp_state ss_runtime_udp_text ss_runtime_udp_probe \
          ss_runtime_udp_probe_text ss_runtime_udp_probe_time \
+         ss_runtime_udp_pkts ss_runtime_udp_game_pkts \
          ss_runtime_udp_probe_game_prev ss_runtime_udp_probe_game_prev_t \
          ss_runtime_udp_probe_tproxy_prev ss_runtime_udp_probe_tproxy_prev_t \
          ss_runtime_dns_state ss_runtime_dns_text ss_runtime_dns_fastlookup \

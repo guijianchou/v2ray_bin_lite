@@ -881,7 +881,7 @@ font[color="#A0A0A0"] { color: var(--ss-muted) !important; }
 	display: grid;
 	grid-template-columns: 220px minmax(0, 1fr);
 	align-items: start;
-	padding: 9px 0;
+	padding: 10px 0;
 	border-top: 1px solid var(--ss-hair-soft);
 }
 #ss_runtime_title {
@@ -891,13 +891,16 @@ font[color="#A0A0A0"] { color: var(--ss-muted) !important; }
 	color: var(--ss-ink);
 }
 #mode_state { display: block; font-size: 12px; font-weight: normal; color: var(--ss-muted); }
-.ss-status-grid { display: grid; gap: 2px; padding: 0 12px; min-width: 0; container-type: inline-size; }
+.ss-status-grid { display: grid; gap: 4px; padding: 0 12px; min-width: 0; container-type: inline-size; }
 .ss-status-cell {
 	display: grid;
 	grid-template-columns: 60px minmax(0, 1fr) 70px;
 	align-items: center;
 	gap: 0 8px;
 	min-height: 26px;
+}
+.ss-status-cell.ss-runtime-row {
+	grid-template-columns: 60px minmax(0, 1fr);
 }
 #ss_status1 .hintstyle {
 	justify-self: start;
@@ -910,7 +913,7 @@ font[color="#A0A0A0"] { color: var(--ss-muted) !important; }
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: 2px 8px;
+	gap: 4px 10px;
 	min-width: 0;
 }
 #ss_status1 .ss-chip { margin-left: 0; white-space: normal; }
@@ -918,23 +921,112 @@ font[color="#A0A0A0"] { color: var(--ss-muted) !important; }
 #ss_status1 .ss-connection > .ss-connection-values {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
-	gap: 0 8px;
+	align-items: center;
+	gap: 4px 10px;
 }
 #ss_status1 .ss-probe-reading {
 	display: grid;
-	grid-template-columns: 70px minmax(0, 1fr);
+	grid-template-columns: minmax(76px, auto) minmax(0, 1fr);
 	align-items: center;
-	gap: 0 6px;
+	gap: 0 8px;
 	min-width: 0;
 }
-#ss_status1 .ss-exit-ip {
+#ss_status1 .ss-probe-reading .ss-chip {
+	white-space: nowrap;
+}
+/* 出口 IPv4 与 UDP/Game 包计数共用深色等宽徽章，已解析出口 IP 按国外/国内加轻度语义色调区分。 */
+#ss_status1 .ss-exit-ip,
+#ss_status1 .ss-metric-tag {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 22px;
+	padding: 0 8px;
+	box-sizing: border-box;
+	border-radius: var(--r-sm);
+	background: rgba(0, 0, 0, .18);
+	border: 1px solid var(--ss-hair-soft);
+	white-space: nowrap;
+	line-height: 1;
+	justify-self: start;
+}
+#ss_status1 .ss-ip-tag,
+#ss_status1 .ss-metric-label {
+	font-family: var(--ss-sans);
+	font-size: 10.5px;
+	font-weight: 600;
+	letter-spacing: .02em;
+	color: var(--ss-muted);
+	padding-right: 6px;
+	border-right: 1px solid var(--ss-hair-soft);
+}
+#ss_status1 .ss-ip-val,
+#ss_status1 .ss-metric-val {
+	font-family: var(--ss-mono);
+	font-size: 11.5px;
+	font-variant-numeric: tabular-nums;
+	color: var(--ss-ink);
+}
+#ss_status1 #ss_exit_foreign[data-state="ready"] {
+	background: rgba(39, 159, 217, .14);
+	border-color: rgba(97, 181, 222, .36);
+}
+#ss_status1 #ss_exit_foreign[data-state="ready"] .ss-ip-tag {
+	color: var(--ss-accent-hi);
+	border-right-color: rgba(97, 181, 222, .26);
+}
+#ss_status1 #ss_exit_foreign[data-state="ready"] .ss-ip-val {
+	color: #eef9ff;
+}
+#ss_status1 #ss_exit_domestic[data-state="ready"] {
+	background: rgba(110, 207, 214, .12);
+	border-color: rgba(110, 207, 214, .32);
+}
+#ss_status1 #ss_exit_domestic[data-state="ready"] .ss-ip-tag {
+	color: var(--ss-info);
+	border-right-color: rgba(110, 207, 214, .24);
+}
+#ss_status1 #ss_exit_domestic[data-state="ready"] .ss-ip-val {
+	color: #ebfbfc;
+}
+#ss_status1 .ss-exit-ip[data-state="pending"] .ss-ip-val,
+#ss_status1 .ss-exit-ip[data-state="error"] .ss-ip-val,
+#ss_status1 .ss-metric-idle .ss-metric-val {
+	color: var(--ss-muted);
+}
+#ss_status1 .ss-metric-zero .ss-metric-val {
 	color: var(--ss-ink-2);
-	font: 12px/1.6 var(--ss-mono);
+}
+#ss_status1 .ss-metric-active {
+	border-color: rgba(111, 196, 143, .32);
+	background: var(--ss-ok-bg);
+}
+#ss_status1 .ss-metric-active .ss-metric-label {
+	border-right-color: rgba(111, 196, 143, .24);
+}
+#ss_status1 .ss-metric-active .ss-metric-val {
+	color: var(--ss-ok);
+	font-weight: 600;
+}
+#ss_status1 .ss-metric-warn {
+	border-color: rgba(232, 184, 73, .36);
+	background: var(--ss-warn-bg);
+}
+#ss_status1 .ss-metric-warn .ss-metric-label {
+	border-right-color: rgba(232, 184, 73, .26);
+}
+#ss_status1 .ss-metric-warn .ss-metric-val {
+	color: var(--ss-warn);
+	font-weight: 600;
 }
 @container (min-width: 458px) {
 	#ss_status1 .ss-connection > .ss-connection-values { grid-template-columns: 168px minmax(0, 1fr); }
 }
-#ss_status1[data-off="true"] .ss-connection-values .ss-probe-reading { grid-column: 1 / -1; }
+#ss_status1[data-off="true"] .ss-connection-values .ss-probe-reading {
+	grid-column: 1 / -1;
+	display: flex;
+	align-items: center;
+}
 #ss_status1 .ss-exit-ip[hidden] { display: none; }
 #FormTitle #ss_status1 .ss-status-action {
 	display: inline-flex;
@@ -952,30 +1044,6 @@ font[color="#A0A0A0"] { color: var(--ss-muted) !important; }
 	line-height: 1 !important;
 	text-decoration: none;
 	white-space: nowrap;
-}
-#ss_status1 .ss-detail-toggle {
-	justify-self: end;
-	padding: 2px 0;
-	border: 0;
-	background: transparent;
-	color: var(--ss-muted);
-	font: inherit;
-	font-size: 11.5px;
-	cursor: pointer;
-}
-#ss_status1 .ss-detail-toggle::before { display: inline-block; margin-right: 4px; content: "▸"; }
-#ss_status1 .ss-detail-toggle[aria-expanded="true"]::before { transform: rotate(90deg); }
-#ss_status1 .ss-runtime-detail {
-	grid-column: 1 / -1;
-	min-width: 0;
-	margin: 3px 0 5px;
-	padding: 5px 8px;
-	border-left: 2px solid var(--ss-hair);
-	color: var(--ss-ink-2);
-	font-size: 12px;
-	line-height: 1.6;
-	white-space: pre-line;
-	overflow-wrap: anywhere;
 }
 #ss_status1[data-off="true"] [data-quiet="true"],
 #ss_status1[data-off="true"] #mode_state { display: none; }
@@ -1318,6 +1386,21 @@ font[color="#A0A0A0"] { color: var(--ss-muted) !important; }
 	border-bottom: 3px solid #83d3ff !important;
 	color: #fff !important;
 	font-weight: 650 !important;
+}
+#FormTitle .apply_gen {
+	background: transparent !important;
+	background-color: transparent !important;
+	border: 0 !important;
+	box-shadow: none !important;
+}
+#FormTitle #apply_button.apply_gen {
+	margin-top: 14px;
+	padding: 12px 0 6px;
+	border-top: 1px solid var(--ss-hair-soft) !important;
+}
+#FormTitle #loading_icon.apply_gen {
+	margin-top: 0;
+	padding: 0;
 }
 #ss_basic_save {
 	min-width: 145px;

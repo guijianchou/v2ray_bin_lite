@@ -1157,7 +1157,10 @@ create_v2ray_json(){
 			close_in_five
 			return 1
 		fi
-		[ "${ss_basic_xray_sniffing:-0}" = "1" ] && echo_date "Xray 透明入站流量嗅探已开启（HTTP/TLS）。"
+		echo_date "V2Ray/Xray 配置文件写入成功: $V2RAY_CONFIG_FILE"
+		if [ "${ss_basic_xray_sniffing:-0}" = "1" ]; then
+			echo_date "Xray 透明入站流量嗅探已开启（HTTP/TLS）。"
+		fi
 	elif [ "$ss_basic_v2ray_use_json" == "1" ]; then
 		echo_date 使用自定义的v2ray json配置文件...
 		if ! printf '%s' "$ss_basic_v2ray_json" | base64_decode >"$V2RAY_CONFIG_FILE_TMP"; then
@@ -1243,7 +1246,9 @@ create_v2ray_json(){
 		}
 
 		echo_date "V2Ray/Xray 配置文件写入成功: $V2RAY_CONFIG_FILE"
-		[ "${ss_basic_xray_sniffing:-0}" = "1" ] && echo_date "Xray 透明入站流量嗅探已开启（HTTP/TLS）。"
+		if [ "${ss_basic_xray_sniffing:-0}" = "1" ]; then
+			echo_date "Xray 透明入站流量嗅探已开启（HTTP/TLS）。"
+		fi
 
 		# 检测用户json的服务器ip地址
 		resolve_node_ip4json || return 1
@@ -1272,6 +1277,7 @@ create_v2ray_json(){
 			fi
 		fi
 	fi
+	return 0
 }
 
 create_trojan_json(){
@@ -2656,6 +2662,8 @@ write_udp_runtime_state(){
 	for key in game_prev game_prev_t tproxy_prev tproxy_prev_t; do
 		dbus remove "ss_runtime_udp_probe_$key" >/dev/null 2>&1
 	done
+	dbus remove ss_runtime_udp_pkts >/dev/null 2>&1
+	dbus remove ss_runtime_udp_game_pkts >/dev/null 2>&1
 	# 紧接着跑一次运行层实测，把 ss_runtime_udp_probe* 一起刷新，界面不必等到下一次 cron。
 	# 探测逻辑只有 cru/udp.sh 一份实现（本函数管"配置层档位"，它管"此刻立起来了没有"），
 	# 不在这里复制一遍，避免两处判据漂移。
@@ -3299,6 +3307,8 @@ disable_ss(){
 	dbus set ss_runtime_udp_text="插件未启用" >/dev/null 2>&1
 	dbus set ss_runtime_udp_probe="off" >/dev/null 2>&1
 	dbus set ss_runtime_udp_probe_text="插件未启用" >/dev/null 2>&1
+	dbus remove ss_runtime_udp_pkts >/dev/null 2>&1
+	dbus remove ss_runtime_udp_game_pkts >/dev/null 2>&1
 	dbus set ss_runtime_dns_state="off" >/dev/null 2>&1
 	dbus set ss_runtime_dns_text="插件未启用" >/dev/null 2>&1
 	dbus set ss_runtime_dns_query_state="off" >/dev/null 2>&1
@@ -3347,6 +3357,8 @@ apply_ss(){
 		dbus set ss_runtime_udp_text="插件未启动：$retired_node_reason" >/dev/null 2>&1
 		dbus set ss_runtime_udp_probe="fail" >/dev/null 2>&1
 		dbus set ss_runtime_udp_probe_text="插件未启动：$retired_node_reason，请改选普通节点" >/dev/null 2>&1
+		dbus remove ss_runtime_udp_pkts >/dev/null 2>&1
+		dbus remove ss_runtime_udp_game_pkts >/dev/null 2>&1
 		dbus set ss_runtime_dns_state="off" >/dev/null 2>&1
 		dbus set ss_runtime_dns_text="插件未启动：$retired_node_reason" >/dev/null 2>&1
 		SS_START_ABORTED=1

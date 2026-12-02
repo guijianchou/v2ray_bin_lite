@@ -31,12 +31,12 @@ ss_xray_outbounds(){
 	case "$protocol" in
 	vmess|vless)
 		case "$network" in
-			h2|kcp) echo_date "当前Xray不支持旧 $network 模板；请使用服务器支持的TCP/WS/gRPC或自定义JSON。"; return 1 ;;
+			h2|kcp) echo_date "当前Xray不支持旧 $network 模板；请使用服务器支持的TCP/WS/gRPC或自定义JSON。" >&2; return 1 ;;
 			tcp|ws|grpc) ;;
-			*) echo_date "不支持的传输协议：$network"; return 1 ;;
+			*) echo_date "不支持的传输协议：$network" >&2; return 1 ;;
 		esac
 		if [ "$security" = "reality" ] && [ "$protocol" != "vless" ]; then
-			echo_date "REALITY仅支持VLESS节点。"; return 1
+			echo_date "REALITY仅支持VLESS节点。" >&2; return 1
 		fi
 		[ -z "$sni" ] && [ "$network" = "ws" ] && sni="$host_first"
 		;;
@@ -53,11 +53,11 @@ ss_xray_outbounds(){
 	[ "$security" = "none" ] && security=""
 	[ "$flow" = "none" ] && flow=""
 	if [ "$ss_basic_fragment" = "1" ] && { [ "$security" != "tls" ] || [ "$protocol" = "trojan-go" ] || [ "$protocol" = "shadowsocks" ]; }; then
-		echo_date "Fragment仅支持VMess/VLESS/Trojan的TLS传输。"; return 1
+		echo_date "Fragment仅支持VMess/VLESS/Trojan的TLS传输。" >&2; return 1
 	fi
 	local mux_enabled="${ss_basic_v2ray_mux_enable:-0}"
 	if [ -n "$flow" ] && [ "$mux_enabled" = "1" ]; then
-		echo_date "提示：VLESS 流控（$flow）与 Mux 多路复用不兼容，已自动关闭 Mux。"
+		echo_date "提示：VLESS 流控（$flow）与 Mux 多路复用不兼容，已自动关闭 Mux。" >&2
 		mux_enabled="0"
 	fi
 	jq -n \

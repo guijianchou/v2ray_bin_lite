@@ -227,6 +227,43 @@ ps(){ :; }; top(){ :; }; kill(){ :; }; rm(){ :; }; speed_test_curl(){ :; }
                                       env=env, capture_output=True, text=True, timeout=20)
                 self.assertEqual(core.returncode, 0, core.stdout + core.stderr)
 
+    def test_create_v2ray_json_manual_succeeds_with_stdout_echo_date_and_sniffing_off(self):
+        # Firmware base.sh echo_date writes to stdout. Manual VLESS+Vision+Mux with sniffing=0
+        # must return 0 (never trigger close_in_five) and must not corrupt JSON with log lines.
+        with tempfile.TemporaryDirectory() as folder:
+            cfg = Path(folder, "v2ray.json")
+            cfg_tmp = Path(folder, "v2ray_tmp.json")
+            for sniff in ("0", "1"):
+                with self.subTest(sniff=sniff):
+                    script = (
+                        f'. {shlex.quote(str(HELPER))}\n'
+                        'echo_date(){ printf "LOG: %s\\n" "$*"; }\n'
+                        'close_in_five(){ echo CLOSED_IN_FIVE; exit 90; }\n'
+                        + function(RUNTIME, "create_v2ray_json") + "\n"
+                        + "\n".join(f"{k}={shlex.quote(str(v))}" for k, v in (DEFAULTS | {
+                            "V2RAY_CONFIG_FILE": str(cfg),
+                            "V2RAY_CONFIG_FILE_TMP": str(cfg_tmp),
+                            "ss_basic_v2ray_use_json": "0",
+                            "ss_basic_v2ray_protocol": "vless",
+                            "ss_basic_v2ray_network": "tcp",
+                            "ss_basic_v2ray_network_security": "tls",
+                            "ss_basic_v2ray_network_flow": "xtls-rprx-vision",
+                            "ss_basic_v2ray_mux_enable": "1",
+                            "ss_basic_xray_sniffing": sniff,
+                            "ss_foreign_dns": "3",
+                            "mangle": "1",
+                        }).items())
+                        + "\ncreate_v2ray_json\n"
+                    )
+                    res = subprocess.run(["bash"], input=script, text=True, capture_output=True, timeout=15)
+                    self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                    self.assertNotIn("CLOSED_IN_FIVE", res.stdout)
+                    self.assertIn("已自动关闭 Mux", res.stderr)
+                    data = json.loads(cfg.read_text())
+                    self.assertFalse(data["outbounds"][0]["mux"]["enabled"])
+                    redir = next(ib for ib in data["inbounds"] if ib["tag"] == "in-redir")
+                    self.assertEqual("sniffing" in redir, sniff == "1")
+
 
 if __name__ == "__main__":
     unittest.main()

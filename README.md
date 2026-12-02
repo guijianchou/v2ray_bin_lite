@@ -1,11 +1,15 @@
 # Shadowsocks for koolshare Merlin 380 ARM
 
-当前版本：**5.4.0** · 目标：网件 R7000 / 梅林 380 / Linux 2.6.36.4。
+当前版本：**5.4.1** · 目标：网件 R7000 / 梅林 380 / Linux 2.6.36.4。
 
-本次修复实时日志、UDP 探针定时刷新与启动慢/DNS 误报问题，并针对 Merlin 380 旧内核优化 Xray 与透明 UDP/TCP 链路。范围限于 IPv4，暂不新增 IPv6 支持。
+本次修复表单模式 Xray 启动误触发自动关闭的问题，优化主界面运行状态栏（出口 IP 语义徽章、关闭态防折行、移除 UDP/DNS 详情折叠按钮并新增按档位联动的 `UDP包`/`Game包` 计数）、实时日志操作标题与 `.apply_gen` 按钮栏配色。范围限于 IPv4，暂不新增 IPv6 支持。
 实现位于 `shadowsocks/`，上游参照及二进制来源位于 `Source/v2ray_bin-main/`。
 
 ## 本版变化
+
+- 5.4.1 修复手动表单填写 Xray 节点（非自定义 JSON）在「Xray 流量嗅探」关闭时，`create_v2ray_json` 末尾条件语句返回退出码 `1` 误触发 5 秒自动关闭的问题；同时修复 `ss_xray_outbounds` 在 VLESS 流控与 Mux 冲突提示时向 stdout 输出日志导致 JSON 解析失败的问题。
+- 5.4.1 优化主界面「运行状态」UI/UX：国内/国外出口 IP 升级为带语义色阶区分的等宽徽章，修复关闭状态下「代理已关闭」在 68px 固定列内折行的问题；移除 `▸ UDP 详情` 与 `▸ DNS 详情` 折叠按钮（保留「DNS 劫持」行与悬停提示），在「UDP 代理」行新增结构化 `UDP包` / `Game包` 实时计数徽章并按「同步UDP与TCP」档位联动显示；统一 `.apply_gen` 底部「保存并应用」按钮栏背景色。
+- 5.4.1 优化运行日志弹窗与实时流：弹窗标题按实际操作动态显示（启动/关闭代理、切换节点、保存各页签设置、更新指定核心、立即更新规则等），不再固定显示「应用大陆白名单模式」；实时流轮询收紧至 `200ms`，并防止工具类命令误读上一次配置应用的 `SS_APPLY` 残留日志。
 
 - 5.4.0 修复 `ss_config.sh` 在 `httpd`/`applydb.cgi` 下缺少 `/koolshare/bin` 导致无法生成实时启停日志帧与归档记录的问题；新增独立 `ss_runtime_apply_id`/`ss_runtime_apply_len` 防单键值截断回退、纯 `awk` 日志裁剪与前端兜底，并将前端实时日志轮询间隔收紧至 `250ms/300ms`。
 - 5.4.0 修复 `cru/udp.sh` 在 BusyBox `awk` 下增量表达式返回空串导致 0 包误报「有流量 / 最近0秒新增包」的问题；`/ss_status` 轮询国内状态时节流触发 UDP 探针刷新，展开详情立即拉取最新状态，时间戳统一使用路由器本地时区。
@@ -81,12 +85,12 @@ node tests/test_ui.cjs
 node tests/test_ui_save.cjs
 node tests/test_ui_socks5.cjs
 python3 tools/build_package.py verify
-python3 tools/build_package.py build --output dist/shadowsocks-5.4.0.tar.gz
+python3 tools/build_package.py build --output dist/shadowsocks-5.4.1.tar.gz
 ```
 
 `build` 只同步 `shadowsocks/ss/binaries.list` 中的二进制，优先使用 Source 的版本目录；AnyTLS 使用固定源码构建的证书验证补丁并校验构建锁。检查来源校验和、ARM ELF、Shell LF/无 BOM，再构建 `shadowsocks/` 顶层离线包，校验每个成员的内容并输出 `.sha256` 与 `.binaries.json`。包内有清单以外的文件时会拒绝打包。不下载或改写 Source。
 
-安装入口：软件中心的离线安装，选择 `dist/shadowsocks-5.4.0.tar.gz`。升级后强刷页面，再保存应用。
+安装入口：软件中心的离线安装，选择 `dist/shadowsocks-5.4.1.tar.gz`。升级后强刷页面，再保存应用。
 
 **验证边界：**本地规则回归、JavaScript、布局预览、ARM QEMU 版本命令和归档检查不代替 R7000 真机测试。尤其 shadowsocks-libev v3.3.6 使用固件 uClibc 动态库，需要在设备上确认启动；Hysteria2 v2.14.0 的新 Go 运行时也需要旧内核启动验证。安装前保留原包和配置备份。
 

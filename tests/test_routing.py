@@ -355,7 +355,7 @@ class ProbeTests(unittest.TestCase):
         source = (ROOT / "shadowsocks/ss/cru/udp.sh").read_text(encoding="utf-8")
         source = source.replace("source /koolshare/scripts/base.sh", "")
         source = re.sub(r"(?ms)^proc_udp_has_3333\(\)\{.*?^\}", f"proc_udp_has_3333(){{ return {0 if listener else 1}; }}", source)
-        source = source.replace("\texit 0", '\tprintf "PROBE=%s\\nTEXT=%s\\n" "$PROBE" "$PTEXT"\n\texit 0')
+        source = source.replace("\texit 0", '\tprintf "PROBE=%s\\nTEXT=%s\\nUDP_PKTS=%s\\nGAME_PKTS=%s\\n" "$PROBE" "$PTEXT" "${DB[ss_runtime_udp_pkts]}" "${DB[ss_runtime_udp_game_pkts]}"\n\texit 0')
         normal_hooks = "-A PREROUTING -i br+ -p udp --dport 443 -j SHADOWSOCKS"
         if state == "quic_game":
             normal_hooks += "\n-A PREROUTING -i br+ -p udp -m multiport --dports 7777 -j SHADOWSOCKS"
@@ -426,10 +426,23 @@ class ProbeTests(unittest.TestCase):
         self.assertNotIn("新增包", out0)
         self.assertNotIn("PROBE=flow", out0)
         # 5 chains * 20 = 100 packets vs prev=20 ("100" < "20" lexicographically) must compare numerically -> delta 80.
-        out1 = self.probe(db={"ss_runtime_udp_probe_tproxy_prev": "20", "ss_runtime_udp_probe_tproxy_prev_t": "985"},
+        out1 = self.probe(db={"ss_runtime_udp_probe_tproxy_prev": "20", "ss_runtime_udp_probe_tproxy_prev_t": "985",
+                              "ss_runtime_udp_game_pkts": "99"},
                           extra={"TP_COUNT": "20", "NOW": "1000"})
         self.assertIn("PROBE=flow", out1)
         self.assertIn("最近15秒新增80包", out1)
+        self.assertIn("UDP_PKTS=100", out1)
+        # QUIC-only mode must clear stale Game packet counter.
+        self.assertIn("GAME_PKTS=\n", out1)
+        # QUIC+Game mode publishes both structured counters.
+        hooks_qg = "-A PREROUTING -i br+ -p udp --dport 443 -j SHADOWSOCKS\n-A PREROUTING -i br+ -p udp -m multiport --dports 7777 -j SHADOWSOCKS"
+        out_qg = self.probe(state="quic_game", hooks=hooks_qg, extra={"TP_COUNT": "12", "GAME_COUNT": "42", "NOW": "1000"})
+        self.assertIn("UDP_PKTS=60", out_qg)
+        self.assertIn("GAME_PKTS=42", out_qg)
+        # Failure clears both counters so stale counts are not displayed.
+        out_fail = self.probe(listener=False, db={"ss_runtime_udp_pkts": "88", "ss_runtime_udp_game_pkts": "42"})
+        self.assertIn("UDP_PKTS=\n", out_fail)
+        self.assertIn("GAME_PKTS=\n", out_fail)
         # UDP probe timestamp should follow router local time (same as china.sh/foreign.sh), not hardcoded UTC-8.
         udp_src = (ROOT / "shadowsocks/ss/cru/udp.sh").read_text(encoding="utf-8")
         self.assertNotIn("TZ=UTC-8", udp_src)

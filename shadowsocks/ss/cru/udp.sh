@@ -37,6 +37,8 @@ STATE_TEXT=$(dbus get ss_runtime_udp_text 2>/dev/null)
 ENABLE=$(dbus get ss_basic_enable 2>/dev/null)
 PROBE=off
 PTEXT=""
+UDP_PKTS=""
+GAME_PKTS=""
 write_out(){
 	local stamp_now
 	stamp_now=$(date +%s 2>/dev/null)
@@ -44,6 +46,16 @@ write_out(){
 	dbus set ss_runtime_udp_probe="$PROBE" >/dev/null 2>&1
 	dbus set ss_runtime_udp_probe_text="$PTEXT" >/dev/null 2>&1
 	dbus set ss_runtime_udp_probe_time="$(date '+%H:%M:%S')" >/dev/null 2>&1
+	if [ -n "$UDP_PKTS" ]; then
+		dbus set ss_runtime_udp_pkts="$UDP_PKTS" >/dev/null 2>&1
+	else
+		dbus remove ss_runtime_udp_pkts >/dev/null 2>&1
+	fi
+	if [ -n "$GAME_PKTS" ]; then
+		dbus set ss_runtime_udp_game_pkts="$GAME_PKTS" >/dev/null 2>&1
+	else
+		dbus remove ss_runtime_udp_game_pkts >/dev/null 2>&1
+	fi
 	exit 0
 }
 [ "$ENABLE" = "1" ] || { PTEXT="插件未启用"; write_out; }
@@ -132,6 +144,7 @@ TP_PKTS=$(
 	done | sum_pkts
 )
 TP_PKTS=$(clean_uint "$TP_PKTS")
+UDP_PKTS="$TP_PKTS"
 NOW_T=$(date +%s 2>/dev/null)
 case "$NOW_T" in ''|*[!0-9]*) NOW_T=0 ;; esac
 # 规则重建时 ssconfig 清空基线；这里还处理计数器回绕及损坏的历史值。
