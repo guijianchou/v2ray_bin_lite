@@ -47,7 +47,7 @@ function fixture(kind = 'Trojan') {
       text(value) { E(id).innerHTML = value; return this; },
       prop(key, value) { E(id)[key] = value; return this; },
       addClass() { return this; }, removeClass() { return this; },
-      find() { return this; }, remove() { return this; }, end() { return this; }, append() { return this; },
+      find() { return this; }, remove() { return this; }, end() { return this; }, append() { return this; }, after() { return this; },
       css() { return this; }
     };
     return wrapper;
@@ -197,7 +197,7 @@ test('Valid HY2 save normalizes UDP off even without an onchange callback', () =
   assert(!Object.keys(c.posts[0]).some(key => key.startsWith('ss_basic_hy2_')));
   assert.equal(E('ss_basic_udp_sync').disabled, true);
   assert.equal(c.checkss, 10001);
-  assert(E('ss_state2').innerHTML.includes('Waiting'));
+  assert(E('ss_state2').innerHTML.includes('正在应用'));
 });
 
 test('Current protocol selection drives immediate HY2 visibility and UDP exclusion', () => {
@@ -824,6 +824,156 @@ test('ACL addTr and delTr serialize with main save and sync db_ss into ss_config
   delReq.success('ok');
   assert.equal(c.db_ss.ss_acl_ip_1, undefined);
   assert.equal(c.db_ss.ss_acl_mode_1, undefined);
+});
+
+test('Lists and dnsmasq keep comments and directives; incorrect IPv4 or hostname points to the first bad line', () => {
+  const {context:c,E}=fixture('Trojan');
+  E('ss_dnsmasq').value='no-resolv\n# keep this config';
+  E('ss_wan_white_ip').value='# comment\n1.2.3.4/32';
+  E('ss_wan_white_domain').value='# comment only';
+  c.save();
+  assert.equal(Buffer.from(c.posts[0].ss_dnsmasq,'base64').toString(),E('ss_dnsmasq').value);
+  assert.equal(Buffer.from(c.posts[0].ss_wan_white_domain,'base64').toString(),'# comment only');
+  E('ss_wan_black_ip').value='1.2.3.4\n300.2.3.4/24';
+  c.save(); assert.equal(c.posts.length,1); assert(c.alerts.pop().includes('第 2 行'));
+  E('ss_wan_black_ip').value=''; E('ss_wan_black_domain').value='https://a.example';
+  c.save(); assert.equal(c.posts.length,1); assert(E('ss_wan_black_domain').focused);
+});
+
+test('Rules and cron expose pending / request error, permit retry, and validate custom hours at both save entries', () => {
+  const {context:c,E}=fixture('Trojan'); c.showSSLoadingBar=()=>{};
+  E('ss_reboot_check').value='5'; E('ss_basic_custom').value='24,7';
+  c.set_cron(1);c.save();assert.equal(c.requests.length+c.posts.length,0);
+  E('ss_basic_custom').value='0,7,23';c.set_cron(1);
+  const cron=c.requests.pop();
+  assert.equal(Buffer.from(new URLSearchParams(cron.data).get('ss_basic_custom'),'base64').toString(),'0,7,23');
+  cron.success();cron.complete();
+  c.updatelist(1);c.updatelist(1);assert.equal(c.requests.length,1);
+  const req=c.requests.pop();req.error();req.complete();
+  assert.equal(E('ss_rules_save').disabled,false);assert(E('ss_rules_info').textContent.includes('未获确认'));
+  c.updatelist(2);assert.equal(new URLSearchParams(c.requests[0].data).get('ss_basic_update_action'),'2');
+});
+
+test('Restore requires a selected backup and confirmation; stale upload callbacks cannot invoke a destructive action', () => {
+  const {context:c,E}=fixture('Trojan'); let uploads=0, allow=false;
+  c.window={confirm:()=>allow}; c.clearTimeout=()=>{}; E('ss_backup_upload').submit=()=>uploads++;
+  c.upload_ss_backup();assert(E('ss_file_info').textContent.includes('请选择'));assert.equal(uploads,0);
+  E('ss_file').value='router-backup.txt'; c.upload_ss_backup();c.remove_SS_node();assert.equal(uploads+c.requests.length,0);
+  allow=true;c.upload_ss_backup();c.upload_ss_backup();c.remove_SS_node();assert.equal(uploads,1);assert.equal(c.requests.length,0);
+  c.upload_ok(0);c.upload_ok(1);assert.equal(c.requests.length,0);assert(!E('ss_restore_button').disabled);
+  c.upload_ss_backup();c.upload_ok(1);c.upload_ok(1);
+  assert.equal(c.requests.length,1);assert.equal(new URLSearchParams(c.requests[0].data).get('SystemCmd'),'ss_conf_restore.sh');
+});
+
+test('Log reads discard late output and stop retrying after read failures', () => {
+  const {context:c,E}=fixture('Trojan'); E('tablet_7').style.display='';
+  c.get_log();c.get_log();const [old,current]=c.requests.splice(0);
+  old.success('stale');assert.notEqual(E('log_content1').value,'stale');
+  current.success('current XU6J03M6');assert.equal(E('log_content1').value,'current ');assert(!c.timers.length);
+  c.get_realtime_log();
+  for(let i=0;i<3;i++) {c.requests.pop().error(); if(i<2)c.timers.pop()();}
+  assert(E('ss_command_log_info').textContent.includes('无法读取'));assert.equal(E('ok_button').style.display,'');
+});
+
+test('Node table escapes stored text, labels controls, and protects the active row', () => {
+  const {context:c}=fixture(); c.browser_compatibility1=()=>{};
+  Object.assign(c.db_ss,{ssconf_basic_name_2:'Lab <East>',ssconf_basic_server_2:'foo&bar',ssconf_basic_node:'2',ss_basic_enable:'1'});
+  const html=c.refresh_html();
+  assert(html.includes('Lab &lt;East&gt;')); assert(html.includes('foo&amp;bar'));
+  assert(/id="td_node_2"[^>]*disabled/.test(html)); assert(/id="apply_ss_node_2"[^>]*value="运行中"/.test(html));
+});
+
+test('Node editor retains a failed draft, rejects duplicate writes, and closes after acknowledgement', () => {
+  const {context:c,E}=fixture(); c.edit_conf_table({id:'dd_node_2'});
+  c.requests.length=0;
+  E('ss_node_table_name').value='Retry HY2';
+  c.edit_ss_node_conf('trojan'); c.edit_ss_node_conf('trojan');
+  assert.equal(c.requests.length,1); assert.equal(E('edit_node').disabled,true);
+  c.requests[0].error(); assert.equal(E('edit_node').disabled,false); assert.notEqual(E('vpnc_settings').style.display,'none');
+  assert.equal(E('ss_node_table_name').value,'Retry HY2'); assert.match(E('ss_node_editor_status').innerHTML,/失败/);
+  c.edit_ss_node_conf('trojan'); c.requests[1].success('ok'); assert.equal(E('vpnc_settings').style.display,'none');
+});
+
+test('Single-node speed tests ignore old scores and wait for their request token', () => {
+  const {context:c,E}=fixture(); c.browser_compatibility1=()=>{};
+  E('ssconf_basic_test_node').value='2'; c.db_ss.ssconf_basic_webtest_2='failed';
+  c.web_test(); c.web_test(); assert.equal(c.requests.length,1);
+  const token=new URLSearchParams(c.requests[0].data).get('ssconf_basic_test_request');
+  c.requests[0].success('ok'); c.requests[1].success("db_ss.ss_runtime_test_done='old'");
+  assert(E('ss_test_start').disabled); c.timers.pop()();
+  c.requests[2].success('db_ss.ss_runtime_test_done='+JSON.stringify(token));
+  assert.equal(E('ss_test_start').disabled,false); assert.match(E('ss_node_test_status').innerHTML,/已结束/);
+});
+
+test('ACL rejects invalid IPv4 before writing and switches fixed port fields to editable', () => {
+  const {context:c,E}=fixture(); E('ss_acl_ip').value='192.168.1.999'; c.addTr();
+  assert.equal(c.requests.length,0); assert(E('ss_acl_ip').focused);
+  c.set_mode_2({id:'ss_acl_mode_2',value:'0'}); assert(E('ss_acl_port_2').readOnly);
+  c.set_mode_2({id:'ss_acl_mode_2',value:'5'}); assert.equal(E('ss_acl_port_2').readOnly,false);
+  c.set_mode_1(); E('ss_acl_mode').value='0'; c.set_mode_1(); assert(E('ss_acl_port').disabled);
+});
+
+test('ACL redraws preserve edits in existing rows and the new-rule controls', () => {
+  const {context:c,E}=fixture();
+  Object.assign(c.db_ss,{ss_acl_ip_3:'192.168.1.3',ss_acl_name_3:'Laptop',ss_acl_mode_3:'2',ss_acl_port_3:'443'});
+  c.refresh_acl_table(); c.requests.pop().success('');
+  E('ss_acl_name_3').value='Work laptop'; E('ss_acl_port_3').value='80,443';
+  E('ss_acl_mode').value='5'; E('ss_acl_ip').value='192.168.1.9';
+  c.refresh_acl_table(); c.requests.pop().success('');
+  assert.equal(E('ss_acl_name_3').value,'Work laptop'); assert.equal(E('ss_acl_port_3').value,'80,443');
+  assert.equal(E('ss_acl_ip').value,'192.168.1.9'); assert.equal(E('ss_acl_mode').value,'5');
+});
+
+test('Editor secrets start masked and are hidden again on protocol switch and close', () => {
+  const {context:c,E}=fixture();
+  for (const id of ['password','v2ray_uuid','hy2_obfs_password','rss_protocol_param'].map(key=>'ss_node_table_'+key)) {
+    const tag=source.match(new RegExp('<input[^>]*id="'+id+'"[^>]*>'))[0];
+    assert.match(tag,/type="password"/); assert(!/onfocus=/i.test(tag));
+    const button=E(id+'_visibility'); button.setAttribute('aria-controls',id);
+    c.setSecretVisibility(button,true); c.trojan_change_off('Hysteria2'); assert.equal(E(id).type,'password');
+    c.setSecretVisibility(button,true); c.cancel_add_rule(); assert.equal(E(id).type,'password');
+  }
+});
+
+test('Immediate stop works with an invalid draft and restores the switch after a failed request', () => {
+  const {context:c, E} = fixture('VLESS');
+  c.push_data = c.actualPushData;
+  c.db_ss.ss_basic_enable = '1';
+  E('ss_basic_enable').checked = false;
+  E('ss_basic_v2ray_json').value = '{';
+  E('ss_basic_ssh_bypass').checked = true;
+  E('ss_basic_ssh_port').value = '022';
+  c.serviceSwitchChanged();
+  assert.equal(c.requests.length, 1);
+  const post = new URLSearchParams(c.requests[0].data);
+  assert.equal(post.get('ss_basic_enable'), '0');
+  assert(!post.has('ss_basic_ssh_port'));
+  assert(E('ss_basic_enable').disabled);
+  c.requests[0].error();
+  assert(E('ss_basic_enable').checked);
+  assert(!E('ss_basic_enable').disabled);
+});
+
+test('Closing diagnostics ignores late responses and returns focus to the launcher', () => {
+  const {context:c, E} = fixture();
+  c.clearTimeout = () => {};
+  E('detail_status').style.display = 'none';
+  c.get_proc_status();
+  assert(E('ss_diag_close').focused);
+  c.requests[0].success();
+  c.close_proc_status();
+  c.requests[1].success('stale XU6J03M6');
+  assert.equal(E('proc_status').value, '');
+  assert(E('ss_diag_open').focused);
+  c.get_proc_status();
+  c.requests[2].success();
+  const token = new URLSearchParams(c.requests[2].data).get('ss_runtime_diag_request');
+  c.requests[3].success('SS_DIAG 10-1\nstale XU6J03M6');
+  assert.equal(E('proc_status').value, '');
+  c.timers.pop()();
+  c.requests[4].success('SS_DIAG ' + token + '\nfresh XU6J03M6');
+  assert.equal(E('proc_status').value.trim(), 'fresh');
+  assert.equal(E('ss_diag_refresh').disabled, false);
 });
 
 console.log(JSON.stringify({ completeSaveRegressions: passed }));

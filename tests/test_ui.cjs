@@ -75,5 +75,6 @@ assert(global.includes('onclick="openssHint(121)"'));
 assert(menu.includes('_caption = "SSH端口跳过";'));
 assert(source.includes('"ss_basic_dns_hijack", "ss_basic_ssh_bypass"'));
 assert(!source.includes('ss_online_action'));assert(!menu.includes('action == 13'));assert(!menu.includes('订阅'));
-assert(source.includes('function add_ss_node_conf'));assert(source.includes('function edit_ss_node_conf'));assert(source.includes('function remove_conf_table'));assert(source.includes('function download_SS_node'));assert(menu.includes('恢复 Shadowsocks 配置'));
+assert(source.includes('function add_ss_node_conf'));assert(source.includes('function edit_ss_node_conf'));assert(source.includes('function remove_conf_table'));assert(source.includes('function download_SS_node'));
+assert(/\b9:\s*"恢复配置"/.test(menu));
 console.log(JSON.stringify({inlineScriptsCompiled:blocks,sshPortCases:14,udpForcedOffSave:'passed',hy2VisibilityAndSubforms:'passed',hy2SiblingRows:hy2Rows.length,sharedColumnTables:7}));

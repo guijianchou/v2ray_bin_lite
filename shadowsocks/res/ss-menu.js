@@ -213,115 +213,58 @@ String.prototype.replaceAll = function(s1, s2) {　　
 	return this.replace(new RegExp(s1, "gm"), s2);
 }
 
-function showSSLoadingBar(seconds) {
-	if (window.scrollTo)
-		window.scrollTo(0, 0);
-
+var ssCommandFocus = null;
+var ssCommandOverflow = "";
+var ssCommandPaused = false;
+function showSSLoadingBar() {
+	var dialog = E("LoadingBar");
+	var titles = {0: "关闭代理", 1: "应用 gfwlist 模式", 2: "应用大陆白名单模式",
+		3: "应用游戏模式", 5: "应用全局模式", 6: "应用回国模式", 8: "更新规则设置",
+		9: "恢复配置", 10: "清空配置", 15: "更新代理核心", 16: "设置定时重启", 17: "设置触发重启"};
+	if (dialog.getAttribute("aria-hidden") != "false") {
+		ssCommandFocus = document.activeElement;
+		ssCommandOverflow = document.documentElement.style.overflow;
+	}
 	disableCheckChangedStatus();
-
-	htmlbodyforIE = document.getElementsByTagName("html"); //this both for IE&FF, use "html" but not "body" because <!DOCTYPE html PUBLIC.......>
-	htmlbodyforIE[0].style.overflow = "hidden"; //hidden the Y-scrollbar for preventing from user scroll it.
-
-	winW_H();
-
-	var blockmarginTop;
-	var blockmarginLeft;
-	if (window.innerWidth)
-		winWidth = window.innerWidth;
-	else if ((document.body) && (document.body.clientWidth))
-		winWidth = document.body.clientWidth;
-
-	if (window.innerHeight)
-		winHeight = window.innerHeight;
-	else if ((document.body) && (document.body.clientHeight))
-		winHeight = document.body.clientHeight;
-
-	if (document.documentElement && document.documentElement.clientHeight && document.documentElement.clientWidth) {
-		winHeight = document.documentElement.clientHeight;
-		winWidth = document.documentElement.clientWidth;
-	}
-
-	if (winWidth > 1050) {
-
-		winPadding = (winWidth - 1050) / 2;
-		winWidth = 1105;
-		blockmarginLeft = (winWidth * 0.3) + winPadding - 150;
-	} else if (winWidth <= 1050) {
-		blockmarginLeft = (winWidth) * 0.3 + document.body.scrollLeft - 160;
-
-	}
-
-	if (winHeight > 660)
-		winHeight = 660;
-
-	blockmarginTop = winHeight * 0.3 - 140
-
-	document.getElementById("loadingBarBlock").style.marginTop = blockmarginTop + "px";
-	document.getElementById("loadingBarBlock").style.marginLeft = blockmarginLeft + "px";
-	document.getElementById("loadingBarBlock").style.width = 770 + "px";
-	document.getElementById("LoadingBar").style.width = winW + "px";
-	document.getElementById("LoadingBar").style.height = winH + "px";
-
-	loadingSeconds = seconds;
-	progress = 100 / loadingSeconds;
-	y = 0;
-	LoadingSSProgress(seconds);
+	document.documentElement.style.overflow = "hidden";
+	dialog.style.visibility = "visible";
+	dialog.setAttribute("aria-hidden", "false");
+	E("loading_block3").textContent = titles[db_ss.ss_basic_action] || "应用配置";
+	E("ss_command_log_info").textContent = "正在等待运行日志…";
+	E("log_content3").value = "";
+	E("ok_button1").value = "关闭";
+	x = -1;
+	ssCommandPaused = false;
+	E("ok_button1").focus();
 }
 
-function LoadingSSProgress(seconds) {
-	action = db_ss["ss_basic_action"];
-	document.getElementById("LoadingBar").style.visibility = "visible";
-	if (action == 0) {
-		document.getElementById("loading_block3").innerHTML = "Shadowsocks 功能关闭中 ..."
-		$("#loading_block2").html("<li><font color='#ffcc00'><a href='https://github.com/guijianchou/v2ray_bin_lite' target='_blank'></font>插件工作有问题？请到<em>GITHUB</em>提交issue...</font></li>");
-	} else if (action == 1) {
-		document.getElementById("loading_block3").innerHTML = "gfwlist模式启用中 ..."
-		$("#loading_block2").html("<li><font color='#ffcc00'>此期间请勿访问屏蔽网址，以免污染DNS进入缓存</font></li><li><font color='#ffcc00'>尝试不同的DNS解析方案，可以达到最佳的效果哦...</font></li><li><font color='#ffcc00'>请等待日志显示完毕，并出现自动关闭按钮！</font></li><li><font color='#ffcc00'>在此期间请不要刷新本页面，不然可能导致问题！</font></li>");
-	} else if (action == 2) {
-		document.getElementById("loading_block3").innerHTML = "大陆白名单模式启用中 ..."
-		$("#loading_block2").html("<li><font color='#ffcc00'>此期间请勿访问屏蔽网址，以免污染DNS进入缓存</font></li><li><font color='#ffcc00'>请等待日志显示完毕，并出现自动关闭按钮！</font></li><li><font color='#ffcc00'>在此期间请不要刷新本页面，不然可能导致问题！</font></li>");
-	} else if (action == 3) {
-		document.getElementById("loading_block3").innerHTML = "游戏模式启用中 ..."
-		$("#loading_block2").html("<li><font color='#ffcc00'>此期间请勿访问屏蔽网址，以免污染DNS进入缓存</font></li><li><font color='#ffcc00'>为确保游戏工作，请确保你的SS账号支持UDP转发...</font></li><font color='#ffcc00'><li>请等待日志显示完毕，并出现自动关闭按钮！</font></li><li><font color='#ffcc00'>在此期间请不要刷新本页面，不然可能导致问题！</font></li>");
-	} else if (action == 5) {
-		document.getElementById("loading_block3").innerHTML = "全局模式启用中 ..."
-		$("#loading_block2").html("<li><font color='#ffcc00'>此期间请勿访问屏蔽网址，以免污染DNS进入缓存</font></li><li><font color='#ffcc00'>此模式非科学上网方式，会影响国内网页速度...</font></li><li><font color='#ffcc00'>注意：全局模式并非VPN，只支持TCP流量转发...</font></li><li><font color='#ffcc00'>请等待日志显示完毕，并出现自动关闭按钮！</font></li><li><font color='#ffcc00'>在此期间请不要刷新本页面，不然可能导致问题！</font></li>");
-	} else if (action == 6) {
-		document.getElementById("loading_block3").innerHTML = "回国模式启用中 ..."
-		$("#loading_block2").html("<li><font color='#ffcc00'>请勿刷新本页面，正在应用配置...</font></li>");
-	} else if (action == 7) {
-		document.getElementById("loading_block3").innerHTML = "Shadowsocks 插件升级 ..."
-		$("#loading_block2").html("<li><font color='#ffcc00'>请勿刷新本页面，等待脚本运行完毕后再刷新！</font></li><li><font color='#ffcc00'>升级服务会自动检测最新版本并下载升级...</font></li>");
-	} else if (action == 8) {
-		document.getElementById("loading_block3").innerHTML = "Shadowsocks 规则更新 ..."
-		$("#loading_block2").html("<li><font color='#ffcc00'>请勿刷新本页面，等待脚本运行完毕后再刷新！</font></li><li><font color='#ffcc00'>正在自动检测github上的更新...</font></li>");
-	} else if (action == 9) {
-		document.getElementById("loading_block3").innerHTML = "恢复 Shadowsocks 配置 ..."
-		$("#loading_block2").html("<li><font color='#ffcc00'>请勿刷新本页面，配置恢复后需要重新提交！</font></li><li><font color='#ffcc00'>恢复配置中...</font></li>");
-	} else if (action == 10) {
-		document.getElementById("loading_block3").innerHTML = "清空 Shadowsocks 配置 ..."
-		$("#loading_block2").html("<li><font color='#ffcc00'>请勿刷新本页面，正在清空 Shadowsocks 配置...</font></li>");
-	} else if (action == 11) {
-		document.getElementById("loading_block3").innerHTML = "插件打包中 ..."
-		$("#loading_block2").html("<li><font color='#ffcc00'>打包时间较长，请稍等...</font></li><li><font color='#ffcc00'>打包的插件可以用于离线安装...</font></li>");
-	} else if (action == 14) {
-		document.getElementById("loading_block3").innerHTML = "socks5代理设置 ..."
-		$("#loading_block2").html("<li><font color='#ffcc00'>请勿刷新本页面，应用中 ...</font></li>");
-	} else if (action == 15) {
-		document.getElementById("loading_block3").innerHTML = "二进制文件更新 ..."
-		$("#loading_block2").html("<li><font color='#ffcc00'>请勿刷新本页面，更新中 ...</font></li>");
-	} else if (action == 16) {
-		document.getElementById("loading_block3").innerHTML = "设置插件重启定时任务 ..."
-		$("#loading_block2").html("<li><font color='#ffcc00'>请勿刷新本页面，应用中 ...</font></li>");
-	} else if (action == 17) {
-		document.getElementById("loading_block3").innerHTML = "设置插件触发重启定时任务 ..."
-		$("#loading_block2").html("<li><font color='#ffcc00'>请勿刷新本页面，应用中 ...</font></li>");
+function ssCommandKeys(event) {
+	var key = event.keyCode;
+	if (key == 27) { event.preventDefault(); hideSSLoadingBar(); }
+	if (key != 9) return;
+	var first = E("log_content3"), last = E("ok_button1");
+	if (event.shiftKey && document.activeElement === first) {
+		event.preventDefault(); last.focus();
+	} else if (!event.shiftKey && document.activeElement === last) {
+		event.preventDefault(); first.focus();
 	}
+}
+
+function pauseCommandCountdown() {
+	ssCommandPaused = true;
+	x = -1;
+	E("ok_button1").value = "关闭";
 }
 
 function hideSSLoadingBar() {
+	var dialog = E("LoadingBar");
+	if (dialog.getAttribute("aria-hidden") == "true") return;
 	x = -1;
-	E("LoadingBar").style.visibility = "hidden";
+	dialog.style.visibility = "hidden";
+	dialog.setAttribute("aria-hidden", "true");
+	document.documentElement.style.overflow = ssCommandOverflow;
+	if (ssCommandFocus && ssCommandFocus.focus) ssCommandFocus.focus();
+	ssCommandFocus = null;
 	checkss = 0;
 	refreshpage();
 }

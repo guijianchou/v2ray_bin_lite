@@ -467,17 +467,25 @@ check_status(){
 	echo
 }
 
-if [ "$ss_basic_enable" == "1" ];then
-	echo "" > /tmp/ss_proc_status.log 2>&1
-	check_status >> /tmp/ss_proc_status.log 2>&1
-else
-	echo 插件尚未启用！> /tmp/ss_proc_status.log 2>&1
-fi
-echo XU6J03M6 >> /tmp/ss_proc_status.log
+report=$(mktemp /tmp/ss_proc_status.XXXXXX) || exit 1
+trap 'rm -f "$report"' EXIT
+{
+	case "$ss_runtime_diag_request" in
+		''|*[!0-9-]*) ;;
+		*) printf 'SS_DIAG %s\n' "$ss_runtime_diag_request" ;;
+	esac
+	if [ "$ss_basic_enable" = "1" ]; then
+		check_status
+	else
+		echo 插件尚未启用！
+	fi
+	echo XU6J03M6
+} > "$report" 2>&1
+mv -f "$report" /tmp/ss_proc_status.log || exit 1
 
 # 这个脚本原本只写日志文件、不打终端 —— 因为它是给网页用的：
 # res/ss_proc_status.htm 通过 <% nvram_dump("ss_proc_status.log","") %> 把文件灌进页面。
 # 但它同时也是文档里推荐的命令行诊断入口，在 ssh 里直接跑会"什么都没输出"，
 # 让人以为脚本坏了。这里在【标准输出是终端】时把结果一并打出来；
 # 网页那条路径走的是文件，不受影响。
-[ -t 1 ] && cat /tmp/ss_proc_status.log
+if [ -t 1 ]; then sed '/^SS_DIAG [0-9-]*$/d' /tmp/ss_proc_status.log; fi

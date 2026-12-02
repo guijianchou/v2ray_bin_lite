@@ -106,7 +106,7 @@ class ProtocolSupport(unittest.TestCase):
 
     def test_socks5_argv_and_unsupported_plugin(self):
         source = (ROOT / "shadowsocks/scripts/ss_socks5.sh").read_text()
-        script = function(source, "start_socks5") + '\nss-local(){ printf "%s\\n" "$@"; }\nstart_socks5\n'
+        script = function(source, "start_socks5") + '\nss-local(){ printf "%s\\n" "$@"; }\nss_wait_core_ready(){ :; }\nstart_socks5\n'
         values = {"ss_local_server": "127.0.0.1", "ss_local_port": "443", "ss_local_proxyport": "1082", "ss_local_password": 'p" & word',
                   "ss_local_method": "aes-128-gcm", "ss_local_v2ray_plugin": "2", "ss_local_v2ray_plugin_opts": "obfs=http;obfs-host=some host", "ss_local_acl": "1", "ss_basic_ss_v2ray_plugin": "0"}
         result = self.shell(script, values)
@@ -115,6 +115,10 @@ class ProtocolSupport(unittest.TestCase):
         self.assertEqual(argv[argv.index("--plugin") + 1], "obfs-local")
         self.assertEqual(argv[argv.index("--plugin-opts") + 1], values["ss_local_v2ray_plugin_opts"])
         self.assertEqual(argv[argv.index("-k") + 1], values["ss_local_password"])
+        self.assertEqual(argv[argv.index("-t") + 1], "600")
+        custom = self.shell(script, values | {"ss_local_timeout": "123"}).stdout.splitlines()
+        self.assertEqual(custom[custom.index("-t") + 1], "123")
+        self.assertNotEqual(self.shell(script, values | {"ss_local_timeout": "0"}).returncode, 0)
         self.assertNotIn("-u", argv)
         self.assertNotEqual(self.shell(script, values | {"ss_local_v2ray_plugin": "1"}).returncode, 0)
 

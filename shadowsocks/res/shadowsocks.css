@@ -18,11 +18,11 @@
 
 :root {
 	/* ---- 结构色：直接沿用固件原值，不改 ---- */
-	--ss-panel:   #4D595D;   /* 面板/标题带（固件 bgcolor） */
-	--ss-head:    #2F3A3E;   /* 分组表头（固件 th） */
+	--ss-panel:   #37464d;
+	--ss-head:    #29373e;
 	--ss-deep:    #1F2D35;   /* 最深层：日志/多行输入底 */
-	--ss-ctl:     #576D73;   /* 控件底（固件 input） */
-	--ss-ctl-hi:  #62797f;   /* 控件悬停 */
+	--ss-ctl:     #435860;
+	--ss-ctl-hi:  #4e646e;
 	--ss-edge:    #6b8fa3;   /* 固件 bordercolor，用作分组头下的定位线 */
 	/* 注：固件的行底色 #475A5F 这里不再需要 —— 行改为透明叠在面板上，
 	   少一层不同底色的堆叠，发丝线才看得清楚。 */
@@ -35,7 +35,7 @@
 
 	--ss-ink:   #ffffff;
 	--ss-ink-2: #dbe3e6;
-	--ss-muted: #a2b2b8;
+	--ss-muted: #c1cfd5;
 
 	/* ---- 强调色：单一，取固件自己的高亮蓝（原本就是当前标签页的颜色）---- */
 	--ss-accent:     #279fd9;
@@ -48,10 +48,10 @@
 	   与强调色分开：蓝只表示"可交互"，语义色只表示"状态"，互不顶替。 */
 	--ss-ok:    #6fc48f;   /* 收并 #1cfe16 #99FF00 #a4f072 #8dbf8b #33CC33 #669900 #a5b56f */
 	--ss-warn:  #e8b849;   /* 收并 #FC0 #FFBC00 #FFCC33 #FFCC00 #ffcc00 #e7bd16 #e2c628 */
-	--ss-crit:  #e8756f;   /* 收并 #FF0000 #FF5733 #F46 */
+	--ss-crit:  #ffa39b;
 	--ss-info:  #6ecfd6;   /* 收并 #00ffe4 #00CCFF #27c9c9 */
 	--ss-key:   #9b9fd8;   /* 收并 #9900CC #CC0066 #f072a5 #3c45f6 #00F（协议名等标识色） */
-	--ss-idle:  #93a3a9;
+	--ss-idle:  #bdcbd1;
 
 	--ss-ok-bg:   rgba(111, 196, 143, .13);
 	--ss-warn-bg: rgba(232, 184, 73, .13);
@@ -1124,15 +1124,20 @@ font[color="#A0A0A0"] { color: var(--ss-muted) !important; }
 	#tablet_2 #ss_dns_china,
 	#tablet_2 #ss_basic_server_resolver,
 	#tablet_2 #ss_basic_udp_sync {
-		max-width: calc(100vw - 144px);
+		max-width: 100%;
 	}
 	#tablet_2 .ss-foreign-dns-controls {
-		max-width: calc(100vw - 144px);
+		max-width: 100%;
 		min-width: 0;
+		flex-direction: column;
+		align-items: stretch;
 		box-sizing: border-box;
 	}
-	#tablet_2 #ss_foreign_dns {
-		flex: 0 1 200px;
+	#tablet_2 #ss_foreign_dns,
+	#tablet_2 .ss-foreign-dns-controls .input_ss_table {
+		flex: none;
+		width: 100% !important;
+		max-width: 100%;
 		min-width: 0;
 	}
 	#tablet_2 #ss_dnsmasq,
@@ -1199,6 +1204,163 @@ font[color="#A0A0A0"] { color: var(--ss-muted) !important; }
 #FormTitle select:disabled { opacity: .65; cursor: not-allowed; }
 .ss-status-layout { flex-wrap: wrap; gap: 6px 14px; }
 
+.ss-page-header, .ss-header-actions, .ss-service-controls, .ss-service-switch,
+.ss-dialog-heading, .ss-dialog-actions, .ss-secret-field {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+.ss-page-header, .ss-dialog-heading, .ss-dialog-actions { justify-content: space-between; }
+.ss-page-header { padding: 8px 0 14px; }
+.ss-page-header h1, .ss-dialog-heading h2 {
+	margin: 0;
+	color: var(--ss-ink);
+	font: 600 24px/1.3 var(--ss-sans);
+}
+.ss-dialog-heading h2 { font-size: 18px; }
+.ss-header-actions a, .ss-status-actions a {
+	display: inline-flex;
+	align-items: center;
+	box-sizing: border-box;
+	text-decoration: none !important;
+}
+#FormTitle .button_gen, #FormTitle button.ss_btn {
+	min-height: 32px;
+	line-height: 1.3;
+	box-sizing: border-box;
+	white-space: normal;
+}
+#FormTitle .ss-header-actions .button_gen { width: auto; margin: 0; }
+#FormTitle #ss_offline_upgrade { width: auto; white-space: nowrap; }
+#FormTitle #ss_basic_udp_sync_hy2_note {
+	background: transparent !important;
+	color: var(--ss-ink-2) !important;
+}
+.ss-visually-hidden {
+	position: absolute !important;
+	width: 1px !important;
+	height: 1px !important;
+	clip: rect(0, 0, 0, 0);
+	clip-path: inset(50%);
+	overflow: hidden;
+}
+.ss-service-controls { gap: 6px 14px; }
+.ss-service-switch { position: relative; min-height: 34px; cursor: pointer; }
+#ss_switch_table .ss-switch-track {
+	display: inline-block;
+	position: relative;
+	width: 34px;
+	height: 18px;
+	box-sizing: border-box;
+	border: 1px solid #93a6af;
+	border-radius: 18px;
+	background: var(--ss-head) !important;
+}
+.ss-switch-track::after {
+	content: "";
+	position: absolute;
+	top: 2px;
+	left: 3px;
+	width: 12px;
+	height: 12px;
+	border-radius: 50%;
+	background: #edf7fc;
+}
+#ss_switch_table input:checked + .ss-switch-track { background: #1573a2 !important; border-color: #86d7ff; }
+.ss-service-switch input:checked + .ss-switch-track::after { left: 17px; }
+#ss_switch_table .ss-switch-text, #ss_switch_table #ss_local_version_label { background: transparent !important; }
+.ss-switch-text::after { content: "关闭"; }
+.ss-service-switch input:checked ~ .ss-switch-text::after { content: "开启"; }
+#ss_switch_table #ss_local_version_label { color: var(--ss-muted) !important; }
+#FormTitle :focus-visible, #vpnc_settings :focus-visible,
+.ss-service-switch input:focus + .ss-switch-track {
+	outline: 2px solid #9adeff !important;
+	outline-offset: 2px;
+}
+#tablets {
+	display: grid;
+	grid-template-columns: repeat(8, minmax(0, 1fr));
+	gap: 3px;
+	margin: 14px 0 8px;
+	padding: 3px;
+	background: var(--ss-head);
+	border-radius: var(--r-md);
+}
+#tablets button {
+	width: 100% !important;
+	min-width: 0;
+	min-height: 34px;
+	margin: 0 !important;
+	padding: 4px 2px !important;
+	border: 1px solid transparent !important;
+	border-radius: var(--r-sm) !important;
+	background: transparent !important;
+	color: var(--ss-muted) !important;
+	box-shadow: none;
+	white-space: nowrap;
+}
+#tablets button:hover { background: var(--ss-ctl) !important; color: #fff !important; }
+#tablets button[aria-selected=true] {
+	background: #1e4d63 !important;
+	border-bottom: 3px solid #83d3ff !important;
+	color: #fff !important;
+	font-weight: 650 !important;
+}
+#ss_basic_save {
+	min-width: 145px;
+	min-height: 38px !important;
+	background: #83d3ff !important;
+	border-color: #83d3ff !important;
+	color: #102e3d !important;
+	font-weight: bold;
+}
+#ss_basic_save:hover { background: #a1e0ff !important; }
+#FormTitle button:disabled { opacity: .6; cursor: not-allowed; }
+#FormTitle button, #FormTitle input[type="button"], #FormTitle a.button_gen,
+#vpnc_settings button, #vpnc_settings input[type="button"] { text-shadow: none !important; }
+#FormTitle #ss_clear_button, #FormTitle .ss-danger {
+	background: transparent !important;
+	color: #ffd0c9 !important;
+	border: 1px solid #c68880 !important;
+	box-shadow: none;
+}
+#FormTitle #ss_clear_button:hover, #FormTitle .ss-danger:hover { background: #674942 !important; }
+#ss_switch_table .ss-switch-text { color: var(--ss-ink) !important; }
+#tablet_1 .ss-settings-table th a.hintstyle > font { color: inherit !important; }
+#FormTitle textarea::placeholder { color: #acbbc3; opacity: 1; }
+#tablet_1 #ssconf_basic_node, #tablet_1 #ss_basic_server { width: 300px !important; min-width: 0 !important; }
+#tablet_1 #ss_basic_port { width: 90px; }
+.ss-secret-field input { flex: 0 1 255px; min-width: 0; margin: 0 !important; }
+#FormTitle .ss-secret-toggle { min-width: 52px; margin: 0; }
+.ss-help-body { padding: 8px 20px; line-height: 1.65; }
+.ss-help-body a { text-decoration: underline; }
+#ss_diag_overlay { position: fixed; inset: 0; background: rgba(8, 18, 24, .67); z-index: 1099; }
+#FormTitle #detail_status {
+	position: fixed;
+	top: 50%;
+	left: 50%;
+	right: auto;
+	z-index: 1100;
+	width: 680px;
+	max-width: calc(100vw - 24px);
+	max-height: calc(100vh - 24px);
+	overflow: auto;
+	margin: 0 !important;
+	padding: 16px;
+	transform: translate(-50%, -50%);
+	background: var(--ss-head) !important;
+}
+#detail_status #proc_status {
+	height: 48vh; min-height: 80px; margin: 12px 0;
+	resize: vertical; font: 13px/1.6 var(--ss-mono);
+}
+#ss_diag_info { color: var(--ss-muted); }
+@media (max-width: 700px) {
+	#tablets { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+	.ss-secret-field input { flex: 1 1 90px; width: 0 !important; }
+}
+
 /* 节点表在自身容器里滚动，表头与数据共享列宽，长名称不会挤走操作按钮。 */
 #ss_node_list_table_td,
 #ss_node_list_table_main,
@@ -1251,6 +1413,37 @@ font[color="#A0A0A0"] { color: var(--ss-muted) !important; }
 #ACL_table #ClientList_Block { left: 8px; }
 #ACL_note { padding: 4px 8px; line-height: 1.8; }
 
+/* Below the 998px firmware shell, navigation follows the form. Wide firmware
+   banners and tab bars retain their own scroll area. */
+@media (max-width: 997px) {
+	body.ss-plugin-page { min-width: 0; margin: 0; }
+	.ss-plugin-page #TopBanner, .ss-plugin-page #footer, .ss-plugin-page #tabMenu {
+		max-width: 100%;
+		overflow-x: auto;
+	}
+	.ss-plugin-page table.content,
+	.ss-plugin-page table.content > tbody,
+	.ss-plugin-page table.content > tbody > tr,
+	.ss-plugin-page table.content > tbody > tr > td,
+	.ss-plugin-page table.content > tbody > tr > td > table,
+	.ss-plugin-page table.content > tbody > tr > td > table > tbody,
+	.ss-plugin-page table.content > tbody > tr > td > table > tbody > tr,
+	.ss-plugin-page table.content > tbody > tr > td > table > tbody > tr > td {
+		display: block;
+		width: 100%;
+		min-width: 0;
+		box-sizing: border-box;
+		float: none;
+	}
+	.ss-plugin-page table.content > tbody > tr { display: flex; flex-direction: column; }
+	.ss-plugin-page table.content > tbody > tr > td[width="202"] { order: 1; overflow-x: auto; }
+	.ss-plugin-page table.content > tbody > tr > td[width="17"],
+	.ss-plugin-page table.content > tbody > tr > td[width="10"] { display: none; }
+	.ss-plugin-page #FormTitle { table-layout: fixed; width: 100%; max-width: 760px; min-width: 0; margin-inline: auto; }
+	#tablet_1 #ssconf_basic_node { max-width: 100% !important; }
+	.ss-status-actions { max-width: 100%; flex-wrap: wrap; }
+}
+
 /* 日志使用完整内容宽度，保留长行的横向滚动，避免右侧旧 37px 留白。 */
 #log_content { outline: none !important; padding: 8px 0; }
 #log_content1 {
@@ -1268,3 +1461,52 @@ font[color="#A0A0A0"] { color: var(--ss-muted) !important; }
 	#FormTitle .ss-settings-table td { padding-left: 8px !important; padding-right: 8px !important; }
 	#tablet_6 #ss_basic_dnsmasq_fastlookup { width: 100%; }
 }
+/* Firmware command output dialog. Keep controls inside the viewport while the log scrolls. */
+#LoadingBar.ss-command-overlay {
+	display: flex;
+	position: fixed;
+	z-index: 10010;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	left: 0;
+	align-items: center;
+	justify-content: center;
+	visibility: hidden;
+	padding: 12px;
+	box-sizing: border-box;
+	background: rgba(0, 0, 0, .74);
+}
+#LoadingBar.ss-command-overlay #loadingBarBlock {
+	display: flex;
+	flex-direction: column;
+	width: 100%;
+	max-width: 720px;
+	max-height: 100%;
+	margin: 0;
+	padding: 16px;
+	box-sizing: border-box;
+	overflow-y: auto;
+	border: 1px solid #66868c;
+	border-radius: 5px;
+	background: #24363c;
+	color: #fff;
+}
+#LoadingBar.ss-command-overlay h2 { margin: 0 0 8px; font-size: 18px; }
+#LoadingBar.ss-command-overlay textarea {
+	box-sizing: border-box;
+	display: block;
+	width: 100%;
+	min-height: 2em;
+	height: 44vh;
+	max-height: 360px;
+	padding: 8px;
+	margin: 8px 0 12px;
+	resize: none;
+	background: #17252b;
+	color: #fff;
+	font: 13px/1.45 Consolas, monospace;
+}
+#LoadingBar.ss-command-overlay #ok_button { text-align: right; }
+#LoadingBar.ss-command-overlay input:focus,
+#LoadingBar.ss-command-overlay textarea:focus { outline: 2px solid #80dbeb; outline-offset: 1px; }

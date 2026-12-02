@@ -386,7 +386,7 @@ class WebtestIsolationTests(unittest.TestCase):
         webtest_src = (ROOT / "shadowsocks/scripts/ss_webtest.sh").read_text()
         with tempfile.TemporaryDirectory() as tmp:
             lock = Path(tmp) / "webtest.lock"
-            # Holding the flock must make an overlapping ss_webtest.sh exit 0 immediately before touching DBus.
+            # A competing request may publish its own busy status, but cannot touch scores or cores.
             patched = webtest_src.replace("/tmp/ss-webtest.lock", str(lock))
             patched = patched.replace("/koolshare/scripts/ss_socket.sh", str(ROOT / "shadowsocks/scripts/ss_socket.sh"))
             patched = patched.replace("source /koolshare/scripts/base.sh", "")
@@ -396,13 +396,20 @@ class WebtestIsolationTests(unittest.TestCase):
             wrapper = f'''
 exec 9>{shlex.quote(str(lock))}
 flock -x 9 || exit 1
-dbus(){{ echo TOUCHED_DBUS >&2; return 99; }}
+dbus(){{
+    case "$1:$2" in
+        get:ssconf_basic_test_request) echo 123-4 ;;
+        set:ss_runtime_test_busy=123-4) echo BUSY ;;
+        *) echo UNEXPECTED_DBUS >&2; return 99 ;;
+    esac
+}}
 export -f dbus
 bash {shlex.quote(str(script_path))}
 '''
             res = subprocess.run(["bash", "-c", wrapper], capture_output=True, text=True, timeout=5)
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertEqual(res.stderr, "")
+            self.assertEqual(res.stdout.strip(), "BUSY")
 
             # Mid-test node mutation must cause ss_webtest_publish to drop the stale score.
             pub_funcs = "\n".join(

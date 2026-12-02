@@ -12,14 +12,26 @@
 source /koolshare/scripts/base.sh
 # One task owns the fixed SOCKS port. Kernel releases this lock even on SIGKILL.
 exec 7>/tmp/ss-webtest.lock
-flock -n 7 || exit 0
+request=$(dbus get ssconf_basic_test_request)
+case "$request" in ''|*[!0-9-]*) request= ;; esac
+if ! flock -n 7; then
+	[ -z "$request" ] || dbus set "ss_runtime_test_busy=$request"
+	exit 0
+fi
+ss_webtest_exit(){
+	local status=$?
+	[ -z "$SS_WEBTEST_DIR" ] || rm -rf "$SS_WEBTEST_DIR"
+	if [ -n "$request" ] && [ "$status" != 0 ]; then dbus set "ss_runtime_test_error=$request"; fi
+}
+SS_WEBTEST_DIR=""
+trap ss_webtest_exit EXIT
+trap 'exit 1' TERM INT HUP
 unset SS_CONFIG_APPLY_RECORD
 ss_hy2_migrate_legacy || exit 1
 ss_config_capture && ss_config_import || exit 1
+[ -z "$request" ] || [ "$request" = "$ssconf_basic_test_request" ] || exit 1
 SS_WEBTEST_DIR=$(mktemp -d /tmp/ss-webtest.XXXXXX) || exit 1
 chmod 700 "$SS_WEBTEST_DIR"
-trap 'rm -rf "$SS_WEBTEST_DIR"' EXIT
-trap 'exit 1' TERM INT HUP
 alias echo_date='echo 【$(TZ=UTC-8 date -R +%Y年%m月%d日\ %X)】:'
 
 case "$ssconf_basic_test_domain" in
@@ -758,3 +770,4 @@ else
 	server_nu=$(ss_config_list ssconf_basic_name_ | cut -d= -f1 | sed 's/^ssconf_basic_name_//' | sort -n)
 	for nu in $server_nu; do start_webtest; done
 fi
+[ -z "$request" ] || dbus set "ss_runtime_test_done=$request"

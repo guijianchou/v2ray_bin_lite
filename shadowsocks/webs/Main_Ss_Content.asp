@@ -3,6 +3,7 @@
 <head>
 <meta http-equiv="X-UA-Compatible" content="IE=Edge"/>
 <meta http-equiv="Content-Type" content="text/html; charset=utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta HTTP-EQUIV="Pragma" CONTENT="no-cache"/>
 <meta HTTP-EQUIV="Expires" CONTENT="-1"/>
 <link rel="shortcut icon" href="images/favicon.png"/>
@@ -14,6 +15,7 @@
 <link rel="stylesheet" type="text/css" href="css/element.css">
 <link rel="stylesheet" type="text/css" href="/device-map/device-map.css">
 <link rel="stylesheet" type="text/css" href="/res/shadowsocks.css">
+<link rel="stylesheet" type="text/css" href="/res/ss-tables.css">
 <link rel="stylesheet" type="text/css" href="/res/layer/theme/default/layer.css">
 <style type="text/css">
 	/* Merlin 静态资源不能统一追加查询参数。关键弹窗布局放在页面内，避免升级后
@@ -64,15 +66,12 @@
 <script type="text/javascript" src="/dbconf?p=ss&v=<% uptime(); %>"></script>
 <script>
 var isMenuopen = 0;
-var _responseLen;
-var noChange = 0;
 var noChange2 = 0;
 var node_global_max = 0;
 var myid;
 var checkss = 0;
 var poped = 0;
 var x = 5;
-var refreshRate;
 
 function mount_node_dialog() {
 	var dialog = E("vpnc_settings");
@@ -137,114 +136,46 @@ function detect(){
 
 function hook_event() {
 	$(window).on('resize', align_fastlookup_control);
-	$("#mode_state").attr("cursor", "pointer");
-	$("#mode_state").click(
-	function() {
-		pop_111();
-	});
-	
-	$("#ss_basic_enable").click(
-	function() {
-		verifyFields();
-		if (!E("ss_basic_enable").checked && db_ss["ss_basic_enable"] == 1) {
-			save();
-		}
-	});
+	$("#ss_basic_enable").click(serviceSwitchChanged);
 }
 
-function pop_111() {
-	require(['/res/layer/layer.js'], function(layer) {
-		layer.open({
-			type: 2,
-			shade: .7,
-			scrollbar: 0,
-			title: '国内外分流信息:ip111.cn',
-			area: ['750px', '480px'],
-			//offset: ['355px', '368px'],
-			fixed: false, //不固定
-			maxmin: true,
-			shadeClose: 1,
-			id: 'LAY_layuipro',
-			btnAlign: 'c',
-			content: ['http://ip111.cn/', 'no'],
-		});
-	});
+function serviceSwitchChanged() {
+	var control = E("ss_basic_enable");
+	if (!control.checked && db_ss.ss_basic_enable == "1") {
+		control.disabled = true;
+		db_ss.ss_basic_action = "0";
+		submit_ss_configuration({ss_basic_enable: "0"});
+		return;
+	}
+	verifyFields();
 }
 
 function pop_help() {
 	require(['/res/layer/layer.js'], function(layer) {
 		layer.open({
-			type: 1,
-			title: false,
-			closeBtn: false,
-			area: '600px;',
-			//offset: ['355px', '443px'],
-			shade: 0.8,
-			shadeClose: 1,
-			scrollbar: false,
-			id: 'LAY_layuipro',
-			btn: ['关闭窗口'],
-			btnAlign: 'c',
-			moveType: 1,
-			content: '<div style="padding: 50px; line-height: 22px; background-color: #393D49; color: #fff; font-weight: 300;">\
-				<b>梅林固件 - Shadowsocks 插件 - ' + db_ss["ss_basic_version_local"] + '</b><br><br>\
-				<color style="color: red;">重要提示:此插件向后维护 xray/trojan/hysteria2 等功能更新，版本更新。</color><br><br>\
-				<a target="_blank" href="https://github.com/guijianchou/v2ray_bin_lite"><u>本插件</u></a>是支持<a target="_blank" href="https://github.com/shadowsocks/shadowsocks-libev"><u>SS（含SS2022）</u></a>、<a target="_blank" href="https://github.com/XTLS/Xray-core"><u>Xray（VMess、VLESS、Trojan、Trojan-Go）</u></a>、<a target="_blank" href="https://github.com/apernet/hysteria/"><u>Hysteria2</u></a> 多协议客户端的科学上网工具；游戏模式（全量UDP加速）仅支持SS协议节点，其它协议可通过「同步UDP与TCP」按需代理QUIC与游戏端口。<br>				本插件仅支持Merlin AM380 2.6.36.4内核的固件，请不要用于其它固件安装。<br>\
-				● 服务器一键搭建脚本：<a style="color:#e7bd16" target="_blank" href="https://github.com/guijianchou/v2ray_bin_lite/wiki"><u> 搭建和优化详细教程</u></a><br>\
-				● 插件安装包下载地址：下载最新版的<a style="color:#e7bd16" target="_blank" href="https://github.com/guijianchou/v2ray_bin_lite/releases"><u> shadowsocks.tar.gz </u></a>安装包, 保存下来的文件名不要有空格<br><br>\
-				我们的征途是星辰大海 ^_^</div>'
+			type: 1, title: "Shadowsocks 帮助", shadeClose: true,
+			area: [Math.min(480, document.documentElement.clientWidth - 32) + 'px'],
+			btn: ['关闭'],
+			content: '<div class="ss-help-body"><p>本插件适用于 Merlin 380。请在节点管理中添加配置，再选择节点并保存应用。</p><p>「同步 UDP 与 TCP」可按节点能力代理 QUIC 或游戏端口。Hysteria2 使用自己的 QUIC 连接，此选项固定为关闭。</p><p><a href="https://github.com/guijianchou/v2ray_bin_lite/wiki" target="_blank" rel="noopener noreferrer">使用文档</a> · <a href="https://github.com/guijianchou/v2ray_bin_lite/releases" target="_blank" rel="noopener noreferrer">下载离线安装包</a></p></div>'
 		});
 	});
 }
 
 function pop_node_add() {
+	if (poped) return;
+	poped = 1;
 	require(['/res/layer/layer.js'], function(layer) {
-		layer.open({
-			type: 0,
-			shade: 0.8,
-			title: '警告',
-			time: 0,
-			//area: ['390px', '330px'],
-			maxmin: true,
-			content: '你尚未添加任何节点信息！<br /> 点击下面按钮添加节点信息！',
-			btn: ['手动添加', '恢复配置'],
-			yes: function() {
-				$("#show_btn1_1").trigger("click");
-				setTimeout("pop_tip()", 600);
-				//layer.closeAll();
-				layer.msg('请选择需要添加的节点类型', {
-					shade: 0.2,
-					time: 20000, //20s后自动关闭
-					area: ['450px'],
-					btn: ['添加SS节点', '添加V2Ray节点', '添加Trojan/Hysteria2/AnyTLS节点'],
-					btnAlign: 'c',
-					btn1: function(index, layero) {
-						setTimeout("Add_profile();", 300);
-						setTimeout("tabclickhandler(0);", 320);
-						layer.closeAll();
-					},
-					btn2: function(index, layero) {
-						setTimeout("Add_profile();", 300);
-						setTimeout("tabclickhandler(3);", 320);
-					},
-					btn3: function(index, layero) {
-						setTimeout("Add_profile();", 300);
-						setTimeout("tabclickhandler(4);", 320);
-					}
-				});
-			},
-			btn2: function() {
-				$("#show_btn6").trigger("click");
-			},
+		layer.confirm("尚未配置节点。可以添加第一个节点，也可以从备份恢复。", {
+			title: "节点设置", btn: ["添加节点", "恢复备份"]
+		}, function(index) {
+			layer.close(index);
+			selectSettingsTab("show_btn1_1");
+			Add_profile();
+		}, function(index) {
+			layer.close(index);
+			selectSettingsTab("show_btn6");
+			E("ss_file").focus();
 		});
-		poped = 1;
-	});
-}
-
-function pop_tip(){
-	layer.tips('以后需要添加节点，可以点击此按钮！', '#add_ss_node', {
-		tips: [1, '#3595CC'],
-		time: 5000
 	});
 }
 
@@ -986,15 +917,10 @@ function save() {
 	for (var i = 0; i < params_check.length; i++) {
 		dbus[params_check[i]] = E(params_check[i]).checked ? '1' : '0';
 	}
-	// data need base64 encode:format a with "."
+	if (!validToolSettings()) return false;
+	// Preserve blank lines, comments and valid dnsmasq directives such as no-resolv.
 	for (var i = 0; i < params_base64_a.length; i++) {
-		if (!E(params_base64_a[i]).value || E(params_base64_a[i]).value.indexOf(".") != -1) {
-			dbus[params_base64_a[i]] = Base64.encode(E(params_base64_a[i]).value);
-		} else {
-			//乱码了或者格式不对！
-			console.log("格式不正确")
-			dbus[params_base64_a[i]] = "";
-		}
+		dbus[params_base64_a[i]] = Base64.encode(E(params_base64_a[i]).value);
 	}
 	// data need base64 encode, format b with plain text
 	for (var i = 0; i < params_base64_b.length; i++) {
@@ -1014,14 +940,12 @@ function save() {
 	dbus["ssconf_basic_password_" + node_sel] = Base64.encode(E("ss_basic_password").value);
 	if (xrayInput) writeXrayForm(dbus, node_sel, xrayInput, true);
 	// collect values in acl table
-	maxid = parseInt($("#ACL_table > tbody > tr:eq(-2) > td:nth-child(2) > input").attr("id").split("_")[3]);
-	if(maxid){
-		for ( var i = 1; i <= maxid; ++i ) {
-			if (E("ss_acl_name_" + i)){
-				dbus["ss_acl_name_" + i] = E("ss_acl_name_" + i).value;
-				dbus["ss_acl_mode_" + i] = E("ss_acl_mode_" + i).value;
-				dbus["ss_acl_port_" + i] = E("ss_acl_port_" + i).value;
-			}
+	var aclRows = getACLConfigs();
+	for (var aclId in aclRows) {
+		if (E("ss_acl_name_" + aclId)) {
+			dbus["ss_acl_name_" + aclId] = E("ss_acl_name_" + aclId).value;
+			dbus["ss_acl_mode_" + aclId] = E("ss_acl_mode_" + aclId).value;
+			dbus["ss_acl_port_" + aclId] = E("ss_acl_port_" + aclId).value;
 		}
 	}
 	// 切换支持的节点类型时清理其它协议和旧 koolgame 标记。
@@ -1097,12 +1021,12 @@ function submit_ss_configuration(post_dbus, savedNode) {
 	post_dbus["current_page"] = "Main_Ss_Content.asp";
 	// 所有校验完成且即将提交时才暂停轮询，拒绝保存不会留下永久 Waiting。
 	checkss = 10001;
-	E("ss_state2").innerHTML = "国外连接 - <span class='ss-chip ss-chip-idle'>Waiting...</span>";
-	E("ss_state3").innerHTML = "国内连接 - <span class='ss-chip ss-chip-idle'>Waiting...</span>";
+	connectionStatus("正在应用");
 	push_data(post_dbus, savedNode);
 }
 
 function push_data(obj, savedNode) {
+	var stoppingFromSwitch = obj.ss_basic_enable === "0" && E("ss_basic_enable").disabled;
 	var submittedMain = savedNode !== undefined && String(savedNode) == E("ssconf_basic_node").value ? captureMainNodeForm() : null;
 	ssWriteAjax({
 		type: "POST",
@@ -1111,13 +1035,20 @@ function push_data(obj, savedNode) {
 		dataType: 'text',
 		data: $.param(obj),
 		error: function() {
+			if (stoppingFromSwitch) {
+				E("ss_basic_enable").disabled = false;
+				E("ss_basic_enable").checked = db_ss.ss_basic_enable == "1";
+			}
+			var wasPaused = checkss >= 10000;
 			checkss = 0;
+			if (wasPaused) setTimeout(get_ss_status_data, 4000);
 			E("ss_state2").innerHTML = "配置保存失败，请重试";
 			E("ss_state3").innerHTML = "配置保存失败，请重试";
 			alert("配置保存失败，请重试。");
 		},
 		success: function(response) {
 			cacheSavedNodeSettings(obj);
+			if (stoppingFromSwitch) E("ss_basic_enable").disabled = false;
 			if (submittedMain && submittedMain.node == E("ssconf_basic_node").value) {
 				mainNodeBaseline = submittedMain;
 				mergeSavedMainNode(savedNode);
@@ -1490,7 +1421,23 @@ function apply_hy2_udp_limit() {
 	showhide("ss_basic_udp_sync_hy2_note", hy2);
 }
 
+function setSecretVisibility(button, reveal) {
+	var input = E(button.getAttribute("aria-controls"));
+	input.type = reveal ? "text" : "password";
+	button.setAttribute("aria-pressed", String(reveal));
+	button.textContent = reveal ? "隐藏" : "显示";
+}
+
+function maskAccountSecrets() {
+	["ss_basic_password", "ss_basic_v2ray_uuid", "ss_basic_rss_protocol_param", "ss_basic_hy2_obfs_password"].forEach(function(id) {
+		var button = E(id + "_visibility");
+		if (button && button.getAttribute("aria-pressed") === "true") setSecretVisibility(button, false);
+	});
+}
+
 function verifyFields(r) {
+	if (r && r.id === "ss_node_table_v2ray_use_json") maskEditorSecrets();
+	if (r && (r.id === "ss_basic_trojan_binary" || r.id === "ss_basic_v2ray_use_json")) maskAccountSecrets();
 	updateXrayCapabilities("ss_basic_");
 	updateXrayCapabilities("ss_node_table_");
 	// some variable
@@ -1862,14 +1809,16 @@ function update_visibility() {
 	showhide("ss_chinadns_user", (f == "2"));
 	showhide("ss_dns2socks_user", (f == "3"));
 	showhide("ss_sstunnel_user", (f == "4"));
-	showhide("ss_chinadns1_user", (f == "5"));
+	showhide("ss_chinadns1_user", (f == "5" || f == "10"));
 	showhide("ss_direct_user", (f == "8"));
 	showhide("ss_basic_tri_reboot_time_note", (g != "0"));
 	showhide("ss_basic_tri_reboot_policy", (g != "0"));
 	if(f == "6"){
-		$("#ss_foreign_dns_note").html('DNS over HTTPS (DoH)，<a href="https://cloudflare-dns.com/zh-Hans/" target="_blank"><em>cloudflare服务</em></a>，拒绝一切污染~');
+		$("#ss_foreign_dns_note").text("通过 Cloudflare 的 HTTPS 接口查询。");
 	}else if(f == "7"){
-		$("#ss_foreign_dns_note").html('v2ray_dns只有启用v2ray节点的时能使用');
+		$("#ss_foreign_dns_note").text("适用于普通 Xray 节点。其他类型将使用 dns2socks。");
+	}else if(f == "4"){
+		$("#ss_foreign_dns_note").text("仅适用于未启用 simple-obfs 的 SS-libev 节点。其他类型将使用 dns2socks。");
 	}else{
 		$("#ss_foreign_dns_note").html('');
 	}
@@ -1941,6 +1890,7 @@ function protocol_change_on(xy){
 
 //非使用中节点改变
 function protocol_change_off(xy){
+	maskEditorSecrets();
 	//alert(3)
 //	if(xy=="vless"){
 //		$("#use_uuid_off").text("用户id（id）")
@@ -1961,6 +1911,7 @@ function protocol_change_off(xy){
 
 //非使用中节点改变
 function trojan_change_off(xy){
+	maskEditorSecrets();
     if (xy == "Trojan-Go") {
         E("ss_node_table_trojan_binary").value = "Trojan-Go";
     } else if (xy == "Hysteria2") {
@@ -1999,6 +1950,7 @@ function reality_change_off(xy){
 }
 
 function ss_node_sel(s) {
+	maskAccountSecrets();
 	if(!s){
 		var node_sel = E("ssconf_basic_node").value;
 		if (node_sel == "0" && hasLegacyHy2Snapshot()) {
@@ -2046,30 +1998,8 @@ function getAllConfigs() {
 		} else {
 			obj["name"] = db_ss[p + "_name_" + field];
 		}
-		if (typeof db_ss[p + "_webtest_" + field] == "undefined") {
-			obj["webtest"] = '';
-		} else if (db_ss[p + "_webtest_" + field] == "failed") {
-			obj["webtest"] = '<font color="#FFCC00">failed</font>';
-		} else if (db_ss[p + "_webtest_" + field] == "timeout") {
-			obj["webtest"] = '<font color="#FF9900">timeout</font>';
-		} else {
-			var wt = db_ss[p + "_webtest_" + field];
+		obj["webtest"] = db_ss[p + "_webtest_" + field] || "";
 
-			if (wt.indexOf("[S]") != -1) {
-				obj["webtest"] = '<font color="#00FFCC">' + wt + '</font>';
-			} else if (wt.indexOf("[A]") != -1) {
-				obj["webtest"] = '<font color="#7CFC00">' + wt + '</font>';
-			} else if (wt.indexOf("[B]") != -1) {
-				obj["webtest"] = '<font color="#FFFF00">' + wt + '</font>';
-			} else if (wt.indexOf("[C]") != -1) {
-				obj["webtest"] = '<font color="#FFA500">' + wt + '</font>';
-			} else if (wt.indexOf("[D]") != -1) {
-				obj["webtest"] = '<font color="#FF6666">' + wt + '</font>';
-			} else {
-				obj["webtest"] = wt;
-			}
-		}
-		
 		if (typeof db_ss[p + "_server_" + field] == "undefined") {
 			if(db_ss[p + "_v2ray_use_json_" + field] ==  "1"){
 				obj["server"] = "v2ray json";
@@ -2129,6 +2059,7 @@ function loadBasicOptions(confs, preserveMain) {
 	var option = $("#ssconf_basic_node");
 	var option2 = $("#ssconf_basic_test_node");
 	var selectedNode = E("ssconf_basic_node").value;
+	var selectedTestNode = E("ssconf_basic_test_node").value;
 
 	option.find('option').remove().end();
 	option2.find('option').remove().end();
@@ -2185,6 +2116,7 @@ function loadBasicOptions(confs, preserveMain) {
 			text: c.name
 		}));
 	}
+	if (selectedTestNode && confs[selectedTestNode] && !is_retired_koolgame_node(selectedTestNode)) option2.val(selectedTestNode);
 	if (preserveMain && (confs[selectedNode] || (selectedNode == "0" && legacySnapshot))) {
 		// 弹窗保存只刷新节点选项，不重载主面板尚未保存的字段。
 		option.val(selectedNode);
@@ -2222,10 +2154,33 @@ function updateSs_node_listView() {
 	});
 }
 
-function Add_profile() { //点击节点页面内添加节点动作
+var savingEditorSession = -1, nodeEditorOpener = "";
+function maskEditorSecrets() {
+	["password", "rss_protocol_param", "v2ray_uuid", "hy2_obfs_password"].forEach(function(field) {
+		var button = E("ss_node_table_" + field + "_visibility");
+		if (button && button.getAttribute("aria-pressed") === "true") setSecretVisibility(button, false);
+	});
+}
+function beginNodeEditor(opener) {
+	maskEditorSecrets();
 	nodeEditorSession++;
+	nodeEditorOpener = opener;
+	setNodeEditorState(false, "");
+}
+function setNodeEditorState(busy, message) {
+	savingEditorSession = busy ? nodeEditorSession : -1;
+	E("ss_node_editor_fields").disabled = busy;
+	E("continue_add_box").disabled = busy;
+	E("add_node").disabled = E("edit_node").disabled = busy;
+	$("#ss_node_editor_status").text(message);
+}
+function nodeSaveError(session) {
+	if (session == nodeEditorSession) setNodeEditorState(false, "保存失败。已保留输入，请重试。");
+}
+
+function Add_profile() { //点击节点页面内添加节点动作
+	beginNodeEditor("add_ss_node");
 	loadHy2NodeForm("", "ss_node_table_");
-	checkTime = 2001; //停止节点页面刷新
 	tabclickhandler(0); //默认显示添加ss节点
 	E("ss_node_table_name").value = "";
 	E("ss_node_table_server").value = "";
@@ -2268,22 +2223,30 @@ function Add_profile() { //点击节点页面内添加节点动作
 	E("ss_node_table_v2ray_protocol").value = "vmess";
 	$("#vpnc_settings").fadeIn(200);
 	$("#use_uuid_off").text("用户id（id）");
-	$("#v2rayTitle").html("添加V2Ray配置");
+	$("#ssTitle").text("Shadowsocks");
+	$("#v2rayTitle").text("Xray");
+	$("#trojanTitle").text("Trojan / HY2 / AnyTLS");
 	$("#ss_node_table_v2ray_mux_enable").prop("checked",false);
 	$("#ss_node_table_allowinsecure").prop("checked",false);
 	$("#ss_node_table_fragment").prop("checked",false);
 	$("#continue_add_box").prop("checked",false);
 	E("ss_node_table_v2ray_mux_concurrency").value = "";
+	E("ss_node_table_name").focus();
 }
 
 function cancel_add_rule() { //点击添加节点面板上的返回
+	maskEditorSecrets();
 	nodeEditorSession++;
 	E("ss_node_table_v2ray_json").value = "";
 	E("vpnc_settings").style.display = "none";
+	var opener = nodeEditorOpener && (E(nodeEditorOpener) || E("add_ss_node"));
+	if (opener) opener.focus();
 }
 
 var save_flag = ""; //type of Saving profile
 function tabclickhandler(_type) {
+	if (savingEditorSession == nodeEditorSession) return false;
+	maskEditorSecrets();
 	if (_type == 2) {
 		alert("koolgame 节点已退役，不能新增或编辑。");
 		return false;
@@ -2553,7 +2516,7 @@ function tabclickhandler(_type) {
 }
 
 function add_ss_node_conf(flag) { //点击添加按钮动作
-	if (!valid_node_editor_type(flag)) return false;
+	if (savingEditorSession == nodeEditorSession || !valid_node_editor_type(flag)) return false;
 	var xrayInput = flag == "v2ray" ? readXrayForm("ss_node_table_") : null;
 	if (flag == "v2ray" && !xrayInput) return false;
 	var hy2_on = flag == "trojan" && E("ss_node_table_trojan_binary").value == "Hysteria2";
@@ -2569,7 +2532,8 @@ function add_ss_node_conf(flag) { //点击添加按钮动作
 	var params5 = ["mode", "name", "server", "port", "naive_protocol", "naive_user"]; //for naive
 	
 	if(!$.trim($('#ss_node_table_name').val())){
-		alert("节点名不能为空！！");
+		$("#ss_node_editor_status").text("请填写节点名。");
+		E("ss_node_table_name").focus();
 		return false;
 	}
 	node_global_max += 1;
@@ -2623,48 +2587,23 @@ function add_ss_node_conf(flag) { //点击添加按钮动作
     }
 	if (hy2_on) writeHy2NodeSettings(ns, node_global_max, "ss_node_table_");
 	else clearHy2NodeSettings(ns, node_global_max);
+	setNodeEditorState(true, "正在保存节点…");
 	ssWriteAjax({
 		url: '/applydb.cgi?p=ssconf_basic',
 		contentType: "application/x-www-form-urlencoded",
 		dataType: 'text',
 		data: $.param(ns),
+		error: function() { nodeSaveError(savedSession); },
 		success: function(response) {
 			cacheSavedNodeSettings(ns);
 			refresh_table();
+			updateSs_node_listView();
 			if (savedSession !== nodeEditorSession) return;
-			//尝试将table拉动到最下方
+			setNodeEditorState(false, "已添加节点。");
+			$("#ss_node_status").text("已添加节点。");
 			E("ss_node_table_server").value = "";
-			if ((E("continue_add_box").checked) == false) { //不选择连续添加的时候，清空其他数据
-				E("ss_node_table_name").value = "";
-				E("ss_node_table_port").value = "";
-				E("ss_node_table_password").value = "";
-				E("ss_node_table_method").value = "none";
-				E("ss_node_table_mode").value = "1";
-				E("ss_node_table_ss_v2ray_plugin").value = "0"
-				E("ss_node_table_ss_v2ray_plugin_opts").value = "";
-				E("ss_node_table_rss_protocol").value = "origin";
-				E("ss_node_table_naive_protocol").value = "https";
-				E("ss_node_table_naive_user").value = "";
-				E("ss_node_table_rss_protocol_param").value = "";
-				E("ss_node_table_rss_obfs").value = "plain";
-				E("ss_node_table_rss_obfs_param").value = "";
-				E("ss_node_table_v2ray_uuid").value = "";
-				E("ss_node_table_v2ray_alterid").value = "";
-				E("ss_node_table_v2ray_protocol").value = "vmess";
-				E("ss_node_table_v2ray_json").value = "";	
-				E("ss_node_table_trojan_binary").value = "Trojan";		
-				E("ss_node_table_trojan_network").value = "0";		
-				E("ss_node_table_trojan_sni").value = "";	
-				E("ss_node_table_v2ray_network_tlshost").value = ""; 
-				E("ss_node_table_v2ray_network_flow").value = "";
-				E("ss_node_table_allowinsecure").value = "0";
-				E("ss_node_table_fragment").value = "0";
-				E("ss_node_table_v2ray_mux_enable").value = "0";
-				E("ss_node_table_fingerprint").value = "";	
-				E("ss_node_table_xray_publicKey").value = "";
-				E("ss_node_table_xray_shortId").value = "";				
-				cancel_add_rule();
-			}
+			if (E("continue_add_box").checked) E("ss_node_table_server").focus();
+			else cancel_add_rule();
 		}
 	});
 }
@@ -2684,136 +2623,66 @@ function refresh_table() {
 	});
 }
 
+function tableText(value) {
+	return String(value == null ? "" : value).replace(/&/g, "&amp;").replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
+function nodeProtocol(node) {
+	if (node.rss_protocol) return "SSR";
+	if (node.naive_protocol) return "Naive";
+	if (node.v2ray_use_json == "1") return "Xray JSON";
+	if (node.v2ray_protocol) return node.v2ray_protocol.toUpperCase();
+	if (node.v2ray_use_json == "0") return "Xray";
+	return node.trojan_binary || "SS";
+}
+
+function confirmRemoveNode(button) {
+	var id = button.id.split("_").pop();
+	var name = db_ss["ssconf_basic_name_" + id] || "节点 " + id;
+	if (confirm("删除节点「" + name + "」？")) remove_conf_table(button);
+}
+
 function refresh_html() {
 	browser_compatibility1();
 	confs = getAllConfigs();
-	var n = 0;
-	for (var i in confs) {
-		n++;
-	} //获取节点的数目
-	var nodeList = E("ss_node_list_table_main");
+	var modes = {"1": ["gfw", "gfwlist 模式"], "2": ["chn", "大陆白名单模式"],
+		"3": ["game", "游戏模式"], "5": ["all", "全局模式"]};
+	var html = "", count = 0;
+	for (var id in confs) {
+		var node = confs[id], retired = is_retired_koolgame_node(id);
+		var running = !retired && id == db_ss.ssconf_basic_node && db_ss.ss_basic_enable == "1";
+		var mode = modes[node.mode];
+		var name = tableText(node.name), server = tableText(node.server || "—");
+		var modeCell = !retired && mode ? '<img src="/res/' + mode[0] + '.png" alt="' + mode[1] + '" title="' + mode[1] + '">' : '—';
+		var score = node.webtest == "failed" ? "失败" : node.webtest == "timeout" ? "超时" : node.webtest || "—";
+		html += '<tr><td>' + modeCell + '</td>';
+		html += '<td id="ss_node_name_' + id + '" title="' + name + '"><span class="ss-node-name">' + name + '</span><small class="ss-node-protocol">' + tableText(retired ? "已退役" : nodeProtocol(node)) + '</small></td>';
+		html += '<td id="ss_node_server_' + id + '" title="' + server + '">' + server + '</td>';
+		html += '<td id="ss_node_port_' + id + '">' + tableText(node.port || "—") + '</td>';
+		html += '<td id="ss_node_webtest_' + id + '">' + (retired ? "不支持" : tableText(score)) + '</td>';
+		var edit = retired ? 'disabled="disabled" title="已退役节点只能删除"' : 'onclick="edit_conf_table(this)" title="编辑节点"';
+		var remove = running ? 'disabled="disabled" title="请先切换节点或关闭代理"' : 'onclick="confirmRemoveNode(this)" title="删除节点"';
+		var apply = 'aria-label="应用 ' + name + '" onclick="apply_this_ss_node(this)" value="应用"';
+		if (retired) apply = 'disabled="disabled" value="已退役"';
+		if (running) apply = 'disabled="disabled" data-state="running" value="运行中"';
+		html += '<td><button id="dd_node_' + id + '" type="button" class="button_gen ss-row-action" aria-label="编辑 ' + name + '" ' + edit + '>编辑</button></td>';
+		html += '<td><button id="td_node_' + id + '" type="button" class="button_gen ss-row-action ss-danger" aria-label="删除 ' + name + '" ' + remove + '>删除</button></td>';
+		html += '<td><input id="apply_ss_node_' + id + '" type="button" class="ss_btn" ' + apply + '></td></tr>';
+		count++;
+	}
+	var list = E("ss_node_list_table_main");
+	list.style.maxHeight = count > 13 ? "520px" : "";
+	list.style.overflow = "auto";
 	E("ss_node_list_table_th").style.display = "none";
 	E("hide_when_folw").style.display = "";
-	nodeList.style.maxHeight = n > 13 ? "520px" : "";
-	nodeList.style.overflow = "auto";
-	var html = '';
-	for (var field in confs) {
-		var c = confs[field];
-		var retired = is_retired_koolgame_node(field);
-		html = html + '<tr style="height:40px">';
-		if (retired) {
-			html += '<td>已退役</td>';
-		} else if (c["mode"] == 1) {
-			html = html + '<td style="width:40px"><img style="margin:-4px -4px -4px -4px;" src="/res/gfw.png"/></td>';
-		} else if (c["mode"] == 2) {
-			html = html + '<td style="width:40px"><img style="margin:-4px -4px -4px -4px;" src="/res/chn.png"/></td>';
-		} else if (c["mode"] == 3) {
-			html = html + '<td style="width:40px"><img style="margin:-4px -4px -4px -4px;" src="/res/game.png"/></td>';
-		} else if (c["mode"] == 5) {
-			html = html + '<td style="width:40px"><img style="margin:-4px -4px -4px -4px;" src="/res/all.png"/></td>';
-		} else {
-			html = html + '<td style="width:40px"></td>';
-		}
-		html = html + '<td style="width:150px;text-align:left;" id="ss_node_name_' + c["node"] + '">' + c["name"] + '</td>';
-		html = html + '<td style="width:120px;text-align:left;" id="ss_node_server_' + c["node"] + '"> ' + c["server"] + '</td>';
-		html = html + '<td id="ss_node_port_' + c["node"] + '" style="width:61px;">' + c["port"] + '</td>';
-		if (retired) {
-			html = html + '<td id="ss_node_webtest_' + c["node"] + '" style="width:86px;color:#FFCC33;text-align:center;">不支持</td>';
-		} else {
-			html = html + '<td id="ss_node_webtest_' + c["node"] + '" style="width:86px;text-align:center;">' + c["webtest"] + '</td>';
-		}
-		html = html + '<td style="width:33px;">'
-		if (retired) {
-			html += '<input id="dd_node_' + c["node"] + '" class="edit_btn" type="button" disabled="disabled" title="koolgame 已退役，只能删除" value="">';
-		} else {
-			html = html + '<input style="margin:-2px 0px -4px -2px;" id="dd_node_' + c["node"] + '" class="edit_btn" type="button" onclick="return edit_conf_table(this);" value="">'
-		}
-		html = html + '</td>';
-		html = html + '<td style="width:33px;">'
-		if (!retired && (c["node"]) == db_ss["ssconf_basic_node"] && db_ss["ss_basic_enable"] =="1") {
-			html = html + '<input style="margin:-2px 0px -4px -2px;" id="td_node_' + c["node"] + '" class="remove_btn" type="button" onclick="remove_running_node(this);" value="">'
-		} else {
-			html = html + '<input style="margin:-2px 0px -4px -2px;" id="td_node_' + c["node"] + '" class="remove_btn" type="button" onclick="return remove_conf_table(this);" value="">'
-		}
-		html = html + '</td>';
-		html = html + '<td style="width:65px;">'
-		if (retired) {
-			html += '<input id="apply_ss_node_' + c["node"] + '" type="button" class="ss_btn" disabled="disabled" title="请选择普通节点" value="已退役">';
-		} else if ((c["node"]) == db_ss["ssconf_basic_node"] && db_ss["ss_basic_enable"] =="1") {
-			if (c["rss_protocol"]) {
-				html = html + '<input id="apply_ss_node_' + c["node"] + '" type="button" class="ss_btn" style="color: #f072a5;width:66px;cursor:pointer;" onclick="apply_Running_node(this);" value="运行中">'
-			} else if (c["naive_protocol"]) {//判断节点为naive
-				html = html + '<input id="apply_ss_node_' + c["node"] + '" type="button" class="ss_btn" style="color: #a4f072;width:66px;cursor:pointer;" onclick="apply_Running_node(this);" value="运行中">'
-			} else if(c["v2ray_protocol"] || c["v2ray_use_json"] == "0" || c["v2ray_use_json"] == "1") { //判断节点为v2ray
-					if(c["v2ray_protocol"] == "vmess") {	//vmess
-						html = html + '<input id="apply_ss_node_' + c["node"] + '" type="button" class="ss_btn" style="color: #9900CC;width:66px;cursor:pointer;" onclick="apply_Running_node(this);" value="运行中">'
-						}else if(c["v2ray_protocol"] == "vless") {	//vless
-						html = html + '<input id="apply_ss_node_' + c["node"] + '" type="button" class="ss_btn" style="color: #3c45f6;width:66px;cursor:pointer;" onclick="apply_Running_node(this);" value="运行中">'
-						} else {
-						html = html + '<input id="apply_ss_node_' + c["node"] + '" type="button" class="ss_btn" style="color: #9900CC;width:66px;cursor:pointer;" onclick="apply_Running_node(this);" value="运行中">'
-						}
-			} else if (c["trojan_binary"]) {  // Trojan 节点
-				if (c["trojan_binary"] == "Trojan") { //trojan
-					html = html + '<input id="apply_ss_node_' + c["node"] + '" type="button" class="ss_btn" style="color: #e2c628;width:66px;cursor:pointer;" onclick="apply_Running_node(this);" value="运行中">'
-				} else if (c["trojan_binary"] == "Trojan-Go") { //trojan go
-					html = html + '<input id="apply_ss_node_' + c["node"] + '" type="button" class="ss_btn" style="color: #FF5733;width:66px;cursor:pointer;" onclick="apply_Running_node(this);" value="运行中">'
-				} else if (c["trojan_binary"] == "Hysteria2") { // Hysteria2
-					html = html + '<input id="apply_ss_node_' + c["node"] + '" type="button" class="ss_btn" style="color: #FFBC00;width:66px;cursor:pointer;" onclick="apply_Running_node(this);" value="运行中">'
-				} else if (c["trojan_binary"] == "AnyTLS") { // AnyTLS
-					html = html + '<input id="apply_ss_node_' + c["node"] + '" type="button" class="ss_btn" style="color: #8dbf8b;width:66px;cursor:pointer;" onclick="apply_Running_node(this);" value="运行中">'
-				}
-			} else { //其余节点为SS
-						html = html + '<input id="apply_ss_node_' + c["node"] + '" type="button" class="ss_btn" style="color: #00CCFF;width:66px;cursor:pointer;" onclick="apply_Running_node(this);" value="运行中">'
-				  }
-		} else {
-			if (c["rss_protocol"]) {
-				html = html + '<input id="apply_ss_node_' + c["node"] + '" type="button" class="ss_btn" style="color: #f072a5;width:66px;cursor:pointer;" onclick="apply_this_ss_node(this);" value="应用">'
-			} else if (c["naive_protocol"]) {//判断节点为naive
-					html = html + '<input id="apply_ss_node_' + c["node"] + '" type="button" class="ss_btn" style="color: #a4f072;width:66px;cursor:pointer;" onclick="apply_this_ss_node(this);" value="应用">'	
-			} else if(c["v2ray_protocol"] || c["v2ray_use_json"] == "0" || c["v2ray_use_json"] == "1") { //判断节点为v2ray
-						if(c["v2ray_protocol"] == "vmess") {	//vmess
-						html = html + '<input id="apply_ss_node_' + c["node"] + '" type="button" class="ss_btn" style="color: #9900CC;width:66px;cursor:pointer;" onclick="apply_this_ss_node(this);" value="应用">'
-						}else if(c["v2ray_protocol"] == "vless")  {	//vless
-						html = html + '<input id="apply_ss_node_' + c["node"] + '" type="button" class="ss_btn" style="color: #3c45f6;width:66px;cursor:pointer;" onclick="apply_this_ss_node(this);" value="应用">'
-						} else {
-						html = html + '<input id="apply_ss_node_' + c["node"] + '" type="button" class="ss_btn" style="color: #9900CC;width:66px;cursor:pointer;" onclick="apply_this_ss_node(this);" value="应用">'
-						}
-			} else if(c["trojan_binary"]){  // Trojan 节点
-					if(c["trojan_binary"] == "Trojan") { //trojan
-						html = html + '<input id="apply_ss_node_' + c["node"] + '" type="button" class="ss_btn" style="color: #e2c628;width:66px;cursor:pointer;" onclick="apply_this_ss_node(this);" value="应用">'
-					} else if(c["trojan_binary"] == "Trojan-Go") { //trojan go
-						html = html + '<input id="apply_ss_node_' + c["node"] + '" type="button" class="ss_btn" style="color: #FF5733;width:66px;cursor:pointer;" onclick="apply_this_ss_node(this);" value="应用">'
-					} else if(c["trojan_binary"] == "Hysteria2") { // Hysteria2
-						html = html + '<input id="apply_ss_node_' + c["node"] + '" type="button" class="ss_btn" style="color: #FFBC00;width:66px;cursor:pointer;" onclick="apply_this_ss_node(this);" value="应用">'
-					} else if(c["trojan_binary"] == "AnyTLS") { // AnyTLS
-						html = html + '<input id="apply_ss_node_' + c["node"] + '" type="button" class="ss_btn" style="color: #8dbf8b;width:66px;cursor:pointer;" onclick="apply_this_ss_node(this);" value="应用">'
-					}
-			} else { // 其余为SS
-						html = html + '<input id="apply_ss_node_' + c["node"] + '" type="button" class="ss_btn" style="color: #00CCFF;width:66px;cursor:pointer;" onclick="apply_this_ss_node(this);" value="应用">'
-					}
-		}
-		html = html + '</td>';
-		html = html + '</tr>';
-	}
-	return html;
-}
-var node_nu;
-
-function apply_Running_node() {
-	alert("这个节点正在运行，你要干嘛？")
-	return false;
-}
-
-function remove_running_node() {
-	alert("这个节点正在运行，无法删除！")
-	return false;
+	return html || '<tr><td class="ss-empty-nodes" colspan="8">暂无节点。点击下方「添加节点」开始配置。</td></tr>';
 }
 
 function apply_this_ss_node(s) { //应用此节点
 	var node_sel = $(s).attr("id").split("_").pop();
 	if (block_retired_koolgame_node(node_sel)) return false;
-	$('.show-btn1').addClass('active');
-	$('.show-btn1_1').removeClass('active');
+	markSettingsTab('show_btn1');
 	cancel_add_rule(); //隐藏节点编辑面板
 	E("tablets").style.display = "";
 	E("tablet_1").style.display = "";
@@ -2866,7 +2735,6 @@ function apply_this_ss_node(s) { //应用此节点
 		option.val(node_sel);
 	}
 
-	checkTime = 2001; //停止节点页面刷新
 	//ss_node_info_return();
 	var node = $(s).attr("id");
 	var nodes = node.split("_");
@@ -2887,7 +2755,7 @@ function remove_conf_table(o) { //删除节点功能
 	var p = "ssconf_basic";
 	id = ids[ids.length - 1];
 	var ns = {};
-	var params = ["name", "server", "server_ip", "mode", "port", "password", "method", "rss_protocol", "naive_protocol", "naive_user", "rss_protocol_param", "rss_obfs", "rss_obfs_param", "ss_v2ray_plugin", "ss_v2ray_plugin_opts", "koolgame_udp", "ping", "webtest", "use_lb", "lbmode", "weight", "group", "v2ray_uuid", "v2ray_alterid", "v2ray_protocol", "v2ray_security", "v2ray_network", "v2ray_headtype_tcp", "v2ray_headtype_kcp","v2ray_serviceName","v2ray_network_path", "v2ray_network_host", "v2ray_network_tlshost","v2ray_network_flow", "v2ray_network_security", "v2ray_mux_concurrency", "v2ray_json", "v2ray_use_json", "v2ray_mux_enable","allowinsecure","fragment", "type","trojan_sni","trojan_binary", "trojan_network","fingerprint","xray_publicKey", "xray_shortId"];
+	var params = ["name", "server", "server_ip", "mode", "port", "password", "method", "rss_protocol", "naive_protocol", "naive_user", "rss_protocol_param", "rss_obfs", "rss_obfs_param", "ss_v2ray_plugin", "ss_v2ray_plugin_opts", "koolgame_udp", "ping", "webtest", "webtest_profile", "use_lb", "lbmode", "weight", "group", "v2ray_uuid", "v2ray_alterid", "v2ray_protocol", "v2ray_security", "v2ray_network", "v2ray_headtype_tcp", "v2ray_headtype_kcp","v2ray_serviceName","v2ray_network_path", "v2ray_network_host", "v2ray_network_tlshost","v2ray_network_flow", "v2ray_network_security", "v2ray_mux_concurrency", "v2ray_json", "v2ray_use_json", "v2ray_mux_enable","allowinsecure","fragment", "type","trojan_sni","trojan_binary", "trojan_network","fingerprint","xray_publicKey", "xray_shortId"];
 	params = params.concat(HY2_NODE_FIELDS);
 	params.push("hy2_migrate_pending");
 	for (var i = 0; i < params.length; i++) {
@@ -2899,11 +2767,13 @@ function remove_conf_table(o) { //删除节点功能
 		dataType: 'text',
 		data: $.param(ns),
 		error: function(xhr) {
-			console.log("error in posting config of table");
+			$("#ss_node_status").text("删除失败，请重试。");
 		},
 		success: function(response) {
 			cacheSavedNodeSettings(ns);
+			$("#ss_node_status").text("已删除节点。");
 			refresh_table();
+			updateSs_node_listView();
 		}
 	});
 }
@@ -2914,18 +2784,13 @@ function edit_conf_table(o) { //编辑节点功能，显示编辑面板
 	var p = "ssconf_basic";
 	id = ids[ids.length - 1];
 	if (block_retired_koolgame_node(id)) return false;
-	nodeEditorSession++;
+	beginNodeEditor($(o).attr("id"));
 	confs = getAllConfigs();
 	var c = confs[id];
-	var params1_base64 = ["password"];
 	var params1_check = ["v2ray_use_json", "v2ray_mux_enable","allowinsecure","fragment"];
 	var params1_input = ["name", "server", "mode", "port", "method", "ss_v2ray_plugin", "ss_v2ray_plugin_opts", "rss_protocol", "rss_protocol_param", "rss_obfs", "rss_obfs_param", "v2ray_uuid", "v2ray_alterid", "v2ray_protocol", "v2ray_security", "v2ray_network", "v2ray_headtype_tcp", "v2ray_headtype_kcp","v2ray_serviceName", "v2ray_network_path", "v2ray_network_host", "v2ray_network_tlshost", "v2ray_network_flow", "v2ray_network_security", "v2ray_mux_concurrency", "trojan_sni", "fingerprint", "naive_protocol", "naive_user","xray_publicKey", "xray_shortId"];
 	E("ss_node_table_v2ray_json").value = c["v2ray_json"] ? do_js_beautify(Base64.decode(c["v2ray_json"])) : "";
-	for (var i = 0; i < params1_base64.length; i++) {
-		if(c[params1_base64[i]]){
-			E("ss_node_table_" + params1_base64[i]).value = Base64.decode(c[params1_base64[i]]);
-		}
-	}
+	E("ss_node_table_password").value = c.password ? Base64.decode(c.password) : "";
 // First reset all checkboxes to unchecked
 for (var i = 0; i < params1_check.length; i++) {
     var checkbox = E("ss_node_table_" + params1_check[i]);
@@ -2989,7 +2854,7 @@ for (var i = 0; i < params1_input.length; i++) {
 	} else if(c["trojan_binary"] == "Trojan" || c["trojan_binary"] == "Hysteria2" || c["trojan_binary"] == "Trojan-Go" || c["trojan_binary"] == "AnyTLS" ) { // Trojan 节点
                 $("#vpnc_settings").fadeIn(200);
                 E("trojanTitle").style.display = "";
-                $("#trojanTitle").html("编辑Trojan账号");
+                $("#trojanTitle").text("编辑 " + c.trojan_binary + " 节点");
                 tabclickhandler(4);
 	} else  { //判断节点为SS 
 				$("#vpnc_settings").fadeIn(200);
@@ -3000,10 +2865,11 @@ for (var i = 0; i < params1_input.length; i++) {
 
 	myid = id;
 	loadHy2NodeForm(id, "ss_node_table_");
+	E("ss_node_table_name").focus();
 }
 
 function edit_ss_node_conf(flag) { //编辑节点功能，数据重写
-	if (block_retired_koolgame_node(myid) || !valid_node_editor_type(flag)) return false;
+	if (savingEditorSession == nodeEditorSession || block_retired_koolgame_node(myid) || !valid_node_editor_type(flag)) return false;
 	var editedNode = String(myid);
 	var xrayInput = flag == "v2ray" ? readXrayForm("ss_node_table_") : null;
 	if (flag == "v2ray" && !xrayInput) return false;
@@ -3060,170 +2926,208 @@ function edit_ss_node_conf(flag) { //编辑节点功能，数据重写
 	} 
 	if (hy2_on) writeHy2NodeSettings(ns, myid, "ss_node_table_");
 	else clearHy2NodeSettings(ns, myid);
+	setNodeEditorState(true, "正在保存节点…");
 	ssWriteAjax({
 		url: '/applydb.cgi?p=ssconf_basic',
 		contentType: "application/x-www-form-urlencoded",
 		dataType: 'text',
 		data: $.param(ns),
-		error: function(xhr) {
-			console.log("error in posting config of table");
-		},
+		error: function() { nodeSaveError(savedSession); },
 		success: function(response) {
 			cacheSavedNodeSettings(ns);
 			mergeSavedMainNode(editedNode);
 			refresh_table();
 			updateSs_node_listView();
 			if (savedSession !== nodeEditorSession) return;
-			E("ss_node_table_name").value = "";
-			E("ss_node_table_port").value = "";
-			E("ss_node_table_server").value = "";
-			E("ss_node_table_password").value = "";
-			E("ss_node_table_method").value = "none";
-			E("ss_node_table_mode").value = "1";
-			E("ss_node_table_ss_v2ray_plugin").value = "0"
-			E("ss_node_table_ss_v2ray_plugin_opts").value = "";
-			E("ss_node_table_rss_protocol").value = "origin";
-			E("ss_node_table_naive_protocol").value = "https";
-			E("ss_node_table_naive_user").value = "";
-			E("ss_node_table_rss_protocol_param").value = "";
-			E("ss_node_table_rss_obfs").value = "plain";
-			E("ss_node_table_rss_obfs_param").value = "";
-			E("ss_node_table_v2ray_uuid").value = "";
-			E("ss_node_table_v2ray_alterid").value = "";
-			E("ss_node_table_v2ray_protocol").value = "vmess";
-			E("ss_node_table_v2ray_json").value = "";
-			E("ss_node_table_trojan_binary").value = "Trojan";		
-			E("ss_node_table_trojan_network").value = "0";	
-			E("ss_node_table_trojan_sni").value = "";
-			E("ss_node_table_fingerprint").value = "";
-			E("ss_node_table_v2ray_network_tlshost").value = "";
-			E("ss_node_table_v2ray_network_flow").value = "";				
-			E("ss_node_table_allowinsecure").value = "0";
-			E("ss_node_table_fragment").value = "0";
-			E("ss_node_table_v2ray_mux_enable").value = "0";
-			E("ss_node_table_xray_publicKey").value = "";
-			E("ss_node_table_xray_shortId").value = "";		
+			setNodeEditorState(false, "");
+			$("#ss_node_status").text("已保存节点。");
+			cancel_add_rule();
 		}
 	});
-	$("#vpnc_settings").fadeOut(200);
 }
 
+
+function validRestartHours() {
+	if (E("ss_reboot_check").value != "5") return true;
+	var field = E("ss_basic_custom");
+	if (/^(?:[0-9]|1[0-9]|2[0-3])(?:,(?:[0-9]|1[0-9]|2[0-3]))*$/.test(field.value)) return true;
+	alert("自定义重启时间请填写 0 至 23 的小时，用英文逗号分隔，例如 0,8,20。");
+	field.focus();
+	return false;
+}
+
+function validToolSettings() {
+	var lists = [["ss_wan_white_ip", "IP/CIDR 白名单"], ["ss_wan_black_ip", "IP/CIDR 黑名单"],
+		["ss_wan_white_domain", "域名白名单"], ["ss_wan_black_domain", "域名黑名单"]];
+	for (var i = 0; i < lists.length; i++) {
+		var field = E(lists[i][0]), lines = field.value.split(/\r?\n/);
+		for (var n = 0; n < lines.length; n++) {
+			var value = $.trim(lines[n]);
+			if (!value || value.charAt(0) == "#") continue;
+			var ok = true;
+			if (i < 2) {
+				// The firmware reads whitespace-separated IPv4 networks.
+				var entries = value.split(/\s+/);
+				for (var j = 0; j < entries.length; j++) {
+					var ip = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/(\d{1,2}))?$/.exec(entries[j]);
+					if (!ip || +ip[1] > 255 || +ip[2] > 255 || +ip[3] > 255 || +ip[4] > 255 || +ip[5] > 32) { ok = false; break; }
+				}
+			} else {
+				value = $.trim(value.split("#")[0]).replace(/\.$/, "");
+				ok = value.length <= 253 && value.indexOf(".") != -1 && !/^[0-9.]+$/.test(value) &&
+					/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(value);
+			}
+			if (!ok) { alert(lists[i][1] + "第 " + (n + 1) + " 行格式有误，请修改后再保存。"); field.focus(); return false; }
+		}
+	}
+	return validRestartHours();
+}
 
 function download_SS_node() {
 	location.href = 'ss_conf_backup.txt';
 }
 
+var ssToolBusy = {}, ssUploadWaiting = false, ssUploadTimer;
+function toolNotice(id, message) {
+	var el = E(id);
+	el.textContent = message;
+	el.style.display = "";
+}
+
+function submitToolAction(group, status, buttons, action, data) {
+	if (ssToolBusy[group]) return;
+	ssToolBusy[group] = true;
+	function pending(value) {
+		for (var i = 0; i < buttons.length; i++) E(buttons[i]).disabled = value;
+	}
+	pending(true);
+	toolNotice(status, "正在提交…");
+	ssWriteAjax({
+		type: "POST", url: "/applydb.cgi?p=ss", dataType: "text",
+		success: function() {
+			cacheSavedNodeSettings(data);
+			db_ss.ss_basic_action = action;
+			toolNotice(status, "请求已提交，请查看运行日志。");
+			showSSLoadingBar();
+			setTimeout(get_realtime_log, 500);
+		},
+		error: function() { toolNotice(status, "请求未获确认，请检查连接和运行日志。"); },
+		complete: function() { delete ssToolBusy[group]; pending(false); }
+	}, function(options) { options.data = $.param(configurationDelta(data)); });
+}
+
 function upload_ss_backup() {
-	if (E('ss_file').value == "") return false;
-	global_ss_node_refresh = false;
-	E('ss_file_info').style.display = "none";
-	E('loadingicon').style.display = "block";
-	document.form.enctype = "multipart/form-data";
-	document.form.encoding = "multipart/form-data";
-	document.form.action = "/ssupload.cgi?a=/tmp/ss_conf_backup.txt";
-	document.form.submit();
+	if (ssUploadWaiting || ssToolBusy.backup) return false;
+	var file = E("ss_file");
+	if (!file.value || (file.files && file.files.length && file.files[0].size === 0)) {
+		toolNotice("ss_file_info", "请选择非空的配置备份文件。"); file.focus(); return false;
+	}
+	if (!window.confirm("恢复备份将停止插件，并替换当前节点和设置。继续恢复？")) return false;
+	ssUploadWaiting = true;
+	E("ss_restore_button").disabled = E("ss_clear_button").disabled = true;
+	E("loadingicon").style.display = "";
+	toolNotice("ss_file_info", "正在上传备份…");
+	ssUploadTimer = setTimeout(function() {
+		if (!ssUploadWaiting) return;
+		ssUploadWaiting = false;
+		E("loadingicon").style.display = "none";
+		toolNotice("ss_file_info", "上传结果未知，请刷新页面后重试。");
+	}, 60000);
+	try { E("ss_backup_upload").submit(); } catch (err) { upload_ok(0); }
+	return false;
 }
 
 
 function upload_ok(isok) {
-	var info = E('ss_file_info');
-	if (isok == 1) {
-		info.innerHTML = "上传完成";
-		setTimeout("restore_ss_conf();", 1200);
-	} else {
-		info.innerHTML = "上传失败";
-	}
-	info.style.display = "block";
-	E('loadingicon').style.display = "none";
+	if (!ssUploadWaiting) return;
+	ssUploadWaiting = false;
+	clearTimeout(ssUploadTimer);
+	E("loadingicon").style.display = "none";
+	E("ss_restore_button").disabled = E("ss_clear_button").disabled = false;
+	if (isok == 1) restore_ss_conf();
+	else toolNotice("ss_file_info", "上传失败，请重新选择备份文件。");
 }
 
 function restore_ss_conf() {
-	checkTime = 2001; //停止可能在进行的刷新
-	db_ss["ss_basic_action"] = "9";
 	var dbus = {};
 	dbus["SystemCmd"] = "ss_conf_restore.sh";
 	dbus["action_mode"] = " Refresh ";
 	dbus["current_page"] = "Main_Ss_Content.asp";
-	push_data(dbus);
+	submitToolAction("backup", "ss_file_info", ["ss_clear_button", "ss_restore_button"], "9", dbus);
 }
 
 function remove_SS_node() {
-	checkTime = 2001; //停止可能在进行的刷新
-	db_ss["ss_basic_action"] = "10";
+	if (ssToolBusy.backup || ssUploadWaiting || !window.confirm("清空配置会删除全部节点和插件设置，并关闭代理。继续清空？")) return;
 	var dbus = {};
 	dbus["SystemCmd"] = "ss_conf_remove.sh";
 	dbus["action_mode"] = " Refresh ";
 	dbus["current_page"] = "Main_Ss_Content.asp";
-	push_data(dbus);
+	submitToolAction("backup", "ss_clear_info", ["ss_clear_button", "ss_restore_button"], "10", dbus);
 }
 
-function web_test() {
-	checkTime = 2001; //停止可能在进行的刷新
-	var dbus = {};
-	dbus["SystemCmd"] = "ss_webtest.sh";
-	dbus["action_mode"] = " Refresh ";
-	dbus["current_page"] = "Main_Ss_Content.asp";
-	dbus["ssconf_basic_test_node"] = E("ssconf_basic_test_node").value;
-	dbus["ssconf_basic_test_domain"] = E("ssconf_basic_test_domain").value;
-	$.ajax({
-		type: "POST",
-		url: '/applydb.cgi?p=ss',
-		contentType: "application/x-www-form-urlencoded",
-		dataType: 'text',
-		data: $.param(dbus),
-		success: function(response) {
-			checkTime = 0;
-			refresh_ss_node_list_webtest();
-			alert("请等待片刻，测试结果将自动显示在对应节点列表!");
-		}
-	});
+var activeWebtest = null;
+function nodeTestState(job, message) {
+	activeWebtest = job;
+	E("ss_test_start").disabled = E("ss_test_clear").disabled = !!job;
+	$("#ss_node_test_status").text(message);
 }
 
-function remove_test() {
-	checkTime = 2001; //停止可能在进行的刷新
-	var dbus = {};
-	dbus["SystemCmd"] = "ss_webtest_remove.sh";
-	dbus["action_mode"] = " Refresh ";
-	dbus["current_page"] = "Main_Ss_Content.asp";
-	$.ajax({
-		type: "POST",
-		url: '/applydb.cgi?p=ss',
-		contentType: "application/x-www-form-urlencoded",
-		dataType: 'text',
-		data: $.param(dbus),
-		success: function(response) {
-			alert("请等待片刻，如果结果未清空，请手动刷新页面!");
-			setTimeout("refresh_table()", 1000);
-		}
-	});
-}
-
-var checkTime = 0;
-
-function refresh_ss_node_list_webtest() {
-	if (checkTime < 200) {
-		checkTime++;
-		refresh_table();
-		setTimeout("refresh_ss_node_list_webtest()", 3000);
+function pollNodeTest(job) {
+	if (activeWebtest !== job) return;
+	if (new Date().getTime() >= job.deadline) {
+		nodeTestState(null, "等待路由器结果超时，可刷新节点列表查看。");
+		return;
 	}
-	if (checkTime > 2) {
-		confs = getAllConfigs();
-		var n = 0;
-		for (var i in confs) {
-			n++;
-		}
-		var webtest_flag = 0;
-		for (var field in confs) {
-			var c = confs[field].webtest;
-			if (c != "") {
-				webtest_flag++;
+	function next() { setTimeout(function() { pollNodeTest(job); }, 3000); }
+	var epoch = ssWriteEpoch;
+	$.ajax({
+		url: '/dbconf?p=ss', dataType: 'html', cache: false, timeout: 10000,
+		error: next,
+		success: function(response) {
+			if (activeWebtest !== job) return;
+			if (epoch !== ssWriteEpoch || ssWriteBusy) { next(); return; }
+			$.globalEval(response);
+			if (db_ss.ss_runtime_test_busy == job.id) {
+				nodeTestState(null, "路由器正在处理另一项测速操作，请稍后重试。");
+				return;
 			}
+			if (db_ss.ss_runtime_test_error == job.id) {
+				nodeTestState(null, "路由器执行失败，请重试。");
+				return;
+			}
+			$("#ss_node_list_table_main").find("tr:gt(0)").remove();
+			$("#ss_node_list_table_main tr:last").after(refresh_html());
+			if (db_ss.ss_runtime_test_done == job.id) nodeTestState(null, job.clear ? "已清空测速结果。" : "本轮测试已结束。");
+			else next();
 		}
-		if (webtest_flag == n) {
-			checkTime = 2001;
-		}
-	}
+	});
 }
+
+function submitNodeTest(clear) {
+	if (activeWebtest) return;
+	var nodes = getAllConfigs(), target = E("ssconf_basic_test_node").value, count = 0;
+	for (var id in nodes) if ((target == "0" || target == id) && !is_retired_koolgame_node(id)) count++;
+	if (!clear && !count) { nodeTestState(null, "请先添加可测速的节点。"); return; }
+	if (clear && !confirm("清空全部节点的测速结果？")) return;
+	var now = new Date().getTime();
+	var job = {id: String(now) + "-" + Math.floor(Math.random() * 1000000), clear: clear,
+		deadline: now + (clear ? 60000 : 60000 + count * 45000)};
+	var fields = {SystemCmd: clear ? "ss_webtest_remove.sh" : "ss_webtest.sh", action_mode: " Refresh ",
+		current_page: "Main_Ss_Content.asp", ssconf_basic_test_request: job.id};
+	if (!clear) {
+		fields.ssconf_basic_test_node = target;
+		fields.ssconf_basic_test_domain = E("ssconf_basic_test_domain").value;
+	}
+	nodeTestState(job, clear ? "正在清空结果…" : "正在测试所选节点…");
+	$.ajax({
+		type: "POST", url: '/applydb.cgi?p=ss', contentType: "application/x-www-form-urlencoded",
+		dataType: "text", data: $.param(fields), timeout: Math.max(30000, job.deadline - now),
+		success: function() { pollNodeTest(job); },
+		error: function() { nodeTestState(null, "提交失败，请重试。"); }
+	});
+}
+function web_test() { submitNodeTest(false); }
+function remove_test() { submitNodeTest(true); }
 
 function updatelist(action) {
 	db_ss["ss_basic_action"] = "8";
@@ -3237,7 +3141,7 @@ function updatelist(action) {
 	dbus["ss_basic_gfwlist_update"] = E("ss_basic_gfwlist_update").checked ? '1' : '0';
 	dbus["ss_basic_chnroute_update"] = E("ss_basic_chnroute_update").checked ? '1' : '0';
 	dbus["ss_basic_cdn_update"] = E("ss_basic_cdn_update").checked ? '1' : '0';
-	push_data(dbus);
+	submitToolAction("rules", "ss_rules_info", ["ss_rules_save", "ss_rules_update"], "8", dbus);
 }
 
 function version_show() {
@@ -3245,237 +3149,118 @@ function version_show() {
 	if (label) label.textContent = "当前版本：" + (db_ss["ss_basic_version_local"] || "未知");
 }
 
-function get_ss_status_data() {
-	if (checkss < 10000) {
-		checkss++;
-		$.ajax({
-			type: "get",
-			url: "/dbconf?p=ss_basic_enable",
-			dataType: "script",
-			success: function() {
-				if (db_ss_basic_enable['ss_basic_enable'] == "1") {
-					$.ajax({
-						url: '/ss_status',
-						dataType: "html",
-						success: function(response) {
-							console.log(response)
-							var arr = JSON.parse(response);
-							if (arr[0] == "" || arr[1] == "") {
-								E("ss_state2").innerHTML = "国外连接 - <span class='ss-chip ss-chip-idle'>Waiting for first refresh...</span>";
-								E("ss_state3").innerHTML = "国内连接 - <span class='ss-chip ss-chip-idle'>Waiting for first refresh...</span>";
-							} else {
-								E("ss_state2").innerHTML = arr[0];
-								E("ss_state3").innerHTML = arr[1];
-							}
-						}
-					});
-				} else {
-					E("ss_state2").innerHTML = "国外连接 - <span class='ss-chip ss-chip-idle'>Waiting...</span>";
-					E("ss_state3").innerHTML = "国内连接 - <span class='ss-chip ss-chip-idle'>Waiting...</span>";
-				}
-				// UDP 那行跟着状态栏一起活着：cru/udp.sh 每5分钟重算一次，这里每约第4轮
-				// （20~30秒）取一次就够，不必每轮都拉。
-				if ((++udp_poll_tick % 4) == 1) refresh_udp_runtime();
-				refreshRate = Math.floor(Math.random() * 4000) + 4000;
-				setTimeout("get_ss_status_data();", refreshRate);
-			}
+function connectionStatus(text) {
+	E("ss_state2").innerHTML = "国外连接 · <span class='ss-chip ss-chip-idle'>" + text + "</span>";
+	E("ss_state3").innerHTML = "国内连接 · <span class='ss-chip ss-chip-idle'>" + text + "</span>";
+}
 
-		});
-	}else{
-		E("ss_state2").innerHTML = "国外连接 - <span class='ss-chip ss-chip-idle'>Waiting...</span>";
-		E("ss_state3").innerHTML = "国内连接 - <span class='ss-chip ss-chip-idle'>Waiting...</span>";
+function get_ss_status_data() {
+	if (checkss >= 10000) return;
+	function next() {
+		if (checkss >= 10000) return;
+		if ((++udp_poll_tick % 4) === 1) refresh_udp_runtime();
+		setTimeout(get_ss_status_data, 4000 + Math.floor(Math.random() * 4000));
+	}
+	function failed() {
+		if (checkss < 10000) connectionStatus("读取失败，稍后重试");
+	}
+	$.ajax({ url: "/dbconf?p=ss_basic_enable", dataType: "script", cache: false, timeout: 6000,
+		error: function() { failed(); next(); },
+		success: function() {
+			if (checkss >= 10000) return;
+			if (db_ss_basic_enable.ss_basic_enable !== "1") {
+				connectionStatus("代理已关闭");
+				next();
+				return;
+			}
+			$.ajax({ url: "/ss_status", dataType: "json", timeout: 6000, cache: false,
+				success: function(lines) {
+					if (checkss >= 10000) return;
+					if (!lines || !lines[0] || !lines[1]) connectionStatus("等待首次检测");
+					else {
+						E("ss_state2").innerHTML = lines[0];
+						E("ss_state3").innerHTML = lines[1];
+					}
+				}, error: failed, complete: next });
+		}
+	});
+}
+
+var settingsPanels = {
+	show_btn1: "tablet_1", show_btn1_1: "ss_node_list_table_td", show_btn2: "tablet_2",
+	show_btn3: "tablet_3", show_btn4: "tablet_4", show_btn5: "tablet_5", show_btn6: "tablet_6", show_btn7: "tablet_7"
+};
+
+function markSettingsTab(id) {
+	Object.keys(settingsPanels).forEach(function(key) {
+		var tab = E(key), selected = key === id;
+		$(tab)[selected ? "addClass" : "removeClass"]("active");
+		tab.setAttribute("aria-selected", selected ? "true" : "false");
+		tab.tabIndex = selected ? 0 : -1;
+	});
+}
+
+function selectSettingsTab(id) {
+	if (!settingsPanels[id]) return;
+	markSettingsTab(id);
+	Object.keys(settingsPanels).forEach(function(key) {
+		E(settingsPanels[key]).style.display = key === id ? "" : "none";
+	});
+	var nodes = id === "show_btn1_1";
+	E("apply_button").style.display = nodes || id === "show_btn4" || id === "show_btn7" ? "none" : "";
+	if (nodes) {
+		E("ss_node_list_table_btn").style.display = "";
+		refresh_table();
+		return;
+	}
+	ss_node_info_return();
+	switch (id) {
+	case "show_btn1":
+		verifyFields();
+		break;
+	case "show_btn3":
+		var showBlacklist = E("ss_basic_mode").value !== "5";
+		showhide("ss_wan_black_ip_tr", showBlacklist);
+		showhide("ss_wan_black_domain_tr", showBlacklist);
+		break;
+	case "show_btn5":
+		showDropdownClientList('setClientIP', 'ip', 'all', 'ClientList_Block', 'pull_arrow', 'online');
+		refresh_acl_table();
+		update_visibility();
+		break;
+	case "show_btn6":
+		update_visibility();
+		align_fastlookup_control();
+		break;
+	case "show_btn7":
+		E("log_content").style.display = "";
+		get_log();
+		break;
+	default:
+		update_visibility();
 	}
 }
 
-
 function toggle_func() {
-	var ssmode = E("ss_basic_mode").value;
-	$('.show-btn1').addClass('active');
-	$(".show-btn1").click(
-		function() {
-			$('.show-btn1').addClass('active');
-			$('.show-btn1_1').removeClass('active');
-			$('.show-btn2').removeClass('active');
-			$('.show-btn3').removeClass('active');
-			$('.show-btn4').removeClass('active');
-			$('.show-btn5').removeClass('active');
-			$('.show-btn6').removeClass('active');
-			$('.show-btn7').removeClass('active');
-			E("tablet_1").style.display = "";
-			E("tablet_2").style.display = "none";
-			E("tablet_3").style.display = "none";
-			E("tablet_4").style.display = "none";
-			E("tablet_5").style.display = "none";
-			E("tablet_6").style.display = "none";
-			E("tablet_7").style.display = "none";
-			E("apply_button").style.display = "";
-			verifyFields();
-			ss_node_info_return();
-		});
-	$(".show-btn1_1").click(
-		function() {
-			$('.show-btn1').removeClass('active');
-			$('.show-btn1_1').addClass('active');
-			$('.show-btn2').removeClass('active');
-			$('.show-btn3').removeClass('active');
-			$('.show-btn4').removeClass('active');
-			$('.show-btn5').removeClass('active');
-			$('.show-btn6').removeClass('active');
-			$('.show-btn7').removeClass('active');
-			E("tablet_1").style.display = "none";
-			E("tablet_2").style.display = "none";
-			E("tablet_3").style.display = "none";
-			E("tablet_4").style.display = "none";
-			E("tablet_5").style.display = "none";
-			E("tablet_6").style.display = "none";
-			E("tablet_7").style.display = "none";
-			E("apply_button").style.display = "none";
-			E("ss_node_list_table_td").style.display = "";
-			E("ss_node_list_table_btn").style.display = "";
-			refresh_table();
-		});
-	$(".show-btn2").click(
-		//dns pannel
-		function() {
-			$('.show-btn1').removeClass('active');
-			$('.show-btn1_1').removeClass('active');
-			$('.show-btn2').addClass('active');
-			$('.show-btn3').removeClass('active');
-			$('.show-btn4').removeClass('active');
-			$('.show-btn5').removeClass('active');
-			$('.show-btn6').removeClass('active');
-			$('.show-btn7').removeClass('active');
-			E("tablet_1").style.display = "none";
-			E("tablet_2").style.display = "";
-			E("tablet_3").style.display = "none";
-			E("tablet_4").style.display = "none";
-			E("tablet_5").style.display = "none";
-			E("tablet_6").style.display = "none";
-			E("tablet_7").style.display = "none";
-			E("apply_button").style.display = "";
-			update_visibility();
-			ss_node_info_return();
-		});
-	$(".show-btn3").click(
-		// black_white list panel
-		function() {
-			$('.show-btn1').removeClass('active');
-			$('.show-btn1_1').removeClass('active');
-			$('.show-btn2').removeClass('active');
-			$('.show-btn3').addClass('active');
-			$('.show-btn4').removeClass('active');
-			$('.show-btn5').removeClass('active');
-			$('.show-btn6').removeClass('active');
-			$('.show-btn7').removeClass('active');
-			E("tablet_1").style.display = "none";
-			E("tablet_2").style.display = "none";
-			E("tablet_3").style.display = "";
-			E("tablet_4").style.display = "none";
-			E("tablet_5").style.display = "none";
-			E("tablet_6").style.display = "none";
-			E("tablet_7").style.display = "none";
-			showhide("ss_wan_black_ip_tr", (ssmode != "5"));
-			showhide("ss_wan_black_domain_tr", (ssmode != "5"));
-			E("apply_button").style.display = "";
-			ss_node_info_return();
-		});
-	$(".show-btn4").click(
-		//rule manage
-		function() {
-			$('.show-btn1').removeClass('active');
-			$('.show-btn1_1').removeClass('active');
-			$('.show-btn2').removeClass('active');
-			$('.show-btn3').removeClass('active');
-			$('.show-btn4').addClass('active');
-			$('.show-btn5').removeClass('active');
-			$('.show-btn6').removeClass('active');
-			$('.show-btn7').removeClass('active');
-			E("tablet_1").style.display = "none";
-			E("tablet_2").style.display = "none";
-			E("tablet_3").style.display = "none";
-			E("tablet_4").style.display = "";
-			E("tablet_5").style.display = "none";
-			E("tablet_6").style.display = "none";
-			E("tablet_7").style.display = "none";
-			E("apply_button").style.display = "none";
-			update_visibility();
-			ss_node_info_return();
-		});
-	$(".show-btn5").click(
-		function() {
-			$('.show-btn1').removeClass('active');
-			$('.show-btn1_1').removeClass('active');
-			$('.show-btn2').removeClass('active');
-			$('.show-btn3').removeClass('active');
-			$('.show-btn4').removeClass('active');
-			$('.show-btn5').addClass('active');
-			$('.show-btn6').removeClass('active');
-			$('.show-btn7').removeClass('active');
-			E("tablet_1").style.display = "none";
-			E("tablet_2").style.display = "none";
-			E("tablet_3").style.display = "none";
-			E("tablet_4").style.display = "none";
-			E("tablet_5").style.display = "";
-			E("tablet_6").style.display = "none";
-			E("tablet_7").style.display = "none";
-			E("apply_button").style.display = "";
-			ss_node_info_return();
-			setTimeout("showDropdownClientList('setClientIP', 'ip', 'all', 'ClientList_Block', 'pull_arrow', 'online');", 1000);
-			refresh_acl_table();
-			update_visibility();
-		});
-	$(".show-btn6").click(
-		function() {
-			$('.show-btn1').removeClass('active');
-			$('.show-btn1_1').removeClass('active');
-			$('.show-btn2').removeClass('active');
-			$('.show-btn3').removeClass('active');
-			$('.show-btn4').removeClass('active');
-			$('.show-btn5').removeClass('active');
-			$('.show-btn6').addClass('active');
-			$('.show-btn7').removeClass('active');
-			E("tablet_1").style.display = "none";
-			E("tablet_2").style.display = "none";
-			E("tablet_3").style.display = "none";
-			E("tablet_4").style.display = "none";
-			E("tablet_5").style.display = "none";
-			E("tablet_6").style.display = "";
-			E("tablet_7").style.display = "none";
-			E("apply_button").style.display = "";
-			update_visibility();
-			ss_node_info_return();
-			align_fastlookup_control();
-		});
-	$(".show-btn7").click(
-		function() {
-			$('.show-btn1').removeClass('active');
-			$('.show-btn1_1').removeClass('active');
-			$('.show-btn2').removeClass('active');
-			$('.show-btn3').removeClass('active');
-			$('.show-btn4').removeClass('active');
-			$('.show-btn5').removeClass('active');
-			$('.show-btn6').removeClass('active');
-			$('.show-btn7').addClass('active');
-			E("tablet_1").style.display = "none";
-			E("tablet_2").style.display = "none";
-			E("tablet_3").style.display = "none";
-			E("tablet_4").style.display = "none";
-			E("tablet_5").style.display = "none";
-			E("tablet_6").style.display = "none";
-			E("tablet_7").style.display = "";
-			E("apply_button").style.display = "none";
-			E("log_content").style.display = "";
-			ss_node_info_return();
-			get_log();
-		});
-	$("#update_log").click(
-		function() {
-			window.open("https://github.com/hq450/fancyss/blob/master/fancyss_arm/Changelog.txt");
-		});
-	$("#log_content2").click(
-		function() {
-			x = -1;
-		});
+	var keys = Object.keys(settingsPanels);
+	keys.forEach(function(id, index) {
+		var tab = E(id);
+		$(tab).click(function() { selectSettingsTab(id); });
+		tab.onkeydown = function(event) {
+			var target;
+			switch (event.keyCode) {
+			case 37: target = (index + keys.length - 1) % keys.length; break;
+			case 39: target = (index + 1) % keys.length; break;
+			case 36: target = 0; break;
+			case 35: target = keys.length - 1; break;
+			default: return;
+			}
+			event.preventDefault();
+			selectSettingsTab(keys[target]);
+			E(keys[target]).focus();
+		};
+	});
+	markSettingsTab("show_btn1");
 }
 
 function ss_node_info_return() {
@@ -3483,107 +3268,85 @@ function ss_node_info_return() {
 	E("ss_node_list_table_th").style.display = "none";
 	E("ss_node_list_table_td").style.display = "none";
 	E("ss_node_list_table_btn").style.display = "none";
-	checkTime = 2001;
 }
 
-function get_log() {
-	$.ajax({
-		url: '/cmdRet_check.htm',
-		dataType: 'html',
-
-		error: function(xhr) {
-			setTimeout("get_log();", 1000);
-		},
-		success: function(response) {
-			var retArea = E("log_content1");
-			if (response.search("XU6J03M6") != -1) {
-				retArea.value = response.replace("XU6J03M6", " ");
-				return true;
-			}
-			if (_responseLen == response.length) {
-				noChange++;
-			} else {
-				noChange = 0;
-			}
-
-			if (noChange > 5) {
-				//retArea.value = "当前日志文件为空";
-				return false;
-			} else {
-				setTimeout("get_log();", 200);
-			}
-
-			retArea.value = response;
-			_responseLen = response.length;
-		}
-	});
-}
-
-function get_realtime_log() {
-	$.ajax({
-		url: '/cmdRet_check.htm',
-		dataType: 'html',
-		error: function(xhr) {
-			setTimeout("get_realtime_log();", 1000);
-		},
-		success: function(response) {
-			var retArea = E("log_content3");
-			if (response.search("XU6J03M6") != -1) {
-				retArea.value = response.replace("XU6J03M6", " ");
-				E("ok_button").style.display = "";
-				retArea.scrollTop = retArea.scrollHeight;
-				x = 5;
-				// 脚本跑完了，此刻 dbus 里的 ss_runtime_udp_* 才是本次应用的结果。
-				// 必须重新拉一次：本页提交后不 reload，db_ss 还是载入时的旧快照。
-				refresh_udp_runtime();
-				count_down_close();
-				return true;
-			} else {
-				E("ok_button").style.display = "none";
-			}
-			if (_responseLen == response.length) {
-				noChange++;
-			} else {
-				noChange = 0;
-			}
-			if (noChange > 1000) {
-				return false;
-			} else {
-				setTimeout("get_realtime_log();", 250);
-			}
-			retArea.value = response.replace("XU6J03M6", " ");
-			retArea.scrollTop = retArea.scrollHeight;
-			_responseLen = response.length;
-		},
-		error: function() {
-			setTimeout("get_realtime_log();", 500);
-		}
-	});
-}
-
-function count_down_close() {
-	if (x == "0") {
-		hideSSLoadingBar();
+var ssLogReads = { panel: 0, command: 0 };
+function get_log() { readCommandOutput(false); }
+function get_realtime_log() { readCommandOutput(true); }
+function readCommandOutput(command) {
+	var source = command ? "command" : "panel";
+	var seq = ++ssLogReads[source], attempts = 0, last = null, stable = 0, failures = 0;
+	var area = E(command ? "log_content3" : "log_content1");
+	function current() {
+		return seq == ssLogReads[source] && (command ?
+			E("LoadingBar").style.visibility != "hidden" : E("tablet_7").style.display != "none");
 	}
-	if (x < 0) {
-		E("ok_button1").value = "手动关闭"
-		return false;
+	function stop(message) {
+		if (command) {
+			E("ok_button").style.display = "";
+			E("ok_button1").value = "关闭";
+			x = -1;
+			E("ss_command_log_info").textContent = message;
+		} else toolNotice("ss_log_info", message);
 	}
-	E("ok_button1").value = "自动关闭（" + x + "）"
-		--x;
-	setTimeout("count_down_close();", 1000);
+	function poll() {
+		if (!current()) return;
+		if (++attempts > 300) { stop("读取已超时，可在查看日志页重新读取。"); return; }
+		$.ajax({
+			url: "/cmdRet_check.htm", dataType: "text", cache: false, timeout: 6000,
+			success: function(output) {
+				if (!current()) return;
+				failures = 0;
+				var finished = output.indexOf("XU6J03M6") >= 0;
+				area.value = output.replace("XU6J03M6", "");
+				if (command) area.scrollTop = area.scrollHeight;
+				if (finished) {
+					if (command) {
+						stop("日志已结束。");
+						refresh_udp_runtime();
+						if (typeof ssCommandPaused == "undefined" || !ssCommandPaused) {
+							x = 5;
+							count_down_close(seq);
+						}
+					} else stop("日志已读完。");
+					return;
+				}
+				stable = output === last ? stable + 1 : 0;
+				last = output;
+				if (!command && stable >= 3) { stop(output ? "暂无新内容。" : "当前日志为空。"); return; }
+				setTimeout(poll, command ? 1000 : 700);
+			},
+			error: function() {
+				if (!current()) return;
+				if (++failures >= 3) { stop("无法读取日志，请检查连接后重新读取。"); return; }
+				setTimeout(poll, 1200);
+			}
+		});
+	}
+	if (command) {
+		E("ok_button").style.display = "";
+		E("ss_command_log_info").textContent = "正在读取运行日志…";
+	} else toolNotice("ss_log_info", "正在读取日志…");
+	poll();
 }
 
-function reload_Soft_Center() {
-	location.href = "/Main_Soft_center.asp";
+function count_down_close(seq) {
+	if (seq !== ssLogReads.command || x < 0 || E("LoadingBar").style.visibility == "hidden") return;
+	if (x == 0) { hideSSLoadingBar(); return; }
+	E("ok_button1").value = "自动关闭（" + x-- + "）";
+	setTimeout(function() { count_down_close(seq); }, 1000);
 }
+
 
 function getACLConfigs() {
 	var dict = {};
 	acl_node_max = 0;
 	for (var field in db_ss) {
-		names = field.split("_");
-		dict[names[names.length - 1]] = 'ok';
+		var match = /^ss_acl_ip_([1-9][0-9]*)$/.exec(field);
+		if (match) {
+			dict[match[1]] = true;
+			acl_node_max = Math.max(acl_node_max, Number(match[1]));
+		}
 	}
 	acl_confs = {};
 	var p = "ss_acl";
@@ -3604,10 +3367,6 @@ function getACLConfigs() {
 			obj[params[i]] = db_ss[ofield];
 		}
 		if (obj != null) {
-			var node_a = parseInt(field);
-			if (node_a > acl_node_max) {
-				acl_node_max = node_a;
-			}
 			obj["acl_node"] = field;
 			acl_confs[field] = obj;
 		}
@@ -3616,27 +3375,48 @@ function getACLConfigs() {
 }
 
 function addTr() {
+	if (E("ss_acl_add").disabled) return;
+	getACLConfigs();
+	var ip = $.trim(E("ss_acl_ip").value);
+	if (!isValidHy2IPv4(ip)) {
+		$("#ss_acl_status").text("请填写有效的主机 IPv4 地址。");
+		E("ss_acl_ip").focus();
+		return;
+	}
 	var acls = {};
 	var p = "ss_acl";
-	acl_node_max += 1;
+	var newId = ++acl_node_max;
 	var params = ["ip", "name", "port", "mode"];
 	for (var i = 0; i < params.length; i++) {
-		acls[p + "_" + params[i] + "_" + acl_node_max] = $('#' + p + "_" + params[i]).val();
+		acls[p + "_" + params[i] + "_" + newId] = $('#' + p + "_" + params[i]).val();
 	}
+	acls[p + "_ip_" + newId] = ip;
+	E("ss_acl_add").disabled = true;
 	ssWriteAjax({
 		url: '/applydb.cgi?p=ss_acl',
 		contentType: "application/x-www-form-urlencoded",
 		dataType: 'text',
 		data: $.param(acls),
+		error: function() {
+			E("ss_acl_add").disabled = false;
+			$("#ss_acl_status").text("添加失败。已保留输入，请重试。");
+		},
 		success: function(response) {
 			cacheSavedNodeSettings(acls);
-			confs = getAllConfigs();
+			E("ss_acl_add").disabled = false;
+			$("#ss_acl_status").text("已添加规则，保存并应用后生效。");
+			if (E("ss_acl_ip").value == ip && E("ss_acl_name").value == acls[p + "_name_" + newId]) {
+				E("ss_acl_ip").value = E("ss_acl_name").value = "";
+			}
 			refresh_acl_table();
-			E("ss_acl_name").value = ""
-			E("ss_acl_ip").value = ""
 		}
 	});
 	aclid = 0;
+}
+
+function confirmRemoveAcl(button) {
+	var id = button.id.split("_").pop();
+	if (confirm("删除 " + db_ss["ss_acl_ip_" + id] + " 的这条访问规则？")) delTr(button);
 }
 
 function delTr(o) {
@@ -3651,94 +3431,73 @@ function delTr(o) {
 	}
 	ssWriteAjax({
 		url: '/applydb.cgi?use_rm=1&p=ss_acl',
+		error: function() { $("#ss_acl_status").text("删除失败，请重试。"); },
 		contentType: "application/x-www-form-urlencoded",
 		dataType: 'text',
 		data: $.param(acls),
 		success: function(response) {
 			cacheSavedNodeSettings(acls);
+			$("#ss_acl_status").text("已删除规则，保存并应用后生效。");
 			refresh_acl_table();
 		}
 	});
 }
 
-function refresh_acl_table(q) {
+var aclRenderedValues = {};
+function refresh_acl_table() {
 	var readEpoch = ssWriteEpoch;
 	$.ajax({
 		url: '/dbconf?p=ss',
 		dataType: 'html',
-		error: function(xhr) {},
 		success: function(response) {
 			if (readEpoch !== ssWriteEpoch || ssWriteBusy) return;
+			var drafts = {};
+			for (var key in aclRenderedValues) {
+				var input = E(key);
+				if (input && input.value !== aclRenderedValues[key]) drafts[key] = input.value;
+			}
 			$.globalEval(response);
 			$("#ACL_table").find("tr:gt(1)").remove();
 			$('#ACL_table tr:last').after(refresh_acl_html());
-			//write defaut rule mode when switching ss mode
-			if (typeof db_ss["ss_acl_default_mode"] != "undefined") {
-				if (E("ss_basic_mode").value == 1 && db_ss["ss_acl_default_mode"] == 1 || db_ss["ss_acl_default_mode"] == 0) {
-					$('#ss_acl_default_mode').val(db_ss["ss_acl_default_mode"]);
-				}
-				if (E("ss_basic_mode").value == 2 && db_ss["ss_acl_default_mode"] == 2 || db_ss["ss_acl_default_mode"] == 0) {
-					$('#ss_acl_default_mode').val(db_ss["ss_acl_default_mode"]);
-				}
-				if (E("ss_basic_mode").value == 3 && db_ss["ss_acl_default_mode"] == 3 || db_ss["ss_acl_default_mode"] == 0) {
-					$('#ss_acl_default_mode').val(db_ss["ss_acl_default_mode"]);
-				}
-				if (E("ss_basic_mode").value == 5 && db_ss["ss_acl_default_mode"] == 5 || db_ss["ss_acl_default_mode"] == 0) {
-					$('#ss_acl_default_mode').val(db_ss["ss_acl_default_mode"]);
-				}
+			aclRenderedValues = {};
+			function fill(key, value) {
+				var input = E(key);
+				if (!input) return;
+				input.value = value;
+				aclRenderedValues[key] = input.value;
+				if (drafts[key] !== undefined) input.value = drafts[key];
 			}
-			//write default rule port
-			if (typeof db_ss["ss_acl_default_port"] != "undefined") {
-				$('#ss_acl_default_port').val(db_ss["ss_acl_default_port"]);
-			} else {
-				$('#ss_acl_default_port').val("all");
+			for (var id in acl_confs) {
+				var node = acl_confs[id], modeKey = "ss_acl_mode_" + id;
+				fill(modeKey, node.mode);
+				fill("ss_acl_name_" + id, db_ss["ss_acl_name_" + id] || "");
+				fill("ss_acl_port_" + id, node.port);
+				var mode = E(modeKey).value, port = E("ss_acl_port_" + id);
+				port.readOnly = mode == "0" || mode == "3";
+				port.title = port.readOnly ? "此模式使用全部端口" : "";
+				if (port.readOnly) port.value = "all";
 			}
-			//write dynamic table value
-			for (var i = 1; i < acl_node_max + 1; i++) {
-				$('#ss_acl_mode_' + i).val(db_ss["ss_acl_mode_" + i]);
-				$('#ss_acl_port_' + i).val(db_ss["ss_acl_port_" + i]);
-				$('#ss_acl_name_' + i).val(db_ss["ss_acl_name_" + i]);
-			}
-			//set default rule port to all when game mode enabled
+			var mainMode = E("ss_basic_mode").value, saved = db_ss.ss_acl_default_mode;
+			fill("ss_acl_default_mode", saved == "0" || saved == mainMode ? saved : mainMode);
+			fill("ss_acl_default_port", db_ss.ss_acl_default_port || "all");
 			set_default_port();
-			//after table generated and value filled, set default value for first line_image1
-			$('#ss_acl_mode').val("1");
-			$('#ss_acl_port').val("80,443");
 		}
 	});
 }
 
-function set_mode_1() {
-	//set the first line of the table, if mode is gfwlist mode or game mode,set the port to all
-	if ($('#ss_acl_mode').val() == 0 || $('#ss_acl_mode').val() == 3) {
-		$("#ss_acl_port").val("all");
-		E("ss_acl_port").readOnly = true;
-		E("ss_acl_port").title = "不可更改，游戏模式下默认全端口";
-	} else if ($('#ss_acl_mode').val() == 1) {
-		$("#ss_acl_port").val("80,443");
-		E("ss_acl_port").readOnly = true;
-		E("ss_acl_port").title = "";
-	} else if ($('#ss_acl_mode').val() == 2 || $('#ss_acl_mode').val() == 5) {
-		$("#ss_acl_port").val("22,80,443");
-		E("ss_acl_port").readOnly = false;
-		E("ss_acl_port").title = "";
-	}
+function updateAclPort(mode, port, isSelect) {
+	var fixed = mode == "0" || mode == "3";
+	if (isSelect) port.disabled = fixed;
+	else port.readOnly = fixed;
+	port.title = fixed ? "此模式使用全部端口" : "";
+	port.value = fixed ? "all" : mode == "1" ? "80,443" : mode == "6" ? "all" : "22,80,443";
 }
-
-function set_mode_2(o) {
-	var id2 = $(o).attr("id");
-	var ids2 = id2.split("_");
-	id2 = ids2[ids2.length - 1];
-	if ($(o).val() == 0 || $(o).val() == 3) {
-		$("#ss_acl_port_" + id2).val("all");
-		//E("ss_acl_port_" + id2).disabled=true;
-	} else if ($(o).val() == 1) {
-		$("#ss_acl_port_" + id2).val("80,443");
-		//E("ss_acl_port_" + id2).disabled=false;
-	} else if ($(o).val() == 2) {
-		$("#ss_acl_port_" + id2).val("22,80,443");
-		//E("ss_acl_port_" + id2).disabled=false;
-	}
+function set_mode_1() {
+	updateAclPort(E("ss_acl_mode").value, E("ss_acl_port"), true);
+}
+function set_mode_2(select) {
+	var id = select.id.split("_").pop();
+	updateAclPort(select.value, E("ss_acl_port_" + id), false);
 }
 
 function set_default_port() {
@@ -3762,7 +3521,7 @@ function refresh_acl_html() {
 	for (var field in acl_confs) {
 		var ac = acl_confs[field];
 		code = code + '<tr>';
-		code = code + '<td>' + ac["ip"] + '</td>';
+		code = code + '<td>' + tableText(ac["ip"]) + '</td>';
 		code = code + '<td>';
 		code = code + '<input type="text" placeholder="' + ac["acl_node"] + '号机" id="ss_acl_name_' + ac["acl_node"] + '" name="ss_acl_name_' + ac["acl_node"] + '" class="input_option_2" maxlength="50" style="width:140px;" placeholder="" />';
 		code = code + '</td>';
@@ -3791,7 +3550,7 @@ function refresh_acl_html() {
 		}
 		code = code + '</td>';
 		code = code + '<td>';
-		code = code + '<input style="margin: -3px 0px -5px 6px;" id="acl_node_' + ac["acl_node"] + '" class="remove_btn" type="button" onclick="delTr(this);" value="">'
+		code += '<button id="acl_node_' + ac["acl_node"] + '" class="button_gen ss-row-action ss-danger" type="button" aria-label="删除此条访问规则" title="删除此条访问规则" onclick="confirmRemoveAcl(this)">删除</button>';
 		code = code + '</td>';
 		code = code + '</tr>';
 	}
@@ -3821,7 +3580,7 @@ function refresh_acl_html() {
 		code = code + '<td>';
 		code = code + '<select id="ss_acl_default_mode" name="ss_acl_default_mode" style="width:160px;margin:0px 0px 0px 2px;" class="input_option_2" onchange="set_default_port();">';
 		if (ssmode == 0) {
-			code = code + '<td>SS关闭</td>';
+			code += '<option value="0">不通过代理</option>';
 		} else if (ssmode == 1) {
 			code = code + '<option value="0">不通过代理</option>';
 			code = code + '<option value="1" selected>gfwlist模式</option>';
@@ -3863,6 +3622,7 @@ function pullLANIPList(obj) {
 	if (isMenuopen == 0) {
 		// 箭头由 CSS 画（#pull_arrow::before），开合只切 class，不再换固件的红色 GIF
 		obj.className = "ss-acl-ip-trigger is-open";
+		obj.setAttribute("aria-expanded", "true");
 		element.style.display = 'block';
 	} else{
 		hideClients_Block();
@@ -3871,89 +3631,84 @@ function pullLANIPList(obj) {
 
 function hideClients_Block() {
 	E("pull_arrow").className = "ss-acl-ip-trigger";
+	E("pull_arrow").setAttribute("aria-expanded", "false");
 	E('ClientList_Block').style.display = 'none';
 	validator.validIPForm(document.form.ss_acl_ip, 0);
 }
 
-function get_proc_status() {
-	noChange3 = 0;
-	now_get_status();
-	setTimeout("write_proc_status();", 500);
-	$("#detail_status").fadeIn(200);
-}
+var diagnosticRead = 0, diagnosticTimer;
 
 function close_proc_status() {
-	$("#detail_status").fadeOut(200);
+	diagnosticRead++;
+	clearTimeout(diagnosticTimer);
+	E("detail_status").style.display = "none";
+	E("ss_diag_overlay").style.display = "none";
+	E("ss_diag_open").focus();
 }
 
-function now_get_status() {
-	$.ajax({
-		url: 'apply.cgi?current_page=Main_Ss_Content.asp&next_page=Main_Ss_Content.asp&group_id=&modified=0&action_mode=+Refresh+&action_script=&action_wait=&first_time=&preferred_lang=CN&SystemCmd=ss_proc_status.sh&firmver=3.0.0.4',
-		dataType: 'html'
-	});
-}
-
-var noChange3 = 0;
-function write_proc_status() {
-	E("proc_status").value = ""
-	$.ajax({
-		url: '/res/ss_proc_status.htm',
-		dataType: 'html',
-		error: function(xhr) {
-			setTimeout("write_proc_status();", 1400);
-		},
-		success: function(response) {
-			var retArea = E("proc_status");
-			if (response.search("XU6J03M6") != -1) {
-				retArea.value = response.replace("XU6J03M6", " ");
-				//retArea.scrollTop = retArea.scrollHeight;
-				return true;
-			} else {}
-			if (_responseLen == response.length) {
-				noChange3++;
-			} else {
-				noChange3 = 0;
-			}
-			if (noChange3 > 100) {
-				return false;
-			} else {
-				setTimeout("write_proc_status();", 500);
-			}
-			retArea.value = response.replace("XU6J03M6", " ");
-			//retArea.scrollTop = retArea.scrollHeight;
-			_responseLen = response.length;
-		}
-	});
-}
-
-function ss_binary_update(binary_update){
-	db_ss["ss_basic_action"] = "15";
-	var dbus = {};
-	dbus["SystemCmd"] = "ss_v2ray_xray.sh";
-	dbus["ss_binary_update"] = binary_update;
-	dbus["action_mode"] = " Refresh ";
-	dbus["current_page"] = "Main_Ss_Content.asp";
-	var varinfo = "";
- 	if (binary_update == 2) {
-		varinfo = '<li>为了避免不必要的问题，请保证路由器和服务器上的Xray版本一致！</li><br /><li>你确定要更新Xray二进制吗？</li>';
-	} else if (binary_update == 3) {
-		varinfo = '<li>为了避免不必要的问题，请保证路由器和服务器上的NaiveProxy版本一致！</li><br /><li>你确定要更新naive二进制吗？</li>';
-	} else if (binary_update == 4) {
-		varinfo = '<li>为了避免不必要的问题，请保证路由器和服务器上的Hysteria2版本一致！</li><br /><li>你确定要更新Hysteria2二进制吗？</li>';
-	} else {
-		return false;
+function get_proc_status() {
+	var seq = ++diagnosticRead, attempts = 0;
+	var token = Date.now() + "-" + Math.floor(Math.random() * 1000000000);
+	var header = "SS_DIAG " + token + "\n";
+	var dialog = E("detail_status"), output = E("proc_status"), info = E("ss_diag_info");
+	clearTimeout(diagnosticTimer);
+	E("ss_diag_overlay").style.display = "";
+	if (dialog.style.display === "none") {
+		dialog.style.display = "block";
+		E("ss_diag_close").focus();
 	}
+	E("ss_diag_refresh").disabled = true;
+	info.textContent = "正在检测…";
+	output.value = "";
+	function finish(message) {
+		if (seq !== diagnosticRead) return;
+		info.textContent = message;
+		E("ss_diag_refresh").disabled = false;
+	}
+	function again() {
+		if (seq !== diagnosticRead) return;
+		if (++attempts >= 35) finish("读取超时，可以重新检测。");
+		else diagnosticTimer = setTimeout(read, 850);
+	}
+	function read() {
+		if (seq !== diagnosticRead) return;
+		$.ajax({ url: "/res/ss_proc_status.htm", dataType: "text", cache: false, timeout: 3500,
+			success: function(report) {
+				if (seq !== diagnosticRead) return;
+				report = report.replace(/\r\n/g, "\n");
+				if (report.indexOf(header) !== 0) { again(); return; }
+				report = report.slice(header.length);
+				var complete = report.indexOf("XU6J03M6") !== -1;
+				output.value = report.replace("XU6J03M6", "");
+				if (complete) finish("检测完成");
+				else again();
+			}, error: again });
+	}
+	dialog.onkeydown = function(event) {
+		if (event.keyCode === 27) { event.preventDefault(); close_proc_status(); }
+		if (event.keyCode !== 9) return;
+		var first = E("ss_diag_close"), last = E("ss_diag_refresh").disabled ? output : E("ss_diag_refresh");
+		if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+		else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+	};
+	$.ajax({ type: "POST", url: "/applydb.cgi?p=ss", dataType: "text", timeout: 30000,
+		data: $.param({current_page: "Main_Ss_Content.asp", action_mode: " Refresh ",
+			SystemCmd: "ss_proc_status.sh", ss_runtime_diag_request: token}),
+		success: read, error: function() { finish("检测请求失败，可以重试。"); } });
+}
+
+function ss_binary_update(binary_update) {
+	var core = {2: "Xray", 3: "NaiveProxy", 4: "Hysteria2"}[binary_update];
+	if (!core) return;
 	require(['/res/layer/layer.js'], function(layer) {
-		layer.confirm(varinfo, {
-			shade: 0.8,
+		layer.confirm("更新 " + core + " 核心时，已运行的代理会短暂中断。", {
+			title: "更新代理核心", btn: ["检查并更新", "取消"]
 		}, function(index) {
+			layer.close(index);
+			db_ss.ss_basic_action = "15";
 			$("#log_content3").attr("rows", "20");
-			push_data(dbus);
-			layer.close(index);
-			return true;
-		}, function(index) {
-			layer.close(index);
-			return false;
+			push_data({SystemCmd: "ss_v2ray_xray.sh", ss_binary_update: binary_update,
+				action_mode: " Refresh ", current_page: "Main_Ss_Content.asp"});
 		});
 	});
 }
@@ -4063,6 +3818,7 @@ function inter_pre_onchange(){
 }
 
 function set_cron(action) {
+	if (action == 1 && !validRestartHours()) return false;
 	var dbus = {};
 	dbus["SystemCmd"] = "ss_reboot_job.sh";
 	dbus["action_mode"] = " Refresh ";
@@ -4089,31 +3845,25 @@ function set_cron(action) {
 			dbus[cron_params2[i]] = E(cron_params2[i]).value;
 		}
 	}
-	push_data(dbus);
+	var button = action == 1 ? "ss_schedule_save" : "ss_trigger_save";
+	submitToolAction(button, button + "_info", [button], action == 1 ? "16" : "17", dbus);
 }
 
 </script>
 </head>
-<body onload="init();">
+<body class="ss-plugin-page" onload="init();">
 <div id="TopBanner"></div>
 <div id="Loading" class="popup_bg"></div>
-<div id="LoadingBar" class="popup_bar_bg">
-<table cellpadding="5" cellspacing="0" id="loadingBarBlock" class="loadingBarBlock"  align="center">
-	<tr>
-		<td height="100">
-		<div id="loading_block3" style="margin:10px auto;margin-left:10px;width:85%; font-size:12pt;"></div>
-		<div id="loading_block2" style="margin:10px auto;width:95%;"></div>
-		<div id="log_content2" style="margin-left:15px;margin-right:15px;margin-top:10px;overflow:hidden">
-			<textarea cols="63" rows="21" wrap="on" readonly="readonly" id="log_content3" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" style="border:1px solid #000;width:99%; font-family:'Lucida Console'; font-size:11px;background:#000;color:#FFFFFF;outline: none;padding-left:3px;padding-right:22px;overflow-x:hidden"></textarea>
-		</div>
-		<div id="ok_button" class="apply_gen" style="background: #000;display: none;">
-			<input id="ok_button1" class="button_gen" type="button" onclick="hideSSLoadingBar()" value="确定">
-		</div>
-		</td>
-	</tr>
-</table>
+<div id="LoadingBar" class="ss-command-overlay" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="loading_block3" onkeydown="ssCommandKeys(event)">
+	<section id="loadingBarBlock">
+		<h2 id="loading_block3">运行日志</h2>
+		<span id="ss_command_log_info" role="status"></span>
+		<textarea id="log_content3" aria-label="运行日志" wrap="soft" readonly="readonly" cols="50" rows="12" onfocus="pauseCommandCountdown()" onclick="pauseCommandCountdown()"></textarea>
+		<div id="ok_button"><input id="ok_button1" class="ss_btn" type="button" onclick="hideSSLoadingBar()" value="关闭"></div>
+	</section>
 </div>
 <iframe name="hidden_frame" id="hidden_frame" src="" width="0" height="0" frameborder="0"></iframe>
+<form method="post" id="ss_backup_upload" enctype="multipart/form-data" action="/ssupload.cgi?a=/tmp/ss_conf_backup.txt" target="hidden_frame"></form>
 <form method="post" name="form" action="/applydb.cgi?p=ss" target="hidden_frame">
 <input type="hidden" name="current_page" value="Main_Ss_Content.asp"/>
 <input type="hidden" name="next_page" value="Main_Ss_Content.asp"/>
@@ -4145,64 +3895,33 @@ function set_cron(action) {
 							<table width="760px" border="0" cellpadding="5" cellspacing="0" bordercolor="#6b8fa3" class="FormTitle" id="FormTitle">
 								<tr>
 									<td bgcolor="#4D595D" colspan="3" valign="top">
-										<div>&nbsp;</div>
-										<div class="formfonttitle">梅林固件 - Shadowsocks 插件</div>
-										<div style="float:right; width:15px; height:25px;margin-top:-20px">
-											<img id="return_btn" onclick="reload_Soft_Center();" align="right" style="cursor:pointer;position:absolute;margin-left:-30px;margin-top:-25px;" title="返回软件中心" src="/images/backprev.png" onMouseOver="this.src='/images/backprevclick.png'" onMouseOut="this.src='/images/backprev.png'"></img>
+										<div class="ss-page-header" id="head_illustrate">
+											<h1>Shadowsocks</h1>
+											<div class="ss-header-actions"><button type="button" class="button_gen" onclick="pop_help()">插件帮助</button><a id="return_btn" class="button_gen" href="/Main_Soft_center.asp">返回软件中心</a></div>
 										</div>
-										<div style="margin-left:5px;margin-top:10px;margin-bottom:10px"><img src="/images/New_ui/export/line_export.png"></div>
-										<div class="SimpleNote" id="head_illustrate"><a target="_blank" href="https://github.com/guijianchou/v2ray_bin_lite" ><em><u>本插件</u></em></a>是支持<a href="https://github.com/shadowsocks/shadowsocks-libev" target="_blank"><em><u>SS（含SS2022）</u></em></a>, <a target="_blank" href="https://github.com/XTLS/Xray-core"><em><u>Xray (VMess, VLESS, Trojan, Trojan-Go)</u></em></a>, <a target="_blank" href="https://github.com/apernet/hysteria/"><em><u>Hysteria2</u></em></a> 的科学上网工具; 游戏模式仅支持SS协议节点, 其它协议可用「同步UDP与TCP」按需代理QUIC与游戏端口。</div>
-										<div style="margin-top: 0px;text-align: center;font-size: 18px;margin-bottom: 0px;" class="formfontdesc" id="cmdDesc"></div>
-										<!-- this is the popup area for status -->
-										<div id="detail_status"  class="content_status" style="box-shadow: 3px 3px 10px #000;margin-top: 0px;display: none;">
-											<div class="user_title">【Shadowsocks】状态检测</div>
-											<div style="margin-left:15px"><i>&nbsp;&nbsp;目前本功能支持ss相关进程状态和iptables表状态检测。</i></div>
-											<div id="user_tr" style="margin: 10px 10px 10px 10px;width:98%;text-align:center;overflow:hidden">
-												<textarea cols="63" rows="36" wrap="off" id="proc_status" style="width:98%;padding-left:13px;padding-right:33px;border:0px solid #222;font-family:'Lucida Console'; font-size:11px;background: transparent;color:#FFFFFF;outline: none;overflow-x:hidden;" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
-											</div>
-											<div style="margin-top:5px;padding-bottom:10px;width:100%;text-align:center;">
-												<input class="button_gen" type="button" onclick="close_proc_status();" value="返回主界面">	
-											</div>	
+										<div id="cmdDesc"></div>
+										<div id="ss_diag_overlay" aria-hidden="true" style="display:none"></div>
+										<div id="detail_status" class="content_status" role="dialog" aria-modal="true" aria-labelledby="ss_diag_title" style="display:none">
+											<div class="ss-dialog-heading"><h2 id="ss_diag_title">进程与路由状态</h2><button id="ss_diag_close" type="button" class="button_gen" onclick="close_proc_status()">关闭</button></div>
+											<label class="ss-visually-hidden" for="proc_status">诊断输出</label>
+											<textarea id="proc_status" readonly wrap="off" spellcheck="false"></textarea>
+											<div class="ss-dialog-actions"><span role="status" id="ss_diag_info"></span><button type="button" class="button_gen" id="ss_diag_refresh" onclick="get_proc_status()">重新检测</button></div>
 										</div>
-										<!-- end of the popouparea -->
 										<div id="ss_switch_show">
 											<table style="margin:0px 0px 0px 0px;" width="100%" border="1" align="center" cellpadding="4" cellspacing="0" bordercolor="#6b8fa3" class="FormTable ss-settings-table" id="ss_switch_table">
 											<colgroup><col class="ss-label-column" /><col /></colgroup>
 												<thead>
 												<tr>
-													<td colspan="2">开关</td>
+													<td colspan="2">服务状态</td>
 												</tr>
 												</thead>
 												<tr>
-												<th id="ss_switch"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(10)">Shadowsocks 开关</a></th>
+												<th id="ss_switch"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(10)">代理开关</a></th>
 													<td>
-														<div class="switch_field" style="display:table-cell;float: left;">
-															<label for="ss_basic_enable">
-																<input id="ss_basic_enable" class="switch" type="checkbox" style="display: none;">
-																<div class="switch_container" >
-																	<div class="switch_bar"></div>
-																	<div class="switch_circle transition_style">
-																		<div></div>
-																	</div>
-																</div>
-															</label>
-														</div>
-														<div id="ss_version_show" style="display:inline-block;vertical-align:middle;margin-left:18px;padding: 5.5px 0px;">
-															<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(12)">
-																<i id="ss_local_version_label">当前版本：<% dbus_get_def("ss_basic_version_local", "未知"); %></i>
-															</a>
-														</div>
-														<!--<div style="display:table-cell;float: left;margin-left:270px;position: absolute;padding: 5.5px 0px;">
-															<a type="button" class="ss_btn" target="_blank" href="https://github.com/hq450/fancyss/blob/master/fancyss_arm/Changelog.txt">更新日志</a>
-														</div>
-														<div style="display:table-cell;float: left;margin-left:350px;position: absolute;padding: 5.5px 0px;">
-															<a type="button" class="ss_btn" href="javascript:void(0);" onclick="pop_help()">插件帮助</a>
-														</div>-->
-<div style="display:inline-block;vertical-align:middle;margin-left:14px;padding:5.5px 0px;">
-<a id="ss_offline_upgrade" type="button" class="ss_btn" href="javascript:void(0);" onclick="openssHint(12)">使用离线安装升级</a>
-</div>
-														<div style="display:inline-block;vertical-align:middle;margin-left:14px;padding: 5.5px 0px;">
-															<a type="button" class="ss_btn" href="javascript:void(0);" onclick="pop_help()">插件帮助</a>
+														<div class="ss-service-controls">
+															<label class="ss-service-switch" title="开启后需保存应用，关闭会立即生效"><input id="ss_basic_enable" class="switch ss-visually-hidden" type="checkbox" aria-label="启用 Shadowsocks"><span class="ss-switch-track" aria-hidden="true"></span><span class="ss-switch-text" aria-hidden="true"></span></label>
+															<span id="ss_local_version_label">当前版本：<% dbus_get_def("ss_basic_version_local", "未知"); %></span>
+															<button id="ss_offline_upgrade" type="button" class="button_gen" onclick="openssHint(12)">使用离线安装升级</button>
 														</div>
 													</td>
 												</tr>
@@ -4217,53 +3936,48 @@ function set_cron(action) {
 												<div class="ss-status-layout">
 													<div class="ss-status-lines">
 														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(0)">
-															<span id="ss_state2">国外连接 - <span class="ss-chip ss-chip-idle">Waiting...</span></span>
+															<span id="ss_state2">国外连接 - <span class="ss-chip ss-chip-idle">等待读取</span></span>
 															<br/>
-															<span id="ss_state3">国内连接 - <span class="ss-chip ss-chip-idle">Waiting...</span></span>
+															<span id="ss_state3">国内连接 - <span class="ss-chip ss-chip-idle">等待读取</span></span>
 														</a>
 														<br/>
 														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(116)">
-															<span id="ss_state4">UDP代理 - <span class="ss-chip ss-chip-idle">Waiting...</span></span>
+															<span id="ss_state4">UDP代理 - <span class="ss-chip ss-chip-idle">等待读取</span></span>
 														</a>
 														<br/>
 														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(106)">
-															<span id="ss_state5">DNS劫持 - <span class="ss-chip ss-chip-idle">Waiting...</span></span>
+															<span id="ss_state5">DNS劫持 - <span class="ss-chip ss-chip-idle">等待读取</span></span>
 														</a>
 													</div>
 													<div class="ss-status-actions">
-														<a type="button" class="ss_btn" style="cursor:pointer" onclick="pop_111(3)" href="javascript:void(0);">分流检测</a>
-														<a type="button" class="ss_btn" style="cursor:pointer" onclick="get_proc_status(3)" href="javascript:void(0);">详细状态</a>
+														<a class="button_gen" href="https://ip111.cn/" target="_blank" rel="noopener noreferrer" title="在新窗口打开 ip111.cn">分流检测 ↗</a>
+														<button id="ss_diag_open" type="button" class="button_gen" aria-haspopup="dialog" onclick="get_proc_status()">详细状态</button>
 													</div>
 												</div>
 											</td>
 												</tr>
 											</table>
 										</div>
-										<div id="tablets">
-											<table style="margin:10px 0px 0px 0px;border-collapse:collapse" width="100%" height="37px">
-												<tr width="235px">
-													<td colspan="4" cellpadding="0" cellspacing="0" style="padding:0" border="1" bordercolor="#000">
-														<input id="show_btn1" class="show-btn1" style="cursor:pointer" type="button" value="账号设置" />
-														<input id="show_btn1_1" class="show-btn1_1" style="cursor:pointer" type="button" value="节点管理" />
-														<input id="show_btn2" class="show-btn2" style="cursor:pointer" type="button" value="全局设定" />
-														<input id="show_btn3" class="show-btn3" style="cursor:pointer" type="button" value="黑白名单" />
-												<input id="show_btn4" class="show-btn4" style="cursor:pointer" type="button" value="更新管理" />
-														<input id="show_btn5" class="show-btn5" style="cursor:pointer" type="button" value="访问控制" />
-														<input id="show_btn6" class="show-btn6" style="cursor:pointer" type="button" value="附加功能" />
-														<input id="show_btn7" class="show-btn7" style="cursor:pointer" type="button" value="查看日志" />
-													</td>
-												</tr>
-											</table>
+										<div id="tablets" role="tablist" aria-label="插件设置">
+											<button type="button" role="tab" id="show_btn1" class="show-btn1" aria-controls="tablet_1">账号设置</button>
+											<button type="button" role="tab" id="show_btn1_1" class="show-btn1_1" aria-controls="ss_node_list_table_td">节点管理</button>
+											<button type="button" role="tab" id="show_btn2" class="show-btn2" aria-controls="tablet_2">全局设定</button>
+											<button type="button" role="tab" id="show_btn3" class="show-btn3" aria-controls="tablet_3">黑白名单</button>
+											<button type="button" role="tab" id="show_btn4" class="show-btn4" aria-controls="tablet_4">更新管理</button>
+											<button type="button" role="tab" id="show_btn5" class="show-btn5" aria-controls="tablet_5">访问控制</button>
+											<button type="button" role="tab" id="show_btn6" class="show-btn6" aria-controls="tablet_6">附加功能</button>
+											<button type="button" role="tab" id="show_btn7" class="show-btn7" aria-controls="tablet_7">查看日志</button>
 										</div>
-										<div id="vpnc_settings"  class="contentM_qis" style="box-shadow: 3px 3px 10px #000;margin-top: 50px;">
+										<div id="vpnc_settings" role="dialog" aria-label="节点配置" onkeydown="if (event.keyCode == 27) cancel_add_rule();" class="contentM_qis" style="box-shadow: 3px 3px 10px #000;margin-top: 50px;">
+											<fieldset id="ss_node_editor_fields">
 											<table class="QISform_wireless" border=0 align="center" cellpadding="5" cellspacing="0">
 												<tr style="height:32px;">
 													<td>		
 														<table width="100%" border="0" align="left" cellpadding="0" cellspacing="0" class="vpnClientTitle">
 															<tr>
-									  		<td width="33%" align="center" id="ssTitle" onclick="tabclickhandler(0);">添加SS配置</td>
-									  		<td width="33%" align="center" id="v2rayTitle" onclick="tabclickhandler(3);">添加V2Ray配置</td>
-											<td width="34%" align="center" id="trojanTitle" onclick="tabclickhandler(4);">添加Trojan配置</td>
+													<td width="33%" align="center" role="button" tabindex="0" onkeydown="if (event.keyCode == 13 || event.keyCode == 32) { this.click(); return false; }" id="ssTitle" onclick="tabclickhandler(0);">添加SS配置</td>
+													<td width="33%" align="center" role="button" tabindex="0" onkeydown="if (event.keyCode == 13 || event.keyCode == 32) { this.click(); return false; }" id="v2rayTitle" onclick="tabclickhandler(3);">添加V2Ray配置</td>
+													<td width="34%" align="center" role="button" tabindex="0" onkeydown="if (event.keyCode == 13 || event.keyCode == 32) { this.click(); return false; }" id="trojanTitle" onclick="tabclickhandler(4);">添加Trojan配置</td>
 											<!-- 旧协议入口已移除：以下仅在编辑存量节点时由 show_ss_config 显示 -->
 											<td width="34%" align="center" id="ssrTitle" style="display:none;">SSR配置</td>
 											<td width="34%" align="center" id="naiveTitle" style="display:none;">Naive配置</td>
@@ -4353,7 +4067,7 @@ function set_cron(action) {
 															<tr id="ss_passwd_support_tr" style="display: none;">
 																<th>密码</th>
 																<td>
-																	<input type="password" maxlength="64" id="ss_node_table_password" name="ss_node_table_password" value="" class="input_ss_table" style="width:342px;float:left;" autocomplete="off" autocorrect="off" autocapitalize="off" readonly onBlur="switchType(this, false);" onFocus="switchType(this, true);this.removeAttribute('readonly');"/>
+																	<div class="ss-secret-field"><input type="password" maxlength="64" aria-label="节点密码" id="ss_node_table_password" name="ss_node_table_password" value="" class="input_ss_table" autocomplete="off" autocorrect="off" autocapitalize="off"/><button type="button" class="button_gen ss-secret-toggle" id="ss_node_table_password_visibility" aria-label="显示节点密码" aria-controls="ss_node_table_password" aria-pressed="false" onclick="setSecretVisibility(this, this.getAttribute('aria-pressed') !== 'true')">显示</button></div>
 																</td>
 															</tr>
 															<tr id="trojan_network_tr" style="display: none;">
@@ -4441,7 +4155,7 @@ function set_cron(action) {
 															<tr id="ssr_protocol_param_tr" style="display: none;">
 																<th width="35%"><a href="https://github.com/breakwa11/shadowsocks-rss/wiki/Server-Setup" target="_blank"><u>协议参数 (protocol_param)</u></a></th>
 																<td>
-																	<input type="text" maxlength="64" id="ss_node_table_rss_protocol_param" name="ss_node_table_rss_protocol_param" value="" class="input_ss_table" style="width:342px;float:left;" autocomplete="off" autocorrect="off" autocapitalize="off"/>
+																	<div class="ss-secret-field"><input type="password" maxlength="64" aria-label="协议参数" id="ss_node_table_rss_protocol_param" name="ss_node_table_rss_protocol_param" value="" class="input_ss_table" autocomplete="off" autocorrect="off" autocapitalize="off"/><button type="button" class="button_gen ss-secret-toggle" id="ss_node_table_rss_protocol_param_visibility" aria-label="显示协议参数" aria-controls="ss_node_table_rss_protocol_param" aria-pressed="false" onclick="setSecretVisibility(this, this.getAttribute('aria-pressed') !== 'true')">显示</button></div>
 																</td>
 															</tr>
 															<tr id="ssr_obfs_tr" style="display: none;">
@@ -4465,7 +4179,7 @@ function set_cron(action) {
 															<tr id="v2ray_uuid_tr" style="display: none;">
 																<th width="35%" id="use_uuid_off">用户id（id）</th>
 																<td>
-																	<input type="text" name="ss_node_table_v2ray_uuid" id="ss_node_table_v2ray_uuid"  class="input_ss_table" style="width:342px;" maxlength="300" value=""/>
+																	<div class="ss-secret-field"><input autocomplete="off" type="password" aria-label="用户 ID" name="ss_node_table_v2ray_uuid" id="ss_node_table_v2ray_uuid"  class="input_ss_table" maxlength="300" value=""/><button type="button" class="button_gen ss-secret-toggle" id="ss_node_table_v2ray_uuid_visibility" aria-label="显示用户 ID" aria-controls="ss_node_table_v2ray_uuid" aria-pressed="false" onclick="setSecretVisibility(this, this.getAttribute('aria-pressed') !== 'true')">显示</button></div>
 																</td>
 															</tr>															
 															<tr id="v2ray_alterid_tr" style="display: none;">
@@ -4604,7 +4318,7 @@ function set_cron(action) {
 												<tr id="ss_node_table_hy2_obfs_password_span" class="ss-hy2-row" style="display:none;">
 													<th><label for="ss_node_table_hy2_obfs_password">混淆密码</label></th>
 													<td>
-														<input type="text" class="input_ss_table" id="ss_node_table_hy2_obfs_password" name="ss_node_table_hy2_obfs_password" placeholder="混淆密码" value="">
+														<div class="ss-secret-field"><input autocomplete="off" type="password" class="input_ss_table" aria-label="混淆密码" id="ss_node_table_hy2_obfs_password" name="ss_node_table_hy2_obfs_password" placeholder="混淆密码" value=""><button type="button" class="button_gen ss-secret-toggle" id="ss_node_table_hy2_obfs_password_visibility" aria-label="显示混淆密码" aria-controls="ss_node_table_hy2_obfs_password" aria-pressed="false" onclick="setSecretVisibility(this, this.getAttribute('aria-pressed') !== 'true')">显示</button></div>
 													</td>
 												</tr>
 												<tr id="ss_node_table_hy2_gecko_span" class="ss-hy2-row" style="display:none;">
@@ -4735,24 +4449,26 @@ function set_cron(action) {
 												</tr>
 
 											</table>
-											<div style="margin-top:5px;padding-bottom:10px;width:100%;text-align:center;">
-												<input class="button_gen" style="margin-left: 160px;" type="button" onclick="cancel_add_rule();" id="cancelBtn" value="返回">
-												<input id="add_node" class="button_gen" type="button" onclick="add_ss_node_conf(save_flag);" value="添加">
-												<input id="edit_node" style="display: none;" class="button_gen" type="button" onclick="edit_ss_node_conf(save_flag);" value="修改">	
-												<a id="continue_add" style="display: none;margin-left: 20px;"><input id="continue_add_box" type="checkbox"  />连续添加</a>
+											</fieldset>
+											<div class="ss-editor-actions">
+												<input class="button_gen" type="button" onclick="cancel_add_rule();" id="cancelBtn" value="取消">
+												<input id="add_node" class="ss_btn" type="button" onclick="add_ss_node_conf(save_flag);" value="添加">
+													<input id="edit_node" style="display: none;" class="ss_btn" type="button" onclick="edit_ss_node_conf(save_flag);" value="保存修改">
+												<label id="continue_add" style="display:none;"><input id="continue_add_box" type="checkbox" />连续添加</label>
+												<span id="ss_node_editor_status" class="ss-table-feedback" role="status" aria-live="polite"></span>
 											</div>	
 										      <!--===================================Ending of vpnc setting Content===========================================-->			
 										</div>
 										
 										<!--=====bacic show =====-->
-										<div id="tablet_1">
+										<div id="tablet_1" role="tabpanel" aria-labelledby="show_btn1">
 											<table style="margin:-1px 0px 0px 0px;" width="100%" border="0" align="center" cellpadding="4" cellspacing="0" bordercolor="#6b8fa3" class="FormTable ss-settings-table" >
 											<colgroup><col class="ss-label-column" /><col /></colgroup>
 												<tr class="ss-group"><td colspan="2">节点</td></tr>
 												<tr id="node_select">
 													<th width="35%"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(15)">节点选择</a></th>
 													<td>
-														<select id="ssconf_basic_node" name="ssconf_basic_node" style="width:auto;min-width:164px;max-width:300px;margin:0px 0px 0px 2px;" class="input_option" onchange="ss_node_sel();" ></select>
+														<select aria-label="节点选择" id="ssconf_basic_node" name="ssconf_basic_node" style="width:auto;min-width:164px;max-width:300px;margin:0px 0px 0px 2px;" class="input_option" onchange="ss_node_sel();" ></select>
 													</td>
 												<!--== <th width="15%"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(15)">分享节点</a></th>===-->
 												</tr>
@@ -4761,7 +4477,7 @@ function set_cron(action) {
 														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(1)">模式</a>
 														</th>
 													<td>
-														<select id="ss_basic_mode" name="ss_basic_mode" style="width:164px;margin:0px 0px 0px 2px;" class="input_option" onchange="verifyFields(this, 1);" >
+														<select aria-label="模式" id="ss_basic_mode" name="ss_basic_mode" style="width:164px;margin:0px 0px 0px 2px;" class="input_option" onchange="verifyFields(this, 1);" >
 															<option value="1">【1】 gfwlist模式</option>
 															<option value="2">【2】 大陆白名单模式</option>
 															<option value="3">【3】 游戏模式</option>
@@ -4775,13 +4491,13 @@ function set_cron(action) {
 														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(27)"><font color="#ffcc00">使用json配置</font></a>
 													</th>
 													<td>
-														<input type="checkbox" id="ss_basic_v2ray_use_json" name="ss_basic_v2ray_use_json" onclick="verifyFields(this, 1);" value="0">
+														<input aria-label="使用json配置" type="checkbox" id="ss_basic_v2ray_use_json" name="ss_basic_v2ray_use_json" onclick="verifyFields(this, 1);" value="0">
 													</td>
 												</tr>
 												<tr id="ss_naive_protocol_tr" style="display: none;">
 													<th width="35%">NaiveProxy 协议</th>
 													<td>
-														<select id="ss_basic_naive_protocol" name="ss_basic_naive_protocol" style="width:164px;margin:0px 0px 0px 2px;" class="input_option">
+														<select aria-label="NaiveProxy 协议" id="ss_basic_naive_protocol" name="ss_basic_naive_protocol" style="width:164px;margin:0px 0px 0px 2px;" class="input_option">
 															<option value="https">https</option>
 															<option value="quic">quic</option>
 														</select>
@@ -4789,11 +4505,11 @@ function set_cron(action) {
 												</tr>								
 												<tr id="v2ray_protocol_basic_tr" style="display: none;">
 													<th width="35%">
-														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(109)"><font color="#ffcc00">协议protocol（vmess/vless）</font></a>
+														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(109)"><font color="#ffcc00">Xray 协议</font></a>
 													</th>
 													<td>
-														<!-- <input type="text" name="ss_basic_v2ray_protocol" id="ss_basic_v2ray_protocol"  class="input_ss_table" maxlength="300" value=""/>-->
-														<select id="ss_basic_v2ray_protocol" name="ss_basic_v2ray_protocol" style="width:164px;margin:0px 0px 0px 2px;" class="input_option"  onchange="protocol_change_on(this.value);">
+														<!-- <input aria-label="Xray 协议" type="text" name="ss_basic_v2ray_protocol" id="ss_basic_v2ray_protocol"  class="input_ss_table" maxlength="300" value=""/>-->
+														<select aria-label="Xray 协议" id="ss_basic_v2ray_protocol" name="ss_basic_v2ray_protocol" style="width:164px;margin:0px 0px 0px 2px;" class="input_option"  onchange="protocol_change_on(this.value);">
 															<option value="vmess">vmess</option>
 															<option value="vless">vless</option>
 														<!--	<option value="trojan">trojan</option>-->
@@ -4802,10 +4518,10 @@ function set_cron(action) {
 												</tr>
 												<tr id="trojan_binary_basic_tr" style="display: none;">
 													<th width="35%">
-														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(108)"><font color="#ffcc00">协议（Trojan/Trojan-Go/Hysteria2/AnyTLS）</font></a>
+														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(108)"><font color="#ffcc00">节点协议</font></a>
 													</th>
 													<td>
-														<select id="ss_basic_trojan_binary" name="ss_basic_trojan_binary" style="width:164px;margin:0px 0px 0px 2px;" class="input_option"  onchange="verifyFields(this, 1);">
+														<select aria-label="节点协议" id="ss_basic_trojan_binary" name="ss_basic_trojan_binary" style="width:164px;margin:0px 0px 0px 2px;" class="input_option"  onchange="verifyFields(this, 1);">
 															<option value="Trojan">Trojan</option>
 															<option value="Trojan-Go">Trojan-Go</option>
 															<option value="Hysteria2">Hysteria2</option>
@@ -4816,31 +4532,31 @@ function set_cron(action) {
 												<tr id="server_tr">
 													<th id="server_th" width="35%"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(2)">服务器</a></th>
 													<td>
-														<input type="text" class="input_ss_table" id="ss_basic_server" name="ss_basic_server" maxlength="100" value=""/>
+														<input aria-label="服务器" type="text" class="input_ss_table" id="ss_basic_server" name="ss_basic_server" maxlength="100" value=""/>
 													</td>
 												</tr>
 												<tr id="port_tr">
 													<th id="port_th" width="35%"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(3)">服务器端口</a></th>
 													<td>
-														<input type="text" class="input_ss_table" id="ss_basic_port" name="ss_basic_port" maxlength="100" value="" />
+														<input aria-label="服务器端口" type="text" class="input_ss_table" id="ss_basic_port" name="ss_basic_port" maxlength="100" value="" />
 													</td>
 												</tr>
 												<tr id="ss_naive_user_tr" style="display: none;">
 													<th width="35%">账户</th>
 													<td>
-														<input type="text" name="ss_basic_naive_user" id="ss_basic_naive_user"  class="input_ss_table" maxlength="100" value="" />
+														<input aria-label="账户" type="text" name="ss_basic_naive_user" id="ss_basic_naive_user"  class="input_ss_table" maxlength="100" value="" />
 													</td>
 												</tr>
 												<tr id="pass_tr">
 													<th id="pass_th" width="35%"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(4)">密码</a></th>
 													<td>
-														<input type="password" name="ss_basic_password" id="ss_basic_password" class="input_ss_table" autocomplete="off" autocorrect="off" autocapitalize="off" maxlength="100" value="" readonly onBlur="switchType(this, false);" onFocus="switchType(this, true);this.removeAttribute('readonly');"/>
+														<div class="ss-secret-field"><input aria-label="密码" type="password" name="ss_basic_password" id="ss_basic_password" class="input_ss_table" autocomplete="off" autocorrect="off" autocapitalize="off" maxlength="100" value=""/><button type="button" class="button_gen ss-secret-toggle" id="ss_basic_password_visibility" aria-label="显示节点密码" aria-controls="ss_basic_password" aria-pressed="false" onclick="setSecretVisibility(this, this.getAttribute('aria-pressed') !== 'true')">显示</button></div>
 													</td>
 												</tr>											
 												<tr id="method_tr">
 													<th width="35%"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(5)">加密方式</a></th>
 													<td>
-														<select id="ss_basic_method" name="ss_basic_method" style="width:300px;margin:0px 0px 0px 2px;" class="input_option" onchange="verifyFields(this, 1);">
+														<select aria-label="加密方式" id="ss_basic_method" name="ss_basic_method" style="width:300px;margin:0px 0px 0px 2px;" class="input_option" onchange="verifyFields(this, 1);">
 															<option value="none" selected>none</option>
 															<option value="rc4">rc4</option>
 															<option value="rc4-md5">rc4-md5</option>
@@ -4876,7 +4592,7 @@ function set_cron(action) {
 												<tr id="ss_v2ray_plugin">
 													<th width="35%">SIP003 plugin</th>
 													<td>
-														<select id="ss_basic_ss_v2ray_plugin" name="ss_basic_ss_v2ray_plugin" style="width:164px;margin:0px 0px 0px 2px;" class="input_option"  onchange="verifyFields(this, 1);" >
+														<select aria-label="SIP003 plugin" id="ss_basic_ss_v2ray_plugin" name="ss_basic_ss_v2ray_plugin" style="width:164px;margin:0px 0px 0px 2px;" class="input_option"  onchange="verifyFields(this, 1);" >
 															<option class="content_input_fd" value="0">关闭</option>
 																
 															<option class="content_input_fd" value="2">simple-obfs</option>
@@ -4886,14 +4602,14 @@ function set_cron(action) {
 												<tr id="ss_v2ray_plugin_opts">
 													<th width="35%">SIP003 plugin参数</th>
 													<td>
-														<input type="text" name="ss_basic_ss_v2ray_plugin_opts" id="ss_basic_ss_v2ray_plugin_opts" placeholder="tls;host=cloudfront.com"  class="input_ss_table" style="width:300px;" maxlength="100" value=""/>
+														<input aria-label="SIP003 plugin参数" type="text" name="ss_basic_ss_v2ray_plugin_opts" id="ss_basic_ss_v2ray_plugin_opts" placeholder="tls;host=cloudfront.com"  class="input_ss_table" style="width:300px;" maxlength="100" value=""/>
 													</td>
 												</tr>
 												
 												<tr id="ss_basic_rss_protocol_tr">
 													<th width="35%"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(8)">协议 (protocol)</a></th>
 													<td>
-														<select id="ss_basic_rss_protocol" name="ss_basic_rss_protocol" style="width:164px;margin:0px 0px 0px 2px;" class="input_option" onchange="verifyFields(this, 1);" >
+														<select aria-label="协议 (protocol)" id="ss_basic_rss_protocol" name="ss_basic_rss_protocol" style="width:164px;margin:0px 0px 0px 2px;" class="input_option" onchange="verifyFields(this, 1);" >
 															<option class="content_input_fd" value="origin">origin</option>
 															<option class="content_input_fd" value="verify_simple">verify_simple</option>
 															<option class="content_input_fd" value="verify_sha1">verify_sha1</option>
@@ -4915,13 +4631,13 @@ function set_cron(action) {
 												<tr id="ss_basic_rss_protocol_param_tr">
 													<th width="35%"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(54)">协议参数 (protocol_param)</a></th>
 													<td>
-														<input type="password" name="ss_basic_rss_protocol_param" id="ss_basic_rss_protocol_param" placeholder="id:password"  class="input_ss_table" maxlength="100" value="" readonly onBlur="switchType(this, false);" onFocus="switchType(this, true);this.removeAttribute('readonly');"/>
+														<div class="ss-secret-field"><input aria-label="协议参数 (protocol_param)" autocomplete="off" type="password" name="ss_basic_rss_protocol_param" id="ss_basic_rss_protocol_param" placeholder="id:password"  class="input_ss_table" maxlength="100" value=""/><button type="button" class="button_gen ss-secret-toggle" id="ss_basic_rss_protocol_param_visibility" aria-label="显示协议参数" aria-controls="ss_basic_rss_protocol_param" aria-pressed="false" onclick="setSecretVisibility(this, this.getAttribute('aria-pressed') !== 'true')">显示</button></div>
 													</td>
 												</tr>
 												<tr id="ss_basic_rss_obfs_tr">
 													<th width="35%"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(9)">混淆 (obfs)</a></th>
 													<td>
-														<select id="ss_basic_rss_obfs" name="ss_basic_rss_obfs" style="width:164px;margin:0px 0px 0px 2px;" class="input_option"  onchange="verifyFields(this, 1);" >
+														<select aria-label="混淆 (obfs)" id="ss_basic_rss_obfs" name="ss_basic_rss_obfs" style="width:164px;margin:0px 0px 0px 2px;" class="input_option"  onchange="verifyFields(this, 1);" >
 															<option class="content_input_fd" value="plain">plain</option>
 															<option class="content_input_fd" value="http_simple">http_simple</option>
 															<option class="content_input_fd" value="http_post">http_post</option>
@@ -4933,16 +4649,16 @@ function set_cron(action) {
 												<tr id="ss_basic_ticket_tr">
 													<th width="35%"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(11)">混淆参数 (obfs_param)</a></th>
 													<td>
-														<input type="text" name="ss_basic_rss_obfs_param" id="ss_basic_rss_obfs_param" placeholder="cloudflare.com"  class="input_ss_table" maxlength="300" value=""/>
+														<input aria-label="混淆参数 (obfs_param)" type="text" name="ss_basic_rss_obfs_param" id="ss_basic_rss_obfs_param" placeholder="cloudflare.com"  class="input_ss_table" maxlength="300" value=""/>
 													</td>
 												</tr>
 										      	<!--===================================v2ray===========================================-->			
 												<tr id="v2ray_uuid_basic_tr" style="display: none;">
 													<th width="35%">
-														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(49)"><font color="#ffcc00" id="use_uuid_on">用户id（id）</font></a>
+														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(49)"><font color="#ffcc00" id="use_uuid_on">用户 ID</font></a>
 													</th>
 													<td>
-														<input type="text" name="ss_basic_v2ray_uuid" id="ss_basic_v2ray_uuid"  class="input_ss_table" style="width:300px;" maxlength="300" value="" readonly onBlur="switchType(this, false);" onFocus="switchType(this, true);this.removeAttribute('readonly');"/>
+														<div class="ss-secret-field"><input aria-label="用户 ID" autocomplete="off" type="password" name="ss_basic_v2ray_uuid" id="ss_basic_v2ray_uuid"  class="input_ss_table" style="width:300px;" maxlength="300" value=""/><button type="button" class="button_gen ss-secret-toggle" id="ss_basic_v2ray_uuid_visibility" aria-label="显示用户 ID" aria-controls="ss_basic_v2ray_uuid" aria-pressed="false" onclick="setSecretVisibility(this, this.getAttribute('aria-pressed') !== 'true')">显示</button></div>
 													</td>
 												</tr>															
 												<tr id="v2ray_alterid_basic_tr" style="display: none;">
@@ -4950,7 +4666,7 @@ function set_cron(action) {
 														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(48)"><font color="#ffcc00">额外ID (Alterld)</font></a>
 													</th>
 													<td>
-														<input type="text" name="ss_basic_v2ray_alterid" id="ss_basic_v2ray_alterid"  class="input_ss_table" maxlength="300" value=""/>
+														<input aria-label="额外ID (Alterld)" type="text" name="ss_basic_v2ray_alterid" id="ss_basic_v2ray_alterid"  class="input_ss_table" maxlength="300" value=""/>
 													</td>
 												</tr>			
 												<tr id="v2ray_security_basic_tr" style="display: none;">
@@ -4958,7 +4674,7 @@ function set_cron(action) {
 														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(47)"><font color="#ffcc00">加密方式 (security)</font></a>
 													</th>
 													<td>
-														<select id="ss_basic_v2ray_security" name="ss_basic_v2ray_security" style="width:164px;margin:0px 0px 0px 2px;" class="input_option">
+														<select aria-label="加密方式 (security)" id="ss_basic_v2ray_security" name="ss_basic_v2ray_security" style="width:164px;margin:0px 0px 0px 2px;" class="input_option">
 															<option value="none">不加密</option>
 															<option value="auto">自动</option>
 															<option value="aes-128-cfb">aes-128-cfb</option>
@@ -4972,7 +4688,7 @@ function set_cron(action) {
 														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(35)"><font color="#ffcc00">传输协议 (network)</font></a>
 													</th>
 													<td>
-														<select id="ss_basic_v2ray_network" name="ss_basic_v2ray_network" style="width:164px;margin:0px 0px 0px 2px;" class="input_option" onchange="verifyFields(this, 1);">
+														<select aria-label="传输协议 (network)" id="ss_basic_v2ray_network" name="ss_basic_v2ray_network" style="width:164px;margin:0px 0px 0px 2px;" class="input_option" onchange="verifyFields(this, 1);">
 															<option value="tcp">tcp</option>
 															<option value="kcp" disabled>kcp（旧配置不受当前核心支持）</option>
 															<option value="ws">ws</option>
@@ -4987,7 +4703,7 @@ function set_cron(action) {
 														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(119)"><font color="#ffcc00">Trojan 混淆</font></a>
 													</th>
 													<td>
-														<select id="ss_basic_trojan_network" name="ss_basic_trojan_network" style="width:164px;margin:0px 0px 0px 2px;" class="input_option"  onchange="verifyFields(this, 1);">
+														<select aria-label="Trojan 混淆" id="ss_basic_trojan_network" name="ss_basic_trojan_network" style="width:164px;margin:0px 0px 0px 2px;" class="input_option"  onchange="verifyFields(this, 1);">
 															<option value="0">none</option>
 															<option value="1">websocket</option>
 														</select>
@@ -4998,7 +4714,7 @@ function set_cron(action) {
 														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(36)"><font color="#ffcc00">tcp伪装类型 (type)</font></a>
 													</th>
 													<td>
-														<select id="ss_basic_v2ray_headtype_tcp" name="ss_basic_v2ray_headtype_tcp" style="width:164px;margin:0px 0px 0px 2px;" class="input_option" onchange="verifyFields(this, 1);">
+														<select aria-label="tcp伪装类型 (type)" id="ss_basic_v2ray_headtype_tcp" name="ss_basic_v2ray_headtype_tcp" style="width:164px;margin:0px 0px 0px 2px;" class="input_option" onchange="verifyFields(this, 1);">
 															<option value="none">不伪装</option>
 															<option value="http">伪装http</option>
 														</select>
@@ -5009,7 +4725,7 @@ function set_cron(action) {
 														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(37)"><font color="#ffcc00">kcp伪装类型 (type)</font></a>
 													</th>
 													<td>
-														<select id="ss_basic_v2ray_headtype_kcp" name="ss_basic_v2ray_headtype_kcp" style="width:164px;margin:0px 0px 0px 2px;" class="input_option" onchange="verifyFields(this, 1);">
+														<select aria-label="kcp伪装类型 (type)" id="ss_basic_v2ray_headtype_kcp" name="ss_basic_v2ray_headtype_kcp" style="width:164px;margin:0px 0px 0px 2px;" class="input_option" onchange="verifyFields(this, 1);">
 															<option value="none">不伪装</option>
 															<option value="srtp">伪装视频通话(srtp)</option>
 															<option value="utp">伪装BT下载(uTP)</option>
@@ -5022,7 +4738,7 @@ function set_cron(action) {
 														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(28)"><font color="#ffcc00">伪装域名 (host)</font></a>
 													</th>
 													<td>
-														<input type="text" name="ss_basic_v2ray_network_host" id="ss_basic_v2ray_network_host" class="input_ss_table" style="width:300px;" placeholder="没有请留空" maxlength="300" value=""/>
+														<input aria-label="伪装域名 (host)" type="text" name="ss_basic_v2ray_network_host" id="ss_basic_v2ray_network_host" class="input_ss_table" style="width:300px;" placeholder="没有请留空" maxlength="300" value=""/>
 													</td>
 												</tr>
 												<tr class="ss-sub" id="v2ray_network_path_basic_tr" style="display: none;">
@@ -5030,7 +4746,7 @@ function set_cron(action) {
 														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(29)"><font color="#ffcc00">路径 (path) | kcp seed</font></a>
 													</th>
 													<td>
-														<input type="text" name="ss_basic_v2ray_network_path" id="ss_basic_v2ray_network_path" class="input_ss_table" style="width:300px;" placeholder="没有请留空" maxlength="300" value=""/>
+														<input aria-label="路径 (path) | kcp seed" type="text" name="ss_basic_v2ray_network_path" id="ss_basic_v2ray_network_path" class="input_ss_table" style="width:300px;" placeholder="没有请留空" maxlength="300" value=""/>
 													</td>
 												</tr>
 												<tr class="ss-sub" id="v2ray_serviceName_basic_tr" style="display: none;">
@@ -5038,7 +4754,7 @@ function set_cron(action) {
 														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(120)"><font color="#ffcc00">服务名称 (ServiceName)</font></a>
 													</th>
 													<td>
-														<input type="text" name="ss_basic_v2ray_serviceName" id="ss_basic_v2ray_serviceName" class="input_ss_table"  maxlength="300" value=""/>
+														<input aria-label="服务名称 (ServiceName)" type="text" name="ss_basic_v2ray_serviceName" id="ss_basic_v2ray_serviceName" class="input_ss_table"  maxlength="300" value=""/>
 													</td>
 												</tr>
 												<tr id="v2ray_network_security_basic_tr" style="display: none;">
@@ -5046,7 +4762,7 @@ function set_cron(action) {
 														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(30)"><font color="#ffcc00">底层传输安全</font></a>
 													</th>
 													<td>
-														<select id="ss_basic_v2ray_network_security" name="ss_basic_v2ray_network_security" onchange="verifyFields(this, 1);" style="width:164px;margin:0px 0px 0px 2px;" class="input_option">
+														<select aria-label="底层传输安全" id="ss_basic_v2ray_network_security" name="ss_basic_v2ray_network_security" onchange="verifyFields(this, 1);" style="width:164px;margin:0px 0px 0px 2px;" class="input_option">
 															<option value="none">关闭</option>
 															<option value="tls">tls</option>
 															<option value="reality">reality</option>
@@ -5058,7 +4774,7 @@ function set_cron(action) {
 														<a class="hintstyle" href="javascript:void(0);"onclick="openssHint(111)"><font color="#ffcc00">流控 (flow)</font></a>
 													</th>
 													<td>
-														<select id="ss_basic_v2ray_network_flow" name="ss_basic_v2ray_network_flow" onchange="verifyFields(this, 1);" style="width:164px;margin:0px 0px 0px 2px;" class="input_option">
+														<select aria-label="流控 (flow)" id="ss_basic_v2ray_network_flow" name="ss_basic_v2ray_network_flow" onchange="verifyFields(this, 1);" style="width:164px;margin:0px 0px 0px 2px;" class="input_option">
 															<option value=""></option>
 															<optgroup label="xtls-vision" id="vision_flow_opt_basic">
 																<option value="xtls-rprx-vision">xtls-rprx-vision</option>
@@ -5072,7 +4788,7 @@ function set_cron(action) {
 														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(113)"><font color="#ffcc00">公钥 (publicKey)</font></a>
 													</th>
 													<td>
-														<input type="text" name="ss_basic_xray_publicKey" id="ss_basic_xray_publicKey" class="input_ss_table" style="width:300px;" placeholder="没有请留空" maxlength="300" value=""/>
+														<input aria-label="公钥 (publicKey)" type="text" name="ss_basic_xray_publicKey" id="ss_basic_xray_publicKey" class="input_ss_table" style="width:300px;" placeholder="没有请留空" maxlength="300" value=""/>
 													</td>
 												</tr>
 												<tr id="xray_shortId_basic_tr" style="display: none;">
@@ -5080,22 +4796,22 @@ function set_cron(action) {
 														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(115)"><font color="#ffcc00">shortId</font></a>
 													</th>
 													<td>
-														<input type="text" name="ss_basic_xray_shortId" id="ss_basic_xray_shortId" class="input_ss_table" style="width:300px;" placeholder="没有请留空" maxlength="300" value=""/>
+														<input aria-label="shortId" type="text" name="ss_basic_xray_shortId" id="ss_basic_xray_shortId" class="input_ss_table" style="width:300px;" placeholder="没有请留空" maxlength="300" value=""/>
 													</td>
 												</tr>
 												<tr id="v2ray_network_tlshost_basic_tr" style="display: none;">
 													<th width="35%">
-														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(110)"><font color="#ffcc00">tls/xtls域名 (SNI)</font></a>
+														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(110)"><font color="#ffcc00">TLS / XTLS 域名（SNI）</font></a>
 													</th>
 													<td>
-														<input type="text" name="ss_basic_v2ray_network_tlshost" id="ss_basic_v2ray_network_tlshost" class="input_ss_table" style="width:300px;" placeholder="没有请留空" maxlength="300" value=""/>
+														<input aria-label="TLS / XTLS 域名（SNI）" type="text" name="ss_basic_v2ray_network_tlshost" id="ss_basic_v2ray_network_tlshost" class="input_ss_table" style="width:300px;" placeholder="没有请留空" maxlength="300" value=""/>
 													</td>
 												</tr>
 
 												<tr id="trojan_sni_basic_tr" style="display: none;">												
-													<th width="35%"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(110)">tls/xtls域名 (SNI)</a></th>
+													<th width="35%"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(110)">TLS / XTLS 域名（SNI）</a></th>
 													<td>
-														<input type="text" name="ss_basic_trojan_sni" id="ss_basic_trojan_sni" class="input_ss_table"  style="width:300px;" placeholder="没有请留空" maxlength="300" value=""/>
+														<input aria-label="TLS / XTLS 域名（SNI）" type="text" name="ss_basic_trojan_sni" id="ss_basic_trojan_sni" class="input_ss_table"  style="width:300px;" placeholder="没有请留空" maxlength="300" value=""/>
 													</td>
 												</tr>
 												<tr id="ss_basic_hy2_settings_tr" class="ss-hy2-row" style="display:none;">
@@ -5111,7 +4827,7 @@ function set_cron(action) {
 												<tr id="ss_basic_hy2_obfs_password_span" class="ss-hy2-row" style="display:none;">
 													<th><label for="ss_basic_hy2_obfs_password">混淆密码</label></th>
 													<td>
-														<input type="text" class="input_ss_table" id="ss_basic_hy2_obfs_password" name="ss_basic_hy2_obfs_password" placeholder="混淆密码" value="">
+														<div class="ss-secret-field"><input autocomplete="off" type="password" class="input_ss_table" id="ss_basic_hy2_obfs_password" name="ss_basic_hy2_obfs_password" placeholder="混淆密码" value=""><button type="button" class="button_gen ss-secret-toggle" id="ss_basic_hy2_obfs_password_visibility" aria-label="显示混淆密码" aria-controls="ss_basic_hy2_obfs_password" aria-pressed="false" onclick="setSecretVisibility(this, this.getAttribute('aria-pressed') !== 'true')">显示</button></div>
 													</td>
 												</tr>
 												<tr id="ss_basic_hy2_gecko_span" class="ss-hy2-row" style="display:none;">
@@ -5163,7 +4879,7 @@ function set_cron(action) {
 													</td>
 												</tr>
 												<tr id="ss_basic_hy2_fast_open_tr" class="ss-hy2-row" style="display:none;">
-													<th><label for="ss_basic_hy2_fast_open">fastOpen</label></th>
+													<th><label for="ss_basic_hy2_fast_open">快速打开（fastOpen）</label></th>
 													<td>
 														<select id="ss_basic_hy2_fast_open" name="ss_basic_hy2_fast_open" class="input_option">
 															<option value="0">关闭</option>
@@ -5172,7 +4888,7 @@ function set_cron(action) {
 													</td>
 												</tr>
 												<tr id="ss_basic_hy2_lazy_tr" class="ss-hy2-row" style="display:none;">
-													<th><label for="ss_basic_hy2_lazy">lazy</label></th>
+													<th><label for="ss_basic_hy2_lazy">延迟连接（lazy）</label></th>
 													<td>
 														<select id="ss_basic_hy2_lazy" name="ss_basic_hy2_lazy" class="input_option">
 															<option value="0">关闭</option>
@@ -5184,7 +4900,7 @@ function set_cron(action) {
 												<tr id="fingerprint_basic_tr" style="display: none;">
 													<th width="35%"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(114)">指纹 (fingerprint)</a></th>							
 													<td>
-														<select id="ss_basic_fingerprint" name="ss_basic_fingerprint" onchange="verifyFields(this, 1);" style="width:164px;margin:0px 0px 0px 2px;" class="input_option">
+														<select aria-label="指纹 (fingerprint)" id="ss_basic_fingerprint" name="ss_basic_fingerprint" onchange="verifyFields(this, 1);" style="width:164px;margin:0px 0px 0px 2px;" class="input_option">
 															<option value="">关闭</option>
 															<option value="firefox">firefox</option>
 															<option value="chrome">chrome</option>
@@ -5204,7 +4920,7 @@ function set_cron(action) {
 														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(112)">允许不安全</a>
 													</th>
 													<td>
-														<input type="checkbox" id="ss_basic_allowinsecure" name="ss_basic_allowinsecure" onclick="verifyFields(this, 1);" value="0">
+														<input aria-label="允许不安全" type="checkbox" id="ss_basic_allowinsecure" name="ss_basic_allowinsecure" onclick="verifyFields(this, 1);" value="0">
 													</td>
 												</tr>
 												<tr id="fragment_basic_tr" style="display: none;">
@@ -5212,7 +4928,7 @@ function set_cron(action) {
 														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(117)">开启片段</a>
 													</th>
 													<td>
-														<input type="checkbox" id="ss_basic_fragment" name="ss_basic_fragment" onclick="verifyFields(this, 1);" value="0">
+														<input aria-label="开启片段" type="checkbox" id="ss_basic_fragment" name="ss_basic_fragment" onclick="verifyFields(this, 1);" value="0">
 													</td>
 												</tr>
 												<tr id="v2ray_mux_enable_basic_tr" style="display: none;">
@@ -5220,7 +4936,7 @@ function set_cron(action) {
 														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(31)"><font color="#ffcc00">多路复用 (Mux)</font></a>
 													</th>
 													<td>
-														<input type="checkbox" id="ss_basic_v2ray_mux_enable" name="ss_basic_v2ray_mux_enable" onclick="verifyFields(this, 1);" value="0">
+														<input aria-label="多路复用 (Mux)" type="checkbox" id="ss_basic_v2ray_mux_enable" name="ss_basic_v2ray_mux_enable" onclick="verifyFields(this, 1);" value="0">
 													</td>
 												</tr>
 												<tr id="v2ray_mux_concurrency_basic_tr" style="display: none;">
@@ -5228,35 +4944,31 @@ function set_cron(action) {
 													<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(32)"><font color="#ffcc00">Mux并发连接数</font></a>
 													</th>
 													<td>
-														<input type="text" name="ss_basic_v2ray_mux_concurrency" id="ss_basic_v2ray_mux_concurrency"  class="input_ss_table" maxlength="300" value=""/>
+														<input aria-label="Mux并发连接数" type="text" name="ss_basic_v2ray_mux_concurrency" id="ss_basic_v2ray_mux_concurrency"  class="input_ss_table" maxlength="300" value=""/>
 													</td>
 												</tr>
 												<tr id="v2ray_json_basic_tr" style="display: none;">
-													<th width="35%">v2ray json</th>
+													<th width="35%"><label for="ss_basic_v2ray_json">自定义 JSON</label></th>
 													<td>
-														<textarea  placeholder="# 此处填入v2ray json，内容可以是标准的也可以是压缩的
-																	# 请保证你json内的outbound配置正确！！！
-																	# ------------------------------------
-																	# 同样支持vmess://链接填入，格式如下：
-																	vmess://ew0KICAidiI6ICIyIiwNCiAgInBzIjogIjIzMyIsDQogICJhZGQiOiAiMjMzLjIzMy4yMzMuMjMzIiwNCiAgInBvcnQiOiAiMjMzIiwNCiAgImlkIjogImFlY2EzYzViLTc0NzktNDFjMy1hMWUzLTAyMjkzYzg2Y2EzOCIsDQogICJhaWQiOiAiMjMzIiwNCiAgIm5ldCI6ICJ3cyIsDQogICJ0eXBlIjogIm5vbmUiLA0KICAiaG9zdCI6ICJ3d3cuMjMzLmNvbSIsDQogICJwYXRoIjogIi8yMzMiLA0KICAidGxzIjogInRscyINCn0=" rows="12" style="width:99%; font-family:'Lucida Console'; font-size:12px;background:#475A5F;color:#FFFFFF;" id="ss_basic_v2ray_json" name="ss_basic_v2ray_json" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" title=""></textarea>
+														<textarea placeholder="粘贴包含 outbound 的 JSON 配置，或 vmess:// 链接。" rows="12" style="width:99%; font-family:'Lucida Console'; font-size:12px;background:#475A5F;color:#FFFFFF;" id="ss_basic_v2ray_json" name="ss_basic_v2ray_json" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" title=""></textarea>
 													</td>
 												</tr>
 												<tr id="v2ray_binary_update_tr" style="display: none;">
-													<th width="35%">其它</th>
+													<th>代理核心</th>
 													<td>
-														<a type="button" class="ss_btn" style="cursor:pointer" onclick="ss_binary_update(2)">更新XRay程序</V2R></a>
+														<button type="button" class="button_gen" onclick="ss_binary_update(2)">更新 Xray 核心</button>
 													</td>
 												</tr>
 												<tr id="ss_naive_binary_update_tr" style="display: none;">
-													<th width="35%">其它</th>
+													<th>代理核心</th>
 													<td>
-														<a type="button" class="ss_btn" style="cursor:pointer" onclick="ss_binary_update(3)">更新NaiveProxy程序</a>
+														<button type="button" class="button_gen" onclick="ss_binary_update(3)">更新 NaiveProxy 核心</button>
 													</td>
 												</tr>	
 												<tr id="ss_hysteria_binary_update_tr" style="display: none;">
-													<th width="35%">其它</th>
+													<th>代理核心</th>
 													<td>
-														<a type="button" class="ss_btn" style="cursor:pointer" onclick="ss_binary_update(4)">更新Hysteria2程序</a>
+														<button type="button" class="button_gen" onclick="ss_binary_update(4)">更新 Hysteria2 核心</button>
 													</td>
 												</tr>	
 											</table>
@@ -5276,7 +4988,7 @@ function set_cron(action) {
 												</tr>
 											</table>
 										</div>
-										<div id="ss_node_list_table_td" style="display: none;">
+										<div id="ss_node_list_table_td" role="tabpanel" aria-labelledby="show_btn1_1" style="display: none;">
 											<div id="ss_node_list_table_main" style="width:748px;">
 												<table id="ss_node_list_table" style="margin:-1px 0px 0px 0px;" width="100%" border="1" align="center" cellpadding="4" cellspacing="0" bordercolor="#6b8fa3" class="FormTable1">
 													<tr id="hide_when_folw" height="40px" style="display: none;">
@@ -5297,29 +5009,25 @@ function set_cron(action) {
 												<tr>
 													<th style="width:20%;">延迟测试</th>
 													<td>
-														<select id="ssconf_basic_test_node" name="ssconf_basic_test_node" style="width:124px;margin:0px 0px 0px 2px;" class="input_option">
+														<select aria-label="测速节点" id="ssconf_basic_test_node" name="ssconf_basic_test_node" style="width:124px;margin:0px 0px 0px 2px;" class="input_option">
 														</select>
-														<select id="ssconf_basic_test_domain" name="ssconf_basic_test_domain" style="width:160px;margin:0px 0px 0px 2px;" class="input_option">
+														<select aria-label="测速目标" id="ssconf_basic_test_domain" name="ssconf_basic_test_domain" style="width:160px;margin:0px 0px 0px 2px;" class="input_option">
 															<option class="content_input_fd" value="https://www.google.com.hk/">google</option>
 															<option class="content_input_fd" value="https://www.gstatic.com/generate_204">gstatic</option>
 														</select>
-														<input class="ss_btn" style="cursor:pointer;" onClick="remove_test()" type="button" value="清空结果"/>
-														<input class="ss_btn" style="cursor:pointer;" onClick="web_test()" type="button" value="开始测试"/>
+														<input id="ss_test_clear" class="button_gen" onClick="remove_test()" type="button" value="清空结果"/>
+														<input id="ss_test_start" class="ss_btn" onClick="web_test()" type="button" value="开始测试"/>
+														<span id="ss_node_test_status" class="ss-table-feedback" role="status" aria-live="polite"></span>
 													</td>
 												</tr>
 											</table>
-											<table>
-												<tr>
-													<td>
-														<div id="node_return_button" class="apply_gen" style="margin-left: 188px;;float: left;">
-															<input id="add_ss_node" class="button_gen" onClick="Add_profile()" type="button" value="添加节点"/>
-														</div>
-													</td>
-												</tr>
-											</table>
+											<div id="node_return_button" class="ss-node-actions">
+												<input id="add_ss_node" class="button_gen" onClick="Add_profile()" type="button" value="添加节点"/>
+												<span id="ss_node_status" class="ss-table-feedback" role="status" aria-live="polite"></span>
+											</div>
 										</div>
 										<!--=====tablet_2=====-->
-										<div id="tablet_2" style="display: none;">
+										<div id="tablet_2" role="tabpanel" aria-labelledby="show_btn2" style="display: none;">
 											<table style="margin:-1px 0px 0px 0px;" width="100%" border="1" align="center" cellpadding="4" cellspacing="0" bordercolor="#6b8fa3" class="FormTable ss-settings-table">
 											<colgroup><col class="ss-label-column" /><col /></colgroup>
 												<tr id="dns_plan_china">
@@ -5363,7 +5071,7 @@ function set_cron(action) {
 															</select>
 															<input type="text" class="input_ss_table" id="ss_dns2socks_user" name="ss_dns2socks_user" style="width:160px" placeholder="需端口号如：8.8.8.8:53" value="8.8.8.8:53">
 															<input type="text" class="input_ss_table" id="ss_chinadns1_user" name="ss_chinadns1_user" style="width:160px" placeholder="需端口号如：8.8.8.8:53" value="8.8.8.8:53">
-															<input type="text" class="input_ss_table" id="ss_chinadns_user" name="ss_chinadns_user" style="width:160px" placeholder="需端口号如：8.8.8.8:53" value="8.8.8.8:53">
+															<input type="text" class="input_ss_table" id="ss_chinadns_user" name="ss_chinadns_user" style="width:160px" placeholder="114.114.114.114,8.8.8.8" value="8.8.8.8:53" aria-label="ChinaDNS 上游地址，可用英文逗号分隔">
 															<input type="text" class="input_ss_table" id="ss_sstunnel_user" name="ss_sstunnel_user" style="width:160px" placeholder="需端口号如：8.8.8.8:53" value="8.8.8.8:53">
 															<input type="text" class="input_ss_table" id="ss_direct_user" name="ss_direct_user" style="width:160px" placeholder="需端口号如：8.8.8.8#53" value="8.8.8.8#53">
 														</div>
@@ -5442,7 +5150,7 @@ bogus-nxdomain=220.250.64.18" rows="8" style="width:99%; font-family:'Lucida Con
 											</table>
 										</div>
 										<!--=====tablet_3=====-->
-										<div id="tablet_3" style="display: none;">
+										<div id="tablet_3" role="tabpanel" aria-labelledby="show_btn3" style="display: none;">
 											<table style="margin:-1px 0px 0px 0px;" width="100%" border="1" align="center" cellpadding="4" cellspacing="0" bordercolor="#6b8fa3" class="FormTable ss-settings-table">
 											<colgroup><col class="ss-label-column" /><col /></colgroup>
 												<tr id="ss_wan_white_ip_tr">
@@ -5495,7 +5203,7 @@ taobao.com
 												</tr>
 											</table>
 										</div>
-										<div id="tablet_4" style="display: none;">
+										<div id="tablet_4" role="tabpanel" aria-labelledby="show_btn4" style="display: none;">
 											<table style="margin:-1px 0px 0px 0px;" width="100%" border="1" align="center" cellpadding="4" cellspacing="0" bordercolor="#6b8fa3" class="FormTable ss-settings-table" >
 											<colgroup><col class="ss-label-column" /><col /></colgroup>
 												<tr  id="gfw_number">
@@ -5563,19 +5271,20 @@ taobao.com
 															<option value="23">23:00点</option>
 														</select>
 															&nbsp;
-															<a id="update_choose">
-																<input type="checkbox" id="ss_basic_gfwlist_update" title="选择此项应用gfwlist自动更新">gfwlist
-																<input type="checkbox" id="ss_basic_chnroute_update">chnroute
-																<input type="checkbox" id="ss_basic_cdn_update">CDN
-															</a>
-															<a type="button" class="ss_btn" style="cursor:pointer" onclick="updatelist(1)">保存设置</a>
-															<a type="button" class="ss_btn" style="cursor:pointer" onclick="updatelist(2)">立即更新</a>
+														<span id="update_choose">
+															<label><input type="checkbox" id="ss_basic_gfwlist_update">gfwlist</label>
+															<label><input type="checkbox" id="ss_basic_chnroute_update">chnroute</label>
+															<label><input type="checkbox" id="ss_basic_cdn_update">CDN</label>
+														</span>
+														<button type="button" class="ss_btn" id="ss_rules_save" onclick="updatelist(1)">保存定时设置</button>
+														<button type="button" class="ss_btn" id="ss_rules_update" onclick="updatelist(2)">立即更新全部规则</button>
+														<span id="ss_rules_info" role="status"></span>
 													</td>
 												</tr>
 											</table>
 										</div>
 										<!--====LAN ACL=====-->
-										<div id="tablet_5" style="display: none;">
+										<div id="tablet_5" role="tabpanel" aria-labelledby="show_btn5" style="display: none;">
 											<table id="ACL_table" style="margin:-1px 0px 0px 0px;" width="100%" border="1" align="center" cellpadding="4" cellspacing="0" bordercolor="#6b8fa3" class="FormTable" >
 													<tr>
 														<th style="width:180px;">主机IP地址</th>
@@ -5587,18 +5296,18 @@ taobao.com
 													<tr>
 												<td class="ss-acl-ip-cell">
 													<div class="ss-acl-ip-control">
-														<input type="text" maxlength="15" class="input_15_table" id="ss_acl_ip" name="ss_acl_ip" align="left" onkeypress="return validator.isIPAddr(this, event)" autocomplete="off" onClick="hideClients_Block();" autocorrect="off" autocapitalize="off">
-												<button type="button" id="pull_arrow" class="ss-acl-ip-trigger" onclick="pullLANIPList(this);" title="<#select_IP#>"><span class="ss-acl-ip-arrow"></span></button>
+														<input type="text" maxlength="15" class="input_15_table" aria-label="主机 IPv4 地址" placeholder="192.168.1.10" id="ss_acl_ip" name="ss_acl_ip" align="left" onkeypress="return validator.isIPAddr(this, event)" autocomplete="off" onClick="hideClients_Block();" autocorrect="off" autocapitalize="off">
+												<button type="button" id="pull_arrow" aria-label="选择局域网主机" aria-controls="ClientList_Block" aria-expanded="false" class="ss-acl-ip-trigger" onclick="pullLANIPList(this);" title="<#select_IP#>"><span class="ss-acl-ip-arrow"></span></button>
 													</div>
 													<div id="ClientList_Block" class="clientlist_dropdown"></div>
 														</td>
 														<td>
-															<input type="text" id="ss_acl_name" name="ss_acl_name" class="input_ss_table" maxlength="50" style="width:140px;" placeholder="" />
+															<input type="text" aria-label="主机别名" id="ss_acl_name" name="ss_acl_name" class="input_ss_table" maxlength="50" style="width:140px;" placeholder="可选" />
 														</td>
 														<td>
-															<select id="ss_acl_mode" name="ss_acl_mode" style="width:160px;margin:0px 0px 0px 2px;" class="input_option" onchange="set_mode_1(this);">
+															<select aria-label="访问模式" id="ss_acl_mode" name="ss_acl_mode" style="width:160px;margin:0px 0px 0px 2px;" class="input_option" onchange="set_mode_1(this);">
 																<option value="0">不通过代理</option>
-																<option value="1">gfwlist模式</option>
+																<option value="1" selected="selected">gfwlist模式</option>
 																<option value="2">大陆白名单模式</option>
 																<option value="3">游戏模式</option>
 																<option value="5">全局代理模式</option>
@@ -5606,41 +5315,42 @@ taobao.com
 															</select>
 														</td>
 														<td>
-															<select id="ss_acl_port" name="ss_acl_port" style="width:100%;margin:0;box-sizing:border-box;" class="input_option ss-acl-port">
+															<select aria-label="目标端口" id="ss_acl_port" name="ss_acl_port" style="width:100%;margin:0;box-sizing:border-box;" class="input_option ss-acl-port">
 																<option value="80,443">80,443</option>
 																<option value="22,80,443">22,80,443</option>
 																<option value="all">all</option>
 															</select>
 														</td>
 														<td style="width:66px">
-															<input style="margin-left: 6px;margin: -3px 0px -5px 6px;" type="button" class="add_btn" onclick="addTr()" value="" />
+														<button type="button" id="ss_acl_add" class="button_gen ss-row-action" aria-label="添加访问规则" title="添加访问规则" onclick="addTr()">添加</button>
 														</td>
 													</tr>
 											</table>
+											<div id="ss_acl_status" class="ss-table-feedback" role="status" aria-live="polite"></div>
 											<div id="ACL_note">
-											<div><i>1&nbsp;&nbsp;默认状态下，所有局域网的主机都会走当前节点的模式（主模式），相当于即不启用局域网访问控制。</i></div>
-											<div><i>2&nbsp;&nbsp;当你添加了主机，并设置默认规则为不通过SS，则只有添加的主机才会走相应的模式。</i></div>
-											<div><i>3&nbsp;&nbsp;当你添加了主机，并设置默认规则为当前节点的模式，除了添加的主机才会走相应的模式，未添加的主机会走默认规则的模式。</i></div>
+												未添加主机规则时，所有局域网主机使用当前节点模式。添加规则后，其他主机按表格底部的默认规则处理。
+
 											</div>
 										</div>
 										<!--===== addon =====-->
-										<div id="tablet_6" style="display: none;">
+										<div id="tablet_6" role="tabpanel" aria-labelledby="show_btn6" style="display: none;">
 											<table style="margin:-1px 0px 0px 0px;" width="100%" border="1" align="center" cellpadding="4" cellspacing="0" bordercolor="#6b8fa3" class="FormTable ss-settings-table" >
 											<colgroup><col class="ss-label-column" /><col /></colgroup>
 												<tr>
 													<th style="width:20%;"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(24)">导出SS配置</a></th>
 													<td>
 														<input type="button" class="ss_btn" style="cursor:pointer;" onclick="download_SS_node();" value="导出配置">
-														<input type="button" class="ss_btn" style="cursor:pointer;" onclick="remove_SS_node();" value="清空配置">
+														<input type="button" id="ss_clear_button" class="ss_btn" onclick="remove_SS_node();" value="清空配置">
+														<span id="ss_clear_info" role="status"></span>
 													</td>
 												</tr>
 												<tr>
-													<th style="width:20%;"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(24)">恢复SS配置（支持ss/ssr的json节点）</a></th>
+													<th style="width:20%;"><label for="ss_file">恢复配置备份</label></th>
 													<td>
-														<input style="color:#FFCC00;*color:#000;width: 200px;" id="ss_file" type="file" name="file"/>
+														<input form="ss_backup_upload" id="ss_file" type="file" name="file" accept=".txt,text/plain"/>
 														<img id="loadingicon" style="margin-left:5px;margin-right:5px;display:none;" src="/images/InternetScan.gif"/>
-														<span id="ss_file_info" style="display:none;">完成</span>
-														<input type="button" class="ss_btn" style="cursor:pointer;" onclick="upload_ss_backup();" value="恢复配置"/>
+														<input type="button" id="ss_restore_button" class="ss_btn" onclick="upload_ss_backup();" value="恢复配置"/>
+														<span id="ss_file_info" role="status"></span>
 													</td>
 												</tr>
 												<tr>
@@ -5763,7 +5473,7 @@ taobao.com
 															</select>
 														</span>
 														<span id="_ss_basic_custom_pre"	style="display:	none;">
-															<input type="text" id="ss_basic_custom"	name="ss_basic_custom" class="input_6_table" maxlength="50"	title="填写说明：&#13;此处填写1-23之间任意小时&#13;小时间用逗号间隔，如：&#13;当天的8点、10点、15点则填入：8,10,15" placeholder="8,10,15" style="width:150px;" /> 小时
+															<input type="text" id="ss_basic_custom"	name="ss_basic_custom" class="input_6_table" maxlength="50"	title="填写说明：&#13;此处填写0-23之间任意小时&#13;小时间用逗号间隔，如：&#13;当天的8点、10点、15点则填入：8,10,15" placeholder="8,10,15" style="width:150px;" /> 小时
 														</span>
 														<span id="_ss_basic_time_pre" style="display: none;">
 															<select	id="ss_basic_time_hour"	name="ss_basic_time_hour" style="margin:0px	0px	0px	2px;" class="input_option" >
@@ -5856,7 +5566,8 @@ taobao.com
 															</select>
 														</span>
 														<span id="_ss_basic_send_text" style="display: none;">重启插件</span>
-														<a type="button" class="ss_btn" style="cursor:pointer" onclick="set_cron(1)">保存设置</a>
+														<button type="button" class="ss_btn" id="ss_schedule_save" onclick="set_cron(1)">保存定时重启</button>
+														<span id="ss_schedule_save_info" role="status"></span>
 													</td>
 												</tr>
 												<tr>
@@ -5877,7 +5588,8 @@ taobao.com
 															<option	value="1" selected>整个插件</option>
 															<option	value="2">dnsmasq</option>
 														</select>
-														<a type="button" class="ss_btn" style="cursor:pointer" onclick="set_cron(2)">保存设置</a>
+														<button type="button" class="ss_btn" id="ss_trigger_save" onclick="set_cron(2)">保存触发条件</button>
+														<span id="ss_trigger_save_info" role="status"></span>
 													</td>
 												</tr>
 												<tr>
@@ -5894,8 +5606,9 @@ taobao.com
 											</table>
 										</div>
 										<!--log_content-->
-										<div id="tablet_7" style="display: none;">
+										<div id="tablet_7" role="tabpanel" aria-labelledby="show_btn7" style="display: none;">
 												<div id="log_content" style="margin-top:-1px;display:none;overflow:hidden;outline: 1px solid #222;">
+													<button type="button" class="ss_btn" onclick="get_log()">重新读取</button> <span id="ss_log_info" role="status"></span>
 													<textarea cols="63" rows="36" wrap="off" readonly="readonly" id="log_content1" style="width:97%; padding-left:4px; padding-right:37px; border:0px solid #222; font-family:'Lucida Console'; font-size:11px; background:#475A5F; color:#FFFFFF;outline:none;overflow-x:hidden;" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
 												</div>
 										</div>		
@@ -5905,7 +5618,7 @@ taobao.com
 										</div>
 										<div id="ss_basic_retired_node_note" class="ss-field-help" style="display:none;" role="status">koolgame 节点已退役，只能在节点管理中删除。请选择普通节点后再保存或应用。</div>
 										<div id="apply_button" class="apply_gen">
-											<input id="ss_basic_save" class="button_gen" type="button" onclick="save()" value="保存&应用">
+											<input id="ss_basic_save" class="button_gen" type="button" onclick="save()" value="保存并应用">
 											<!--<input class="button_gen" type="button" onclick="save(1)" value="保存">-->
 										</div>
 										<div id="warn_msg_1" style="display: none;text-align:center; line-height: 4em;"><i></i></div>
