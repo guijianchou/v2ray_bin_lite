@@ -96,6 +96,73 @@ exit 7
             self.assertEqual((root / 'koolss_log_data').read_text(), saved)
             self.assertEqual(list(root.glob('capture.*')), [])
 
+    def test_apply_wrapper_bootstraps_path_recovers_truncated_record_and_avoids_tail_c(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            kbin = root / "kbin"
+            kscripts = root / "kscripts"
+            kbin.mkdir()
+            kscripts.mkdir()
+            (kscripts / "base.sh").write_text(f'PATH="{kbin}:$PATH"\nexport PATH\n')
+            # Place base64_encode, base64_decode, and jq ONLY in the bootstrapped kbin dir,
+            # and shadow tail with a failing stub to prove BusyBox builds without tail -c still archive.
+            real_jq = shutil.which("jq")
+            self.assertTrue(real_jq, "jq must be installed in test environment")
+            (kbin / "jq").write_text(f'#!/bin/sh\nexec {shlex.quote(real_jq)} "$@"\n')
+            (kbin / "base64_encode").write_text('#!/bin/sh\nexec base64\n')
+            (kbin / "base64_decode").write_text('#!/bin/sh\nexec base64 -d\n')
+            (root / "tail").write_text('#!/bin/sh\necho "tail -c unavailable" >&2\nexit 1\n')
+            (root / "ps").write_text('#!/bin/sh\necho 1234-httpd\n')
+            (root / "dbus").write_text('''#!/bin/sh
+case "$1" in
+  get) cat "$LOG_TEST_DIR/$2" 2>/dev/null ;;
+  set) value=${2#*=}; printf '%s' "$value" | cut -b 1-2400 | tr -d '\\n' > "$LOG_TEST_DIR/${2%%=*}" ;;
+  remove) rm -f "$LOG_TEST_DIR/$2" ;;
+esac
+''')
+            (root / "child").write_text('''#!/bin/sh
+printf 'CHILD_REC=%s CHILD_TRUNC=%s CHILD_ID=%s\n' "${SS_CONFIG_APPLY_RECORD:-empty}" "${SS_APPLY_RECORD_TRUNCATED:-0}" "${SS_APPLY_ID:-none}"
+awk 'BEGIN { for (i=0; i<300; i++) print "中文启动日志行", i }'
+echo 'tail-free-diagnostic' >&2
+exit 0
+''')
+            for p in [kbin / "jq", kbin / "base64_encode", kbin / "base64_decode", root / "tail", root / "ps", root / "dbus"]:
+                p.chmod(0o755)
+            wrapper = SS_CONFIG.read_text().replace(
+                "/koolshare/scripts/base.sh", str(kscripts / "base.sh")).replace(
+                "/koolshare/bin", str(kbin)).replace(
+                "/koolshare/scripts/ss_compat.sh", str(ROOT / "shadowsocks/scripts/ss_compat.sh")).replace(
+                "/koolshare/ss/ssconfig.sh", str(root / "child")).replace(
+                "/var/lock/koolss_log.lock", str(root / "lock")).replace(
+                "/tmp/koolss_apply_log", str(root / "capture"))
+            (root / "wrapper").write_text(wrapper)
+            # Minimal system PATH without kbin (and with broken tail shadowing system tail).
+            sys_path = f"{root}:/usr/bin:/bin"
+            env = dict(os.environ, PATH=sys_path, LOG_TEST_DIR=tmp)
+            # Case 1: ss_config_apply truncated by DBus, ss_runtime_apply_id/len present.
+            (root / "ss_config_apply").write_text("eyJzc19iYXNpY19lbmFibGUiOiIxIiwidHJ1bmNhdGVk")
+            (root / "ss_runtime_apply_id").write_text("1700000001000-42")
+            (root / "ss_runtime_apply_len").write_text("5000")
+            res = subprocess.run(["sh", str(root / "wrapper")], env=env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
+            self.assertIn("SS_APPLY 1700000001000-42", res.stdout)
+            self.assertIn("CHILD_REC=empty CHILD_TRUNC=1 CHILD_ID=1700000001000-42", res.stdout)
+            self.assertIn("SS_APPLY_END 1700000001000-42 0", res.stdout)
+            saved = (root / "koolss_log_data").read_text()
+            header, encoded = saved.split(":", 1)
+            self.assertEqual(header.split(), ["1700000001000-42", "0", "1", str(len(encoded))])
+            self.assertIn("tail-free-diagnostic", base64.b64decode(encoded).decode())
+            # Case 2: stale intact ss_config_apply left behind when newer apply record was rejected.
+            old_rec = base64.b64encode(json.dumps({"ss_basic_enable": "1", "ss_runtime_apply_id": "1700000001000-42"}).encode()).decode()
+            (root / "ss_config_apply").write_text(old_rec)
+            (root / "ss_runtime_apply_id").write_text("1700000009000-99")
+            (root / "ss_runtime_apply_len").write_text("6000")
+            res2 = subprocess.run(["sh", str(root / "wrapper")], env=env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(res2.returncode, 0, res2.stderr + res2.stdout)
+            self.assertIn("SS_APPLY 1700000009000-99", res2.stdout)
+            self.assertIn("CHILD_REC=empty CHILD_TRUNC=1 CHILD_ID=1700000009000-99", res2.stdout)
+            self.assertIn("SS_APPLY_END 1700000009000-99 0", res2.stdout)
+
     def test_persistent_lock_prevents_three_way_flock_overlap(self):
         with tempfile.TemporaryDirectory() as tmp:
             lock = Path(tmp) / "koolss.lock"
@@ -315,6 +382,7 @@ pc_insert(){ sed -i "/$1/a $2" "$3"; }
             # Plan requested gfwlist (mode 1) + SmartDNS (13 -> 127.0.0.1#5335),
             # NOT live DBus mode 5 (foreign-first 7913).
             self.assertIn("server=127.0.0.1#5335", text)
+            self.assertIn("local=/127.in-addr.arpa/", text)
             self.assertNotIn("server=127.0.0.1#7913", text)
 
 

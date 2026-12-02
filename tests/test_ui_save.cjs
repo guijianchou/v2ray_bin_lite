@@ -1133,4 +1133,108 @@ test('Runtime summary keeps UDP and DNS warnings visible and preserves expanded 
   assert.equal(E('ss_state4_detail').hidden, true);
 });
 
+test('Apply POST sends apply_id/len, falls back to unframed command output after POST, and strips repeated XU6J03M6', () => {
+  const {context:c, E} = fixture(); c.push_data = c.actualPushData;
+  const take = url => {
+    const idx = c.requests.findIndex(r => r.url === url);
+    assert(idx >= 0, 'missing request ' + url);
+    return c.requests.splice(idx, 1)[0];
+  };
+  const seenActions = [];
+  c.showSSLoadingBar = action => seenActions.push([action, c.db_ss.ss_basic_action]);
+  c.refresh_udp_runtime = () => {};
+  c.save();
+  assert.deepEqual(seenActions, [['2', '2']]);
+  const post = take('/applydb.cgi?p=ss');
+  const params = new URLSearchParams(post.data);
+  const rawRec = params.get('ss_config_apply');
+  const rec = JSON.parse(Buffer.from(rawRec, 'base64').toString('utf8'));
+  assert.equal(params.get('ss_runtime_apply_id'), rec.ss_runtime_apply_id);
+  assert.equal(params.get('ss_runtime_apply_len'), String(rawRec.length));
+  // Stale output observed while POST is pending becomes baseline and is not rendered.
+  c.timers.shift()();
+  take('/cmdRet_check.htm').success('old command output\nXU6J03M6\n');
+  assert.equal(E('log_content3').value, '');
+  // Complete POST, archive empty -> next stream sees another frame first (must ignore), then fresh unframed output.
+  post.success('ok');
+  c.timers.shift()();
+  c.db_koolss_log = {};
+  take('/dbconf?p=koolss_log').success();
+  c.timers.shift()();
+  take('/cmdRet_check.htm').success('SS_APPLY 111-222\nother request\n');
+  assert.equal(E('log_content3').value, '');
+  c.timers.shift()();
+  take('/dbconf?p=koolss_log').success();
+  c.timers.shift()();
+  take('/cmdRet_check.htm').success('【2026】启动代理中...\n');
+  assert.equal(E('log_content3').value, '【2026】启动代理中...\n');
+  assert(E('ss_command_log_info').textContent.includes('正在读取运行日志'));
+  c.timers.shift()();
+  take('/cmdRet_check.htm').success('【2026】启动代理中...\n【2026】应用完成\nXU6J03M6\nXU6J03M6\n');
+  assert.equal(E('log_content3').value, '【2026】启动代理中...\n【2026】应用完成');
+  assert(E('ss_command_log_info').textContent.includes('操作已结束'));
+});
+
+test('Expanding runtime details triggers refresh, status polling refreshes every 2nd tick, and tool log waits 500ms', () => {
+  const {context:c, E} = fixture();
+  const delays = [];
+  c.setTimeout = (cb, ms) => { delays.push(ms); c.timers.push(cb); };
+  const toggle = E('ss_state4_more');
+  toggle.setAttribute('aria-controls', 'ss_state4_detail');
+  c.toggleRuntimeDetail(toggle);
+  assert.equal(c.requests.filter(r => r.url === '/dbconf?p=ss_runtime').length, 1);
+  // Collapsing must not trigger an extra runtime fetch.
+  c.requests[0].complete();
+  c.toggleRuntimeDetail(toggle);
+  assert.equal(c.requests.filter(r => r.url === '/dbconf?p=ss_runtime').length, 1);
+  // Tool action schedules get_realtime_log after 500ms and strips repeated XU6J03M6.
+  c.requests.length = 0; c.timers.length = 0; delays.length = 0;
+  c.updatelist(2);
+  c.requests.pop().success('ok');
+  assert.equal(delays[0], 500);
+  c.timers.shift()();
+  c.requests.pop().success('规则更新成功\nXU6J03M6\nXU6J03M6\n');
+  assert.equal(E('log_content3').value, '规则更新成功');
+  // Status polling refreshes UDP runtime on odd ticks (1 and 3, not just 1 and 5).
+  let refreshes = 0;
+  c.refresh_udp_runtime = () => { refreshes++; };
+  c.checkss = 0; c.exitPending = false; c.udp_poll_tick = 0;
+  c.db_ss_basic_enable = {ss_basic_enable: '0'};
+  for (let i = 0; i < 4; i++) {
+    c.requests.length = 0;
+    c.get_ss_status_data();
+    c.requests[0].success();
+  }
+  assert.equal(refreshes, 2);
+});
+
+test('Xray sniffing checkbox saves cleanly and VLESS Vision warns on QUIC UDP and Mux conflicts', () => {
+  const {context:c, E} = fixture('Trojan');
+  E('ss_basic_xray_sniffing').checked = true;
+  c.save();
+  assert.equal(c.posts.pop().ss_basic_xray_sniffing, '1');
+  // Switch node 1 to VLESS + xtls-rprx-vision + UDP QUIC -> Vision UDP warning appears; udp443 clears it.
+  delete c.db_ss.ssconf_basic_trojan_binary_1;
+  c.db_ss.ssconf_basic_v2ray_use_json_1 = '0';
+  E('ss_basic_v2ray_use_json').checked = false;
+  E('ss_basic_v2ray_protocol').value = 'vless';
+  E('ss_basic_v2ray_network').value = 'tcp';
+  E('ss_basic_v2ray_network_security').value = 'tls';
+  E('ss_basic_v2ray_network_flow').value = 'xtls-rprx-vision';
+  E('ss_basic_udp_sync').value = '2';
+  c.apply_hy2_udp_limit();
+  assert.notEqual(E('ss_basic_udp_sync_vision_note').style.display, 'none');
+  E('ss_basic_v2ray_network_flow').value = 'xtls-rprx-vision-udp443';
+  c.apply_hy2_udp_limit();
+  assert.equal(E('ss_basic_udp_sync_vision_note').style.display, 'none');
+  // Vision + Mux shows non-blocking hint in xray_capability_note.
+  E('ss_basic_v2ray_mux_enable').checked = true;
+  c.updateXrayCapabilities('ss_basic_');
+  assert.equal(E('ss_basic_xray_capability_note').style.display, 'block');
+  assert(E('ss_basic_xray_capability_note').textContent.includes('Mux'));
+  E('ss_basic_v2ray_mux_enable').checked = false;
+  c.updateXrayCapabilities('ss_basic_');
+  assert.equal(E('ss_basic_xray_capability_note').style.display, 'none');
+});
+
 console.log(JSON.stringify({ completeSaveRegressions: passed }));

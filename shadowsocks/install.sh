@@ -180,6 +180,7 @@ esac
 dbus remove ss_runtime_dns_arbiter >/dev/null 2>&1
 dbus remove ss_runtime_dns_fallback >/dev/null 2>&1
 [ -z "$ss_basic_udp_sync" ] && dbus set ss_basic_udp_sync=0
+[ -z "$ss_basic_xray_sniffing" ] && dbus set ss_basic_xray_sniffing=0
 # SSH 目的端口直连默认关闭，升级不改变用户现有的出口策略。
 [ -z "$ss_basic_ssh_bypass" ] && dbus set ss_basic_ssh_bypass=0
 [ -z "$ss_basic_ssh_port" ] && dbus set ss_basic_ssh_port=22

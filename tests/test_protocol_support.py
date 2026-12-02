@@ -187,6 +187,46 @@ ps(){ :; }; top(){ :; }; kill(){ :; }; rm(){ :; }; speed_test_curl(){ :; }
                     core = subprocess.run(["qemu-arm", str(ROOT / "shadowsocks/bin/xray"), "run", "-test", "-config=" + str(output)], capture_output=True, text=True, timeout=20)
                     self.assertEqual(core.returncode, 0, core.stdout + core.stderr)
 
+    def test_xray_low_memory_policy_loopback_socks_sniffing_and_vision_mux_guard(self):
+        with tempfile.TemporaryDirectory() as folder:
+            cfg_off = Path(folder, "off.json")
+            cfg_on = Path(folder, "on.json")
+            res_off = self.shell(
+                f'ss_xray_write_manual vless {shlex.quote(str(cfg_off))} 23456 1 1 ""',
+                {"ss_basic_v2ray_network": "tcp", "ss_basic_v2ray_network_security": "tls",
+                 "ss_basic_v2ray_network_flow": "xtls-rprx-vision-udp443",
+                 "ss_basic_v2ray_mux_enable": "1", "ss_basic_xray_sniffing": "0"},
+            )
+            self.assertEqual(res_off.returncode, 0, res_off.stderr)
+            self.assertIn("已自动关闭 Mux", res_off.stderr)
+            data_off = json.loads(cfg_off.read_text())
+            self.assertEqual(data_off["policy"]["levels"]["0"]["bufferSize"], 4)
+            self.assertEqual(data_off["policy"]["levels"]["1"]["connIdle"], 180)
+            self.assertFalse(data_off["outbounds"][0]["mux"]["enabled"])
+            inbounds_off = {ib["tag"]: ib for ib in data_off["inbounds"]}
+            self.assertEqual(inbounds_off["in-socks"]["listen"], "127.0.0.1")
+            self.assertNotIn("sniffing", inbounds_off["in-redir"])
+            self.assertNotIn("sniffing", inbounds_off["in-tproxy"])
+
+            res_on = self.shell(
+                f'ss_xray_write_manual vless {shlex.quote(str(cfg_on))} 23456 1 1 ""',
+                {"ss_basic_v2ray_network": "tcp", "ss_basic_v2ray_network_security": "tls",
+                 "ss_basic_v2ray_network_flow": "xtls-rprx-vision-udp443",
+                 "ss_basic_xray_sniffing": "1"},
+            )
+            self.assertEqual(res_on.returncode, 0, res_on.stderr)
+            data_on = json.loads(cfg_on.read_text())
+            inbounds_on = {ib["tag"]: ib for ib in data_on["inbounds"]}
+            self.assertEqual(inbounds_on["in-redir"]["sniffing"],
+                             {"enabled": True, "destOverride": ["http", "tls"], "routeOnly": False})
+            self.assertNotIn("sniffing", inbounds_on["in-tproxy"])
+            self.assertNotIn("sniffing", inbounds_on["in-socks"])
+            if shutil.which("qemu-arm"):
+                env = dict(os.environ, GOMEMLIMIT="80MiB", GOGC="50")
+                core = subprocess.run(["qemu-arm", str(ROOT / "shadowsocks/bin/xray"), "run", "-test", "-config=" + str(cfg_on)],
+                                      env=env, capture_output=True, text=True, timeout=20)
+                self.assertEqual(core.returncode, 0, core.stdout + core.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -733,6 +733,12 @@ function openssHint(itemNum) {
 		statusmenu += "<br /><br />开启后，局域网设备及路由器自身访问该端口都会跳过代理，优先于代理模式和黑名单。默认端口为 22，可修改为 1-65535 的单个端口。";
 		statusmenu += "<br /><br />此设置按目标端口生效：该端口上的所有 TCP 流量都会直连，不只限于 SSH；UDP 流量不受影响。";
 		_caption = "SSH端口跳过";
+	} else if (itemNum == 122) {
+		width = "620px";
+		statusmenu = "<b>为 Xray 透明 TCP 入站（3333）开启首包域名嗅探。</b>";
+		statusmenu += "<br /><br />开启后，Xray 从 HTTP Host 与 TLS SNI 中还原目标域名，取代仅由本地 DNS 还原的 IP 发送给远端服务端（当前 merlin_client 裁剪版 Xray 不含 QUIC 嗅探）。";
+		statusmenu += "<br /><br />适用场景：服务端配置了按域名分流（如流媒体解锁/WARP 落地），或希望改善远端 CDN 就近解析。仅检查首包，不启用 FakeDNS，CPU 开销很低；如使用域前置等特殊连接可保持关闭。";
+		_caption = "Xray 流量嗅探";
 	} else if (itemNum == 120) {
 		width = "650px";
 		statusmenu = "<b>gRPC 传输使用的 serviceName。</b>"

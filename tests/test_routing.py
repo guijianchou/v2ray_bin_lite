@@ -229,6 +229,125 @@ class RoutingTests(unittest.TestCase):
             self.assertIn("-A SHADOWSOCKS -s 192.168.1.8 -p udp -j RETURN", log)
             self.assertIn(f"-A SHADOWSOCKS -p udp -j SHADOWSOCKS_{chain}", log)
 
+    def test_quic_hot_path_skips_redundant_mangle_checks_memlimit_and_caches(self):
+        # No game host + QUIC tier: PREROUTING already filters 443/black_list and SHADOWSOCKS checks white_list.
+        _, log = self.apply(ss_basic_mode="2", ss_basic_udp_sync="2")
+        self.assertIn("-A SHADOWSOCKS -p udp -m set --match-set white_list dst -j RETURN", log)
+        self.assertNotIn("-A SHADOWSOCKS_CHN -p udp -m set --match-set white_list dst -j RETURN", log)
+        self.assertNotIn("-A SHADOWSOCKS_CHN -p udp ! --dport 443", log)
+        self.assertIn("-A SHADOWSOCKS_CHN -p udp -m set ! --match-set chnroute dst -j TPROXY", log)
+
+        # Memory-tiered GOMEMLIMIT selection and no spurious startup CTF/NAT-Acceleration disable warning.
+        with tempfile.TemporaryDirectory() as tmp:
+            mem = Path(tmp) / "meminfo"
+            mods = Path(tmp) / "modules"
+            for kb, expected in [(255000, "80MiB"), (512000, "160MiB"), (1024000, "256MiB")]:
+                mem.write_text(f"MemTotal:       {kb} kB\n")
+                out, _ = run_shell('ss_xray_memlimit', values={"SS_MEMINFO_FILE": str(mem)})
+                self.assertEqual(out.strip(), expected)
+            mods.write_text("ctf 32768 0 - Live 0xbf000000\n")
+            out_ctf, _ = run_shell(
+                'echo_date(){ printf "%s\\n" "$*"; }\nnvram(){ case "$2" in ctf_disable|ctf_disable_force) echo 0 ;; ipv6_service) echo disabled ;; esac; }\napply_nat_rules',
+                values={"ss_basic_type": "3", "ss_basic_mode": "2", "ss_acl_default_port": "all",
+                        "ss_basic_udp_sync": "2", "mangle": "1", "SS_UDP_REQ": "2",
+                        "ip_prefix_hex": "0xc0a80100/0xffffff00", "SS_MODULES_FILE": str(mods)},
+            )
+            self.assertNotIn("NAT Acceleration", out_ctf)
+            self.assertNotIn("Broadcom 硬件加速", out_ctf)
+
+            # chnroute ipset reuse when chnroute.txt MD5 is unchanged, reload when changed.
+            chn = Path(tmp) / "chnroute.txt"
+            md5f = Path(tmp) / "chn.md5"
+            flag = Path(tmp) / "chn.loaded"
+            ipset_log = Path(tmp) / "ipset.log"
+            chn.write_text("1.0.1.0/24\n")
+            reuse_script = f'''
+. {shlex.quote(str(ROOT / "shadowsocks/scripts/ss_compat.sh"))}
+ipset(){{
+  printf '%s\\n' "$*" >> {shlex.quote(str(ipset_log))}
+  case "$1:$2" in
+    list:chnroute) [ -f {shlex.quote(str(flag))} ] && echo "1.0.1.0/24" ;;
+    -R:*) cat >/dev/null; : > {shlex.quote(str(flag))} ;;
+  esac
+  return 0
+}}
+SS_CHNROUTE_FILE={shlex.quote(str(chn))}
+SS_CHNROUTE_MD5_FILE={shlex.quote(str(md5f))}
+create_ipset || exit 1
+create_ipset || exit 2
+printf '2.0.2.0/24\\n' >> "$SS_CHNROUTE_FILE"
+create_ipset || exit 3
+'''
+            run_shell(reuse_script)
+            restores = [l for l in ipset_log.read_text().splitlines() if l.strip() == "-R"]
+            self.assertEqual(len(restores), 2, ipset_log.read_text())
+            self.assertEqual(ipset_log.read_text().splitlines().count("flush chnroute"), 2)
+
+            # write_numbers skips rescanning rules files when rules/version MD5 is unchanged.
+            rules_dir = Path(tmp) / "rules"
+            rules_dir.mkdir()
+            (rules_dir / "version").write_text("2026-01-01 #gfw\n2026-01-01 #chn\n2026-01-01 #x\n2026-01-01 #cdn\n")
+            (rules_dir / "gfwlist.conf").write_text("ipset=/example.com/gfwlist\n")
+            (rules_dir / "chnroute.txt").write_text("1.0.1.0/24\n2.0.2.0/24\n")
+            (rules_dir / "cdn.txt").write_text("qq.com\nbaidu.com\n163.com\n")
+            grep_log = Path(tmp) / "grep.log"
+            numbers_stamp = Path(tmp) / "numbers.md5"
+            numbers_script = f'''
+. {shlex.quote(str(ROOT / "shadowsocks/scripts/ss_compat.sh"))}
+declare -A NV
+nvram(){{
+  case "$1" in
+    set) NV[${{2%%=*}}]=${{2#*=}} ;;
+    get) printf '%s' "${{NV[$2]}}" ;;
+  esac
+}}
+grep(){{ printf '%s\\n' "$*" >> {shlex.quote(str(grep_log))}; command grep "$@"; }}
+SS_RULES_DIR={shlex.quote(str(rules_dir))}
+SS_RULES_NUMBERS_STAMP={shlex.quote(str(numbers_stamp))}
+write_numbers
+write_numbers
+printf '2026-02-02 #gfw\\n2026-02-02 #chn\\n2026-02-02 #x\\n2026-02-02 #cdn\\n' > "$SS_RULES_DIR/version"
+write_numbers
+printf 'COUNTS=%s,%s,%s\\n' "${{NV[ipset_numbers]}}" "${{NV[chnroute_numbers]}}" "${{NV[cdn_numbers]}}"
+'''
+            out_num, _ = run_shell(numbers_script)
+            self.assertIn("COUNTS=1,2,3", out_num)
+            self.assertEqual(len(grep_log.read_text().splitlines()), 6)
+
+            # Custom JSON xray run -test is cached by config MD5 + xray binary size.
+            bin_dir = Path(tmp) / "bin"
+            bin_dir.mkdir()
+            fake_xray = bin_dir / "xray"
+            fake_xray.write_text("xray-v1")
+            xray_log = Path(tmp) / "xray.log"
+            test_md5 = Path(tmp) / "xray.md5"
+            v2_tmp = Path(tmp) / "v2_tmp.json"
+            v2_cfg = Path(tmp) / "v2.json"
+            import base64
+            sample_json = base64.b64encode(b'{"outbounds":[{"protocol":"freedom"}]}').decode()
+            xray_cache_script = f'''
+. {shlex.quote(str(ROOT / "shadowsocks/scripts/ss_compat.sh"))}
+echo_date(){{ printf '%s\\n' "$*"; }}
+base64_decode(){{ base64 -d; }}
+resolve_node_ip4json(){{ return 0; }}
+xray(){{ printf '%s\\n' "$*" >> {shlex.quote(str(xray_log))}; return 0; }}
+SS_BIN_DIR={shlex.quote(str(bin_dir))}
+SS_XRAY_TEST_MD5_FILE={shlex.quote(str(test_md5))}
+V2RAY_CONFIG_FILE_TMP={shlex.quote(str(v2_tmp))}
+V2RAY_CONFIG_FILE={shlex.quote(str(v2_cfg))}
+ss_basic_v2ray_use_json=1
+ss_basic_v2ray_json={shlex.quote(sample_json)}
+ss_foreign_dns=3
+mangle=1
+create_v2ray_json || exit 1
+create_v2ray_json || exit 2
+printf 'xray-v2-upgraded' > {shlex.quote(str(fake_xray))}
+create_v2ray_json || exit 3
+'''
+            out_xcache, _ = run_shell(xray_cache_script)
+            self.assertIn("复用已通过校验的 Xray 配置", out_xcache)
+            self.assertEqual(len(xray_log.read_text().splitlines()), 2, xray_log.read_text())
+
 
 class ProbeTests(unittest.TestCase):
     def probe(self, *, state="quic", rules=None, hooks=None, tp_rules=None, listener=True, db=None, extra=None,
@@ -297,6 +416,57 @@ class ProbeTests(unittest.TestCase):
         out = self.probe(state="quic_game", hooks=hooks)
         self.assertIn("PROBE=ok", out)
         self.assertNotIn("请核对真实目的端口", out)
+
+    def test_zero_packets_and_numeric_compare_never_emit_empty_delta_or_false_flow(self):
+        # Zero packets must remain ok with no empty delta text.
+        out0 = self.probe(db={"ss_runtime_udp_probe_tproxy_prev": "0", "ss_runtime_udp_probe_tproxy_prev_t": "1000"},
+                          extra={"TP_COUNT": "0", "NOW": "1000"})
+        self.assertIn("PROBE=ok", out0)
+        self.assertIn("累计命中0包，本次采样尚无新增命中", out0)
+        self.assertNotIn("新增包", out0)
+        self.assertNotIn("PROBE=flow", out0)
+        # 5 chains * 20 = 100 packets vs prev=20 ("100" < "20" lexicographically) must compare numerically -> delta 80.
+        out1 = self.probe(db={"ss_runtime_udp_probe_tproxy_prev": "20", "ss_runtime_udp_probe_tproxy_prev_t": "985"},
+                          extra={"TP_COUNT": "20", "NOW": "1000"})
+        self.assertIn("PROBE=flow", out1)
+        self.assertIn("最近15秒新增80包", out1)
+        # UDP probe timestamp should follow router local time (same as china.sh/foreign.sh), not hardcoded UTC-8.
+        udp_src = (ROOT / "shadowsocks/ss/cru/udp.sh").read_text(encoding="utf-8")
+        self.assertNotIn("TZ=UTC-8", udp_src)
+
+    def test_min_interval_throttles_repeat_probes_and_china_sh_triggers_udp_refresh(self):
+        udp_src = (ROOT / "shadowsocks/ss/cru/udp.sh").read_text(encoding="utf-8")
+        udp_src = udp_src.replace("source /koolshare/scripts/base.sh", "")
+        udp_src = udp_src.replace("/koolshare/scripts/ss_udp_", str(ROOT / "shadowsocks/scripts/ss_udp_"))
+        udp_src = udp_src.replace("/koolshare/scripts/ss_socket.sh", str(ROOT / "shadowsocks/scripts/ss_socket.sh"))
+        udp_src = re.sub(r"(?ms)^proc_udp_has_3333\(\)\{.*?^\}", "proc_udp_has_3333(){ return 0; }", udp_src)
+        udp_src = udp_src.replace("\texit 0", '\tprintf "RAN_AT=%s PROBE=%s\\n" "$NOW_T" "$PROBE"\n\texit 0')
+        hooks = "-A PREROUTING -i br+ -p udp --dport 443 -j SHADOWSOCKS"
+        rules = hooks + "\n-A SHADOWSOCKS -p udp --dport 53 -j RETURN\n-A SHADOWSOCKS_CHN -p udp -j TPROXY --on-port 3333 --tproxy-mark 0x7"
+        baseline = subprocess.run(["awk", "-f", str(ROOT / "shadowsocks/scripts/ss_udp_rules.awk")],
+                                  input=rules, text=True, capture_output=True, check=True).stdout
+        with tempfile.TemporaryDirectory() as tmp:
+            stamp = Path(tmp) / "udp.last"
+            lock = Path(tmp) / "udp.lock"
+            script_path = Path(tmp) / "udp_test.sh"
+            script_path.write_text(udp_src, encoding="utf-8")
+            values = {"RULES": "100: from all fwmark 0x7 lookup 310",
+                      "ROUTES": "local default dev lo scope host",
+                      "HOOKS": hooks, "TP_RULES": rules,
+                      "SS_UDP_PROBE_STAMP": str(stamp), "SS_UDP_PROBE_LOCK": str(lock)}
+            db = {"ss_basic_enable": "1", "ss_runtime_udp_state": "quic"}
+            body = (
+                'printf %s ' + shlex.quote(baseline) + ' > "$SS_UDP_RULES_FILE"\n'
+                f'NOW=1000; ( set -- --min-interval 15; . {shlex.quote(str(script_path))} )\n'
+                f'NOW=1005; ( set -- --min-interval 15; . {shlex.quote(str(script_path))} )\n'
+                f'NOW=1016; ( set -- --min-interval 15; . {shlex.quote(str(script_path))} )\n'
+            )
+            out, _ = run_shell(body, db=db, values=values)
+            self.assertIn("RAN_AT=1000 PROBE=ok", out)
+            self.assertNotIn("RAN_AT=1005", out)
+            self.assertIn("RAN_AT=1016 PROBE=ok", out)
+        china_src = (ROOT / "shadowsocks/ss/cru/china.sh").read_text(encoding="utf-8")
+        self.assertIn("sh /koolshare/ss/cru/udp.sh --min-interval 15 </dev/null >/dev/null 2>&1 &", china_src)
 
 
 if __name__ == "__main__":

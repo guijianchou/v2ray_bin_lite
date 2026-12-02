@@ -797,8 +797,16 @@ function updateXrayCapabilities(prefix) {
 	for (var i = 0; i < security.options.length; i++) {
 		if (security.options[i].value == "reality") security.options[i].disabled = protocol != "vless";
 	}
-	var message = E(prefix + "v2ray_use_json").checked ? "" : xrayCapabilityError(protocol,
+	var useJson = E(prefix + "v2ray_use_json").checked;
+	var message = useJson ? "" : xrayCapabilityError(protocol,
 		E(prefix + "v2ray_network").value, security.value, E(prefix + "fragment").checked);
+	if (!message && !useJson && protocol == "vless") {
+		var flowEl = E(prefix + "v2ray_network_flow"), muxEl = E(prefix + "v2ray_mux_enable");
+		var flowVal = flowEl ? flowEl.value : "";
+		if (flowVal && flowVal != "none" && muxEl && muxEl.checked) {
+			message = "提示：VLESS 流控（" + flowVal + "）与 Mux 多路复用不兼容，生成配置时将自动关闭 Mux。";
+		}
+	}
 	var note = E(prefix + "xray_capability_note");
 	if (note) { note.textContent = message; note.style.display = message ? "block" : "none"; }
 }
@@ -910,7 +918,7 @@ function save() {
 	var dbus = {};
 	//key define
 	var params_input = ["ssconf_basic_node", "ss_basic_mode", "ss_basic_server", "ss_basic_port", "ss_basic_method", "ss_basic_ss_v2ray_plugin", "ss_basic_ss_v2ray_plugin_opts", "ss_basic_rss_protocol", "ss_basic_naive_protocol","ss_basic_naive_user","ss_basic_rss_protocol_param", "ss_basic_rss_obfs", "ss_basic_rss_obfs_param", "ssconf_basic_test_node", "ssconf_basic_test_domain", "ss_dns_china", "ss_dns_china_user", "ss_foreign_dns", "ss_dns2socks_user", "ss_chinadns_user", "ss_chinadns1_user",  "ss_sstunnel_user", "ss_direct_user", "ss_basic_rule_update", "ss_basic_rule_update_time", "ss_acl_default_port", "ss_acl_default_mode", "ss_basic_v2ray_uuid", "ss_basic_v2ray_alterid","ss_basic_v2ray_protocol", "ss_basic_v2ray_security", "ss_basic_v2ray_network", "ss_basic_v2ray_headtype_tcp", "ss_basic_v2ray_headtype_kcp", "ss_basic_v2ray_network_host", "ss_basic_v2ray_serviceName", "ss_basic_v2ray_network_path", "ss_basic_v2ray_network_tlshost", "ss_basic_trojan_sni", "ss_basic_trojan_binary", "ss_basic_trojan_network", "ss_basic_fingerprint", "ss_basic_v2ray_network_flow", "ss_basic_v2ray_network_security", "ss_basic_v2ray_mux_concurrency", "ss_basic_xray_publicKey", "ss_basic_xray_shortId",	"ss_reboot_check", "ss_basic_week", "ss_basic_day", "ss_basic_inter_min", "ss_basic_inter_hour", "ss_basic_inter_day", "ss_basic_inter_pre", "ss_basic_time_hour", "ss_basic_time_min", "ss_basic_tri_reboot_time", "ss_basic_tri_reboot_policy", "ss_basic_dnsmasq_fastlookup", "ss_basic_server_resolver", "ss_basic_server_resolver_user", "ss_basic_udp_sync", "ss_basic_udp_sync_game_port", "ss_basic_ssh_port"];
-	var params_check = ["ss_basic_enable", "ss_basic_gfwlist_update", "ss_basic_chnroute_update", "ss_basic_cdn_update", "ss_basic_v2ray_use_json", "ss_basic_v2ray_mux_enable","ss_basic_allowinsecure", "ss_basic_fragment", "ss_basic_dns_hijack", "ss_basic_ssh_bypass"];
+	var params_check = ["ss_basic_enable", "ss_basic_gfwlist_update", "ss_basic_chnroute_update", "ss_basic_cdn_update", "ss_basic_v2ray_use_json", "ss_basic_v2ray_mux_enable","ss_basic_allowinsecure", "ss_basic_fragment", "ss_basic_dns_hijack", "ss_basic_ssh_bypass", "ss_basic_xray_sniffing"];
 	var params_base64_a = ["ss_dnsmasq", "ss_wan_white_ip", "ss_wan_white_domain", "ss_wan_black_ip", "ss_wan_black_domain"];
 	var params_base64_b = ["ss_basic_password", "ss_basic_custom"];
 	// Hysteria2 扩展配置只写当前节点，非 HY2 仅清理该节点遗留字段。
@@ -925,7 +933,9 @@ function save() {
 	if (node_sel == "0") dbus.ssconf_basic_node = "0";
 	// collect data from checkbox
 	for (var i = 0; i < params_check.length; i++) {
-		dbus[params_check[i]] = E(params_check[i]).checked ? '1' : '0';
+		if (E(params_check[i])) {
+			dbus[params_check[i]] = E(params_check[i]).checked ? '1' : '0';
+		}
 	}
 	if (!validToolSettings()) return false;
 	// Preserve blank lines, comments and valid dnsmasq directives such as no-resolv.
@@ -1050,6 +1060,7 @@ function push_data(obj, savedNode) {
 		error: function() {
 			if (requestId && ssCommandRequest === requestId && activeLogReads.command) {
 				activeLogReads.command.pendingPost = false;
+				activeLogReads.command.postDoneAt = Date.now();
 				E("ss_command_log_info").textContent = "提交结果未获确认，正在检查路由器上的启停记录…";
 			}
 			if (stoppingFromSwitch) {
@@ -1063,7 +1074,10 @@ function push_data(obj, savedNode) {
 			alert("配置保存失败，请重试。");
 		},
 		success: function(response) {
-			if (requestId && ssCommandRequest === requestId && activeLogReads.command) activeLogReads.command.pendingPost = false;
+			if (requestId && ssCommandRequest === requestId && activeLogReads.command) {
+				activeLogReads.command.pendingPost = false;
+				activeLogReads.command.postDoneAt = Date.now();
+			}
 			cacheSavedNodeSettings(obj);
 			if (stoppingFromSwitch) E("ss_basic_enable").disabled = false;
 			if (submittedMain && submittedMain.node == E("ssconf_basic_node").value) {
@@ -1071,8 +1085,9 @@ function push_data(obj, savedNode) {
 				mergeSavedMainNode(savedNode);
 			}
 			if (!requestId) {
+				db_ss.ss_basic_action = action;
 				showSSLoadingBar(action);
-				setTimeout(get_realtime_log, 0);
+				setTimeout(get_realtime_log, 500);
 			}
 		}
 	}, function(options) {
@@ -1080,7 +1095,10 @@ function push_data(obj, savedNode) {
 		if (applyKey) {
 			requestId = Date.now() + "-" + Math.floor(Math.random() * 1000000000);
 			delta.ss_config_apply = configurationApplyRecord(obj, requestId);
+			delta.ss_runtime_apply_id = requestId;
+			delta.ss_runtime_apply_len = String(delta.ss_config_apply.length);
 			ssCommandRequest = requestId;
+			db_ss.ss_basic_action = action;
 			showSSLoadingBar(action);
 			startApplyLog("command", requestId);
 		}
@@ -1198,6 +1216,7 @@ function toggleRuntimeDetail(button) {
 	var open = button.getAttribute("aria-expanded") !== "true";
 	button.setAttribute("aria-expanded", open ? "true" : "false");
 	panel.hidden = !open;
+	if (open) refresh_udp_runtime();
 }
 
 function runtimeIndicator(id, html, detail, quiet) {
@@ -1414,6 +1433,16 @@ function apply_hy2_udp_limit() {
 	sel.disabled = hy2;
 	// 禁用的 select 仍然可以被 E(id).value 读到，params_input 那套收集方式不受影响。
 	showhide("ss_basic_udp_sync_hy2_note", hy2);
+	if (E("ss_basic_udp_sync_vision_note")) {
+		var nodeEl = E("ssconf_basic_node"), useJsonEl = E("ss_basic_v2ray_use_json");
+		var protoEl = E("ss_basic_v2ray_protocol"), flowEl = E("ss_basic_v2ray_network_flow");
+		var nodeSel = nodeEl ? nodeEl.value : "";
+		var isV2ray = typeof(db_ss["ssconf_basic_v2ray_use_json_" + nodeSel]) != "undefined";
+		var visionConflict = !hy2 && isV2ray && useJsonEl && !useJsonEl.checked &&
+			protoEl && protoEl.value == "vless" &&
+			flowEl && flowEl.value == "xtls-rprx-vision" && sel.value != "0";
+		showhide("ss_basic_udp_sync_vision_note", visionConflict);
+	}
 }
 
 function setSecretVisibility(button, reveal) {
@@ -2991,7 +3020,7 @@ function submitToolAction(group, status, buttons, action, data) {
 			db_ss.ss_basic_action = action;
 			toolNotice(status, "请求已提交，请查看运行日志。");
 			showSSLoadingBar(action);
-			setTimeout(get_realtime_log, 0);
+			setTimeout(get_realtime_log, 500);
 		},
 		error: function() { toolNotice(status, "请求未获确认，请检查连接和运行日志。"); },
 		complete: function() { delete ssToolBusy[group]; pending(false); }
@@ -3230,7 +3259,7 @@ function get_ss_status_data() {
 	if (checkss >= 10000) return;
 	function next() {
 		if (checkss >= 10000) return;
-		if ((++udp_poll_tick % 4) === 1 || exitPending) refresh_udp_runtime();
+		if ((++udp_poll_tick % 2) === 1 || exitPending) refresh_udp_runtime();
 		setTimeout(get_ss_status_data, 4000 + Math.floor(Math.random() * 4000));
 	}
 	function failed() {
@@ -3389,8 +3418,8 @@ function startApplyLog(source, id, firmwareLog) {
 	var seq = ssLogReads[source], command = source === "command", legacy = firmwareLog || (command && !id);
 	var area = E(command ? "log_content3" : "log_content1");
 	var info = E(command ? "ss_command_log_info" : "ss_log_info");
-	var job = activeLogReads[source] = {timer: null, xhr: null, pendingPost: command && !legacy};
-	var deadline = Date.now() + 300000, failures = 0, known = false;
+	var job = activeLogReads[source] = {timer: null, xhr: null, pendingPost: command && !legacy, postDoneAt: 0};
+	var deadline = Date.now() + 300000, failures = 0, known = false, baseline = null;
 	info.style.display = "";
 	info.textContent = command ? "正在等待本次操作的日志…" : firmwareLog ? "正在读取最近命令…" : "正在读取最近一次启停日志…";
 	function current() { return seq === ssLogReads[source] && (command ?
@@ -3404,7 +3433,7 @@ function startApplyLog(source, id, firmwareLog) {
 		E("ok_button1").value = "关闭";
 		x = -1;
 		if (rc === 0 && (typeof ssCommandPaused === "undefined" || !ssCommandPaused)) {
-			x = 1;
+			x = 3;
 			count_down_close(seq);
 		}
 		if (rc != null) refresh_udp_runtime();
@@ -3433,17 +3462,17 @@ function startApplyLog(source, id, firmwareLog) {
 				if (!record) {
 					if (!command) {
 						if (raw) { error(archive); return; }
-						updateLogText(area, ""); finish("还没有网页启停记录。"); return;
+						updateLogText(area, ""); finish("还没有网页启停记录，可切换到「最近命令」查看路由器最近输出。"); return;
 					}
-					next(stream, 500); return;
+					next(stream, 300); return;
 				}
 				if (id && record[1] !== id) {
 					if (known) { finish("已有更新的启停记录。"); return; }
-					next(stream, 500); return;
+					next(stream, 300); return;
 				}
 				id = record[1];
 				known = true;
-				if (record[2] === "running") { failures = 0; next(stream, 350); return; }
+				if (record[2] === "running") { failures = 0; next(stream, 250); return; }
 				if (record[3] === "missing") { finish("操作已结束（退出码 " + record[2] + "），路由器未能保存日志。"); return; }
 				if (record[4] === undefined || Number(record[4]) !== record[5].length) { error(archive); return; }
 				updateLogText(area, (record[3] === "1" ? "（仅保留最近的日志）\n" : "") + Base64.decode(record[5]));
@@ -3456,20 +3485,42 @@ function startApplyLog(source, id, firmwareLog) {
 			success: function(output) {
 				if (!current()) return;
 				failures = 0;
+				var norm = output.replace(/\r\n/g, "\n");
 				if (legacy) {
-					var marker = /(?:^|\n)XU6J03M6\s*$/.exec(output);
-					updateLogText(area, marker ? output.slice(0, marker.index) : output);
+					var marker = /(?:(?:^|\n)XU6J03M6\s*)+$/.exec(norm);
+					updateLogText(area, marker ? norm.slice(0, marker.index) : norm);
 					if (marker) { finish("日志已结束。", 0); return; }
-					if (firmwareLog && !output) { finish("当前命令日志为空。"); return; }
+					if (firmwareLog && !norm) { finish("当前命令日志为空。"); return; }
 				} else {
 					var read = parseApplyStream(output, id);
-					if (!read) { next(archive, 350); return; }
+					if (!read) {
+						if (job.pendingPost) {
+							if (baseline === null) baseline = norm;
+							next(archive, 250);
+							return;
+						}
+						var otherFrame = /^SS_APPLY [0-9]+-[0-9]+$/m.test(norm);
+						var fallbackReady = !known && !!norm && !otherFrame && (
+							(baseline !== null && norm !== baseline) ||
+							(baseline === null && job.postDoneAt > 0 && Date.now() - job.postDoneAt >= 4000)
+						);
+						if (fallbackReady) {
+							var fallbackMarker = /(?:(?:^|\n)XU6J03M6\s*)+$/.exec(norm);
+							updateLogText(area, fallbackMarker ? norm.slice(0, fallbackMarker.index) : norm);
+							if (fallbackMarker) { finish("操作已结束（未捕获结构化日志标记）。", 0); return; }
+							info.textContent = "正在读取运行日志…";
+							next(stream, 300);
+							return;
+						}
+						next(archive, 250);
+						return;
+					}
 					known = true;
 					updateLogText(area, read.text);
 					if (read.status !== null) { done(read.status); return; }
 				}
 				info.textContent = "正在读取运行日志…";
-				next(stream, 500);
+				next(stream, 300);
 			}, error: function() { error(legacy ? stream : archive); }});
 	}
 	// Give the POST the first HTTP connection on old single-threaded firmware.
@@ -5294,6 +5345,7 @@ bogus-nxdomain=220.250.64.18" rows="8" style="width:99%; font-family:'Lucida Con
 															<option value="1">全量UDP（高负载）</option>
 														</select>
 														<span id="ss_basic_udp_sync_hy2_note" style="display:none;color:#FC0;">Hysteria2 在本固件上不支持透明 UDP，当前强制关闭，保存时也会写入关闭。TCP 代理照常；需要 QUIC 或游戏 UDP 代理时请切换到支持的 Xray 节点。</span>
+														<span id="ss_basic_udp_sync_vision_note" style="display:none;color:#FC0;">提示：当前 VLESS 节点流控为 xtls-rprx-vision，Xray 会主动拦截经该流控的 UDP/443（QUIC）；如需透明代理 QUIC，请改为 xtls-rprx-vision-udp443，或关闭透明 UDP 由大陆白名单兜底促浏览器回退 TCP。</span>
 													</td>
 												</tr>
 												<tr id="ss_basic_udp_sync_game_port_tr" style="display:none;">
@@ -5302,6 +5354,12 @@ bogus-nxdomain=220.250.64.18" rows="8" style="width:99%; font-family:'Lucida Con
 														<input type="text" id="ss_basic_udp_sync_game_port" name="ss_basic_udp_sync_game_port" class="input_option" style="width:250px;margin:0px 0px 0px 2px;" maxlength="100" placeholder="如 7777-7778,27015" autocomplete="off" onblur="check_game_port_input();" />
 														<span id="ss_basic_udp_sync_game_port_tip" style="display:none;color:#F46;">格式错误：应如 27015,7777-7778（端口1-65535，总槽位≤15，段占2；不能有前导零，写 7777 而非 07777）</span>
 														<span style="color:#FC0;">游戏的UDP端口，单端口或端口段（-），多个用,隔开；按国内外分流，境外服务器走代理。443无需填写（QUIC已默认代理，重复填写亦无碍）</span>
+													</td>
+												</tr>
+												<tr id="ss_basic_xray_sniffing_tr">
+													<th><label for="ss_basic_xray_sniffing">Xray 流量嗅探</label>&nbsp;&nbsp;<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(122)"><font color="#ffcc00"><u>[说明]</u></font></a></th>
+													<td>
+														<label><input type="checkbox" id="ss_basic_xray_sniffing" name="ss_basic_xray_sniffing" value="0" />启用 HTTP / TLS 域名嗅探（仅 Xray 系节点生效）</label>
 													</td>
 												</tr>
 

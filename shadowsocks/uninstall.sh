@@ -64,7 +64,8 @@ sed -i '/ss_config.sh/d;/ssconfig.sh/d' /koolshare/scripts/nat-start >/dev/null 
 # 运行时状态键（界面状态栏用）。这些键不属于用户配置，卸载后留着会让重装前的
 # 旧状态显示在新装的界面上。
 for k in koolss_log_data ss_runtime_diag_request ss_runtime_test_busy ss_runtime_test_done ss_runtime_test_error \
-         ssconf_basic_test_request ss_local_submit_id ss_runtime_udp_state ss_runtime_udp_text ss_runtime_udp_probe \
+         ssconf_basic_test_request ss_local_submit_id ss_runtime_apply_id ss_runtime_apply_len \
+         ss_runtime_udp_state ss_runtime_udp_text ss_runtime_udp_probe \
          ss_runtime_udp_probe_text ss_runtime_udp_probe_time \
          ss_runtime_udp_probe_game_prev ss_runtime_udp_probe_game_prev_t \
          ss_runtime_udp_probe_tproxy_prev ss_runtime_udp_probe_tproxy_prev_t \
@@ -75,7 +76,7 @@ for k in koolss_log_data ss_runtime_diag_request ss_runtime_test_busy ss_runtime
          ss_basic_hy2_udp ss_basic_hy2_log_level; do
 	dbus remove "$k" >/dev/null 2>&1
 done
-rm -f /tmp/hysteria.log /tmp/ss_udp_core.owner /tmp/ss_exit_socks.owner /tmp/ss_udp_rules.expected /tmp/ss-cdns.json /tmp/ss_dnsmasq.plan >/dev/null 2>&1
+rm -f /tmp/hysteria.log /tmp/v2ray_log.log /tmp/ss_chnroute.md5 /tmp/ss_xray_tested.md5 /tmp/ss_rules_numbers.md5 /tmp/ss_udp_core.owner /tmp/ss_exit_socks.owner /tmp/ss_udp_rules.expected /tmp/ss_udp_probe.last /tmp/koolss_udp_probe.lock /tmp/ss-cdns.json /tmp/ss_dnsmasq.plan >/dev/null 2>&1
 
 dbus remove softcenter_module_shadowsocks_home_url
 dbus remove softcenter_module_shadowsocks_install

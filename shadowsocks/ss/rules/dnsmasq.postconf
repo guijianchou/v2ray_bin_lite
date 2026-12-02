@@ -124,6 +124,7 @@ use_chn_plan(){
 		# 选择其它国内DNS时候（$CDN_PORT 通常是 53，SmartDNS 时是 5335）
 		pc_insert "no-poll" "server=$CDN#$CDN_PORT" "/etc/dnsmasq.conf"
 	fi
+	pc_insert "no-poll" "local=/127.in-addr.arpa/" "/etc/dnsmasq.conf"
 	pc_insert "no-poll" "no-resolv" "/etc/dnsmasq.conf"
 }
 
@@ -139,10 +140,12 @@ use_for_plan(){
 
 		pc_replace "cache-size=1500" "cache-size=9999" $CONFIG
 		pc_insert "no-poll" "server=$ss_direct_user" "/etc/dnsmasq.conf"
+		pc_insert "no-poll" "local=/127.in-addr.arpa/" "/etc/dnsmasq.conf"
 		pc_insert "no-poll" "no-resolv" "/etc/dnsmasq.conf"
 	else
 		pc_replace "cache-size=1500" "cache-size=9999" $CONFIG
 		pc_insert "no-poll" "server=127.0.0.1#7913" "/etc/dnsmasq.conf"
+		pc_insert "no-poll" "local=/127.in-addr.arpa/" "/etc/dnsmasq.conf"
 		pc_insert "no-poll" "no-resolv" "/etc/dnsmasq.conf"
 	fi
 }

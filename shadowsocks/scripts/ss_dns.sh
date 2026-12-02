@@ -130,10 +130,31 @@ ss_dns_bootstrap_ipv4(){
 
 # Called after dnsmasq and routing are applied. A remote failure is degraded,
 # unlike a missing local DNS process/listener, which aborts startup.
+# Optional revision/generation prevent an async background check from overwriting a newer apply.
 ss_dns_verify_runtime(){
-	if ss_dns_query_ipv4 www.google.com 127.0.0.1 3 >/dev/null; then
-		dbus set ss_runtime_dns_query_state=ready >/dev/null 2>&1
-		return 0
+	local revision="${1:-}" generation="${2:-}" attempt=0
+	while [ "$attempt" -lt 2 ]; do
+		if [ -n "$revision$generation" ]; then
+			[ "$(dbus get ss_basic_enable 2>/dev/null)" = "1" ] || return 0
+			[ -z "$revision" ] || [ "$(dbus get ss_runtime_config_revision 2>/dev/null)" = "$revision" ] || return 0
+			[ -z "$generation" ] || [ "$(dbus get ss_runtime_exit_generation 2>/dev/null)" = "$generation" ] || return 0
+		fi
+		if ss_dns_query_ipv4 www.google.com 127.0.0.1 5 >/dev/null; then
+			if [ -n "$revision$generation" ]; then
+				[ "$(dbus get ss_basic_enable 2>/dev/null)" = "1" ] || return 0
+				[ -z "$revision" ] || [ "$(dbus get ss_runtime_config_revision 2>/dev/null)" = "$revision" ] || return 0
+				[ -z "$generation" ] || [ "$(dbus get ss_runtime_exit_generation 2>/dev/null)" = "$generation" ] || return 0
+			fi
+			dbus set ss_runtime_dns_query_state=ready >/dev/null 2>&1
+			return 0
+		fi
+		attempt=$((attempt + 1))
+		[ "$attempt" -lt 2 ] && sleep 2
+	done
+	if [ -n "$revision$generation" ]; then
+		[ "$(dbus get ss_basic_enable 2>/dev/null)" = "1" ] || return 0
+		[ -z "$revision" ] || [ "$(dbus get ss_runtime_config_revision 2>/dev/null)" = "$revision" ] || return 0
+		[ -z "$generation" ] || [ "$(dbus get ss_runtime_exit_generation 2>/dev/null)" = "$generation" ] || return 0
 	fi
 	dbus set ss_runtime_dns_query_state=degraded >/dev/null 2>&1
 	echo_date "DNS实际查询未成功：本地服务已启动，但上游或网络暂不可达；代理继续运行。"
@@ -163,7 +184,7 @@ ss_dns_warm_lists(){
 	while [ "$attempted" -lt "$total" ]; do
 		now=$(ss_dns_now); remaining=$((budget - now + start))
 		[ "$remaining" -gt 0 ] || break
-		limit=2; [ "$remaining" -ge "$limit" ] || limit="$remaining"
+		limit=3; [ "$remaining" -ge "$limit" ] || limit="$remaining"
 		batch=0; pids=""; : >"$folder/batch"
 		while [ "$batch" -lt "$parallel" ] && [ "$attempted" -lt "$total" ]; do
 			attempted=$((attempted + 1)); batch=$((batch + 1)); index=$((index + 1))

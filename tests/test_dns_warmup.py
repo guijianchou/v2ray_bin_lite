@@ -306,6 +306,72 @@ print('Address 3: 2001:db8::1')
         self.assertIn("ssconfig.sh start", result.stdout)
         self.assertEqual(record.read_text(), "address=/node.example/203.0.113.9\n")
 
+    def test_dns_verify_runtime_retries_once_and_guards_stale_revision_or_generation(self):
+        # 1) Transient first failure retries once and publishes ready.
+        body_retry = r'''
+declare -A DB=([ss_basic_enable]=1 [ss_runtime_config_revision]=rev1 [ss_runtime_exit_generation]=gen1)
+dbus(){
+  case "$1" in
+    get) printf '%s' "${DB[$2]}" ;;
+    set) DB[${2%%=*}]=${2#*=} ;;
+  esac
+}
+sleep(){ :; }
+tries=0
+ss_dns_query_ipv4(){
+  tries=$((tries + 1))
+  [ "$3" = 5 ] || return 9
+  [ "$tries" -ge 2 ] && { echo 142.250.1.1; return 0; }
+  return 1
+}
+ss_dns_verify_runtime rev1 gen1
+printf 'RC=%s TRIES=%s STATE=%s\n' "$?" "$tries" "${DB[ss_runtime_dns_query_state]}"
+'''
+        res_retry = self.run_shell(body_retry)
+        self.assertEqual(res_retry.returncode, 0, res_retry.stderr)
+        self.assertIn("RC=0 TRIES=2 STATE=ready", res_retry.stdout)
+
+        # 2) Persistent failure publishes degraded.
+        body_fail = r'''
+declare -A DB=([ss_basic_enable]=1 [ss_runtime_config_revision]=rev1 [ss_runtime_exit_generation]=gen1)
+dbus(){
+  case "$1" in
+    get) printf '%s' "${DB[$2]}" ;;
+    set) DB[${2%%=*}]=${2#*=} ;;
+  esac
+}
+sleep(){ :; }
+ss_dns_query_ipv4(){ return 1; }
+ss_dns_verify_runtime rev1 gen1
+printf 'RC=%s STATE=%s\n' "$?" "${DB[ss_runtime_dns_query_state]}"
+'''
+        res_fail = self.run_shell(body_fail)
+        self.assertIn("RC=1 STATE=degraded", res_fail.stdout)
+
+        # 3) Stale generation, stale revision, or disabled plugin never overwrites state.
+        for label, mutate in (
+            ("gen_changed", "DB[ss_runtime_exit_generation]=gen2"),
+            ("rev_changed", "DB[ss_runtime_config_revision]=rev2"),
+            ("disabled", "DB[ss_basic_enable]=0"),
+        ):
+            with self.subTest(case=label):
+                body_stale = f'''
+declare -A DB=([ss_basic_enable]=1 [ss_runtime_config_revision]=rev1 [ss_runtime_exit_generation]=gen1 [ss_runtime_dns_query_state]=untouched)
+dbus(){{
+  case "$1" in
+    get) printf '%s' "${{DB[$2]}}" ;;
+    set) DB[${{2%%=*}}]=${{2#*=}} ;;
+  esac
+}}
+sleep(){{ :; }}
+ss_dns_query_ipv4(){{ {mutate}; return 1; }}
+ss_dns_verify_runtime rev1 gen1
+printf 'RC=%s STATE=%s\\n' "$?" "${{DB[ss_runtime_dns_query_state]}}"
+'''
+                res_stale = self.run_shell(body_stale)
+                self.assertEqual(res_stale.returncode, 0, res_stale.stderr)
+                self.assertIn("RC=0 STATE=untouched", res_stale.stdout)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

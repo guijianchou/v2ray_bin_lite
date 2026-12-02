@@ -1,12 +1,17 @@
 # Shadowsocks for koolshare Merlin 380 ARM
 
-当前版本：**5.3.10** · 目标：网件 R7000 / 梅林 380 / Linux 2.6.36.4。
+当前版本：**5.4.0** · 目标：网件 R7000 / 梅林 380 / Linux 2.6.36.4。
 
-本次修复协议配置、节点保存、UDP 策略路由和名单 DNS 预解析问题。范围限于 IPv4，暂不新增 IPv6 支持。
+本次修复实时日志、UDP 探针定时刷新与启动慢/DNS 误报问题，并针对 Merlin 380 旧内核优化 Xray 与透明 UDP/TCP 链路。范围限于 IPv4，暂不新增 IPv6 支持。
 实现位于 `shadowsocks/`，上游参照及二进制来源位于 `Source/v2ray_bin-main/`。
 
 ## 本版变化
 
+- 5.4.0 修复 `ss_config.sh` 在 `httpd`/`applydb.cgi` 下缺少 `/koolshare/bin` 导致无法生成实时启停日志帧与归档记录的问题；新增独立 `ss_runtime_apply_id`/`ss_runtime_apply_len` 防单键值截断回退、纯 `awk` 日志裁剪与前端兜底，并将前端实时日志轮询间隔收紧至 `250ms/300ms`。
+- 5.4.0 修复 `cru/udp.sh` 在 BusyBox `awk` 下增量表达式返回空串导致 0 包误报「有流量 / 最近0秒新增包」的问题；`/ss_status` 轮询国内状态时节流触发 UDP 探针刷新，展开详情立即拉取最新状态，时间戳统一使用路由器本地时区。
+- 5.4.0 修复启动期 DNS 预解析超时与 `DNS 查询超时或失败` 误报：在 `dnsmasq.postconf` 写入 `local=/127.in-addr.arpa/` 消除 BusyBox `nslookup` 向代理发送无效 `1.0.0.127.in-addr.arpa` PTR 查询的额外往返；域名预解析单批超时放宽至 3 秒；将启动期 `ss_dns_verify_runtime` 改为带 `revision + generation` 校验的后台异步探测（5 秒超时 + 重试一次），避免高延迟或冷握手阻塞启动主流程。
+- 5.4.0 优化启动耗时与 Merlin 380 / 256MB 路由器 Xray 透明代理链路：按机身内存动态设置 `GOMEMLIMIT` 与 `GOGC=50`，配置低内存 `policy`（4KiB 缓存与 180s 空闲回收），收紧内置 `in-socks` 至 `127.0.0.1`，新增可选 Xray HTTP/TLS 流量嗅探开关（适配 `merlin_client` 构建），自动屏蔽 VLESS Vision 与 Mux 冲突并提醒 `xtls-rprx-vision` 与 QUIC 透明代理的搭配注意事项。
+- 5.4.0 精简 `mangle` UDP 热路径的冗余 `ipset` 查表；按 MD5 复用未变更的 `chnroute` 集合、自定义 Xray JSON 校验结果（含二进制尺寸签名）以及 `write_numbers` 规则计数；延续原项目 `mangle` TPROXY 方案（不在启动时提示关闭 Broadcom NAT 加速），在详细状态页只读展示 conntrack 占用、CTF/FA 状态、Xray 内存/线程及 `/tmp/v2ray_log.log` 最近错误。
 - 5.3.10 的国内、国外连接行分别显示路由器的公网出口 IPv4。沿用原项目的连通性、延迟和检测时间。出口查询在启动完成后异步运行，每五分钟更新，切换节点会重新检测。
 - 5.3.9 的 UDP 和 DNS 详情可同时展开，每段正文占一整行。启停日志记录各阶段耗时。「查看日志」默认显示最近一次网页启停，切换「最近命令」可查看规则更新等操作。规则下载隐藏传输进度表，保留错误信息。
 - 从关闭状态启动时，若 dnsmasq 正常运行且没有旧插件配置，只在最终配置就绪后重载一次。IP 名单批量写入，连续提交同一份待确认配置时只发起一次应用。
@@ -76,12 +81,12 @@ node tests/test_ui.cjs
 node tests/test_ui_save.cjs
 node tests/test_ui_socks5.cjs
 python3 tools/build_package.py verify
-python3 tools/build_package.py build --output dist/shadowsocks-5.3.10.tar.gz
+python3 tools/build_package.py build --output dist/shadowsocks-5.4.0.tar.gz
 ```
 
 `build` 只同步 `shadowsocks/ss/binaries.list` 中的二进制，优先使用 Source 的版本目录；AnyTLS 使用固定源码构建的证书验证补丁并校验构建锁。检查来源校验和、ARM ELF、Shell LF/无 BOM，再构建 `shadowsocks/` 顶层离线包，校验每个成员的内容并输出 `.sha256` 与 `.binaries.json`。包内有清单以外的文件时会拒绝打包。不下载或改写 Source。
 
-安装入口：软件中心的离线安装，选择 `dist/shadowsocks-5.3.10.tar.gz`。升级后强刷页面，再保存应用。
+安装入口：软件中心的离线安装，选择 `dist/shadowsocks-5.4.0.tar.gz`。升级后强刷页面，再保存应用。
 
 **验证边界：**本地规则回归、JavaScript、布局预览、ARM QEMU 版本命令和归档检查不代替 R7000 真机测试。尤其 shadowsocks-libev v3.3.6 使用固件 uClibc 动态库，需要在设备上确认启动；Hysteria2 v2.14.0 的新 Go 运行时也需要旧内核启动验证。安装前保留原包和配置备份。
 

@@ -297,6 +297,13 @@ ss_clear_consumed_apply_record(){
 	if [ -n "${SS_CONFIG_APPLY_CONSUMED:-}" ] && [ "$(dbus get ss_config_apply)" = "$SS_CONFIG_APPLY_CONSUMED" ]; then
 		dbus remove ss_config_apply >/dev/null 2>&1
 	fi
+	if [ -n "${SS_APPLY_ID:-}" ] && [ "$(dbus get ss_runtime_apply_id)" = "$SS_APPLY_ID" ]; then
+		dbus remove ss_runtime_apply_id >/dev/null 2>&1
+		dbus remove ss_runtime_apply_len >/dev/null 2>&1
+		if [ "${SS_APPLY_RECORD_TRUNCATED:-}" = 1 ]; then
+			dbus remove ss_config_apply >/dev/null 2>&1
+		fi
+	fi
 }
 
 set_lock(){
@@ -315,11 +322,21 @@ set_lock(){
 	if [ "${SS_CONFIG_FROM_UI:-}" = 1 ]; then
 		local current_record
 		current_record=$(dbus get ss_config_apply)
-		if [ -n "${SS_APPLY_ID:-}" ] && [ "$SS_CONFIG_APPLY_RECORD" != "$current_record" ]; then
-			echo_date "本次操作已被后续配置取代。"
-			exit 75
+		if [ "${SS_APPLY_RECORD_TRUNCATED:-}" = 1 ]; then
+			if [ -n "${SS_APPLY_ID:-}" ] && [ "$(dbus get ss_runtime_apply_id)" != "$SS_APPLY_ID" ]; then
+				echo_date "本次操作已被后续配置取代。"
+				ss_lifecycle_unlock
+				exit 75
+			fi
+			SS_CONFIG_APPLY_RECORD=""
+		else
+			if [ -n "${SS_APPLY_ID:-}" ] && [ "$SS_CONFIG_APPLY_RECORD" != "$current_record" ]; then
+				echo_date "本次操作已被后续配置取代。"
+				ss_lifecycle_unlock
+				exit 75
+			fi
+			SS_CONFIG_APPLY_RECORD=$current_record
 		fi
-		SS_CONFIG_APPLY_RECORD=$current_record
 	fi
 	SS_CONFIG_APPLY_CONSUMED="${SS_CONFIG_APPLY_RECORD:-}"
 	# Legacy HY2 migration occurs under the lifecycle lock, before the read-only snapshot.
@@ -330,6 +347,7 @@ set_lock(){
 		fi
 	fi
 	if ! ss_config_capture || ! ss_config_import; then
+		echo_date "配置正在改变或格式无效，本次应用已中止；现有服务保持运行。"
 		logger "[科学上网]: 配置正在改变或格式无效，本次应用已中止；现有服务保持运行。"
 		ss_lifecycle_unlock
 		exit 1
@@ -1103,10 +1121,26 @@ resolve_node_ip4json(){
 # in-tproxy(udp,tproxy)。缺 sockopt.tproxy="tproxy" 正是UDP被TPROXY送进3333却黑洞的根因。
 # 输出紧凑单行合法JSON，便于嵌入普通heredoc与转义的custom TEMPLATE字符串。
 xray_in_redir(){
-	printf '%s' '{"tag":"in-redir","listen":"0.0.0.0","port":3333,"protocol":"dokodemo-door","settings":{"network":"tcp","followRedirect":true},"streamSettings":{"sockopt":{"tproxy":"redirect"}}}'
+	local sniff=""
+	# 内置 merlin_client 裁剪版 Xray 禁用了 quic 嗅探，TCP 透明入站仅启用 http/tls 嗅探。
+	[ "${ss_basic_xray_sniffing:-0}" = "1" ] && sniff=',"sniffing":{"enabled":true,"destOverride":["http","tls"],"routeOnly":false}'
+	printf '{"tag":"in-redir","listen":"0.0.0.0","port":3333,"protocol":"dokodemo-door","settings":{"network":"tcp","followRedirect":true},"streamSettings":{"sockopt":{"tproxy":"redirect"}}%s}' "$sniff"
 }
 xray_in_tproxy(){
 	printf '%s' '{"tag":"in-tproxy","listen":"0.0.0.0","port":3333,"protocol":"dokodemo-door","settings":{"network":"udp","followRedirect":true},"streamSettings":{"sockopt":{"tproxy":"tproxy"}}}'
+}
+
+ss_xray_memlimit(){
+	local mem_kb
+	mem_kb=$(awk '/^MemTotal:/ {print $2; exit}' "${SS_MEMINFO_FILE:-/proc/meminfo}" 2>/dev/null)
+	case "$mem_kb" in ''|*[!0-9]*) mem_kb=0 ;; esac
+	if [ "$mem_kb" -gt 600000 ]; then
+		echo "256MiB"
+	elif [ "$mem_kb" -gt 300000 ]; then
+		echo "160MiB"
+	else
+		echo "80MiB"
+	fi
 }
 
 create_v2ray_json(){
@@ -1115,11 +1149,15 @@ create_v2ray_json(){
 	if [ "$ss_basic_v2ray_use_json" == "0" ]; then
 		local ss_basic_server="${SS_CONFIG_SERVER_ORIGINAL:-$ss_basic_server}" socks_port=23456 dns_port=""
 		if [ "$ss_foreign_dns" = "7" ]; then socks_port=""; dns_port="$DNSF_PORT"; fi
+		if [ "$ss_basic_v2ray_protocol" = "vless" ] && [ "$ss_basic_v2ray_network_flow" = "xtls-rprx-vision" ] && [ "$mangle" = "1" ]; then
+			echo_date "提示：当前 VLESS 流控为 xtls-rprx-vision，Xray 会主动拒绝经该流控的 UDP/443（QUIC）流量；如需透明代理 QUIC，请改为 xtls-rprx-vision-udp443，或关闭【同步UDP与TCP】由大陆白名单兜底促浏览器回退 TCP。"
+		fi
 		if ! ss_xray_write_manual "$ss_basic_v2ray_protocol" "$V2RAY_CONFIG_FILE" "$socks_port" 1 "$mangle" "$dns_port"; then
 			echo_date "Xray节点配置无效；请检查协议、传输及Fragment设置。"
 			close_in_five
 			return 1
 		fi
+		[ "${ss_basic_xray_sniffing:-0}" = "1" ] && echo_date "Xray 透明入站流量嗅探已开启（HTTP/TLS）。"
 	elif [ "$ss_basic_v2ray_use_json" == "1" ]; then
 		echo_date 使用自定义的v2ray json配置文件...
 		if ! printf '%s' "$ss_basic_v2ray_json" | base64_decode >"$V2RAY_CONFIG_FILE_TMP"; then
@@ -1127,6 +1165,7 @@ create_v2ray_json(){
 			rm -rf "$V2RAY_CONFIG_FILE_TMP"
 			return 1
 		fi
+		local POLICY_JSON='"policy":{"levels":{"0":{"handshake":4,"connIdle":180,"uplinkOnly":1,"downlinkOnly":2,"bufferSize":4},"1":{"handshake":4,"connIdle":180,"uplinkOnly":1,"downlinkOnly":2,"bufferSize":4}}}'
 		if [ "$ss_foreign_dns" == "7" ]; then
 			local TEMPLATE="{
 								\"log\": {
@@ -1134,6 +1173,7 @@ create_v2ray_json(){
 									\"error\": \"/tmp/v2ray_log.log\",
 									\"loglevel\": \"error\"
 								},
+								$POLICY_JSON,
 								\"inbounds\": [
 									{
 										\"tag\": \"in-dns\",
@@ -1157,11 +1197,12 @@ create_v2ray_json(){
 									\"error\": \"/tmp/v2ray_log.log\",
 									\"loglevel\": \"error\"
 								},
+								$POLICY_JSON,
 								\"inbounds\": [
 									{
 										\"tag\": \"in-socks\",
 										\"port\": 23456,
-										\"listen\": \"0.0.0.0\",
+										\"listen\": \"127.0.0.1\",
 										\"protocol\": \"socks\",
 										\"settings\": {
 											\"auth\": \"noauth\",
@@ -1202,20 +1243,34 @@ create_v2ray_json(){
 		}
 
 		echo_date "V2Ray/Xray 配置文件写入成功: $V2RAY_CONFIG_FILE"
-
+		[ "${ss_basic_xray_sniffing:-0}" = "1" ] && echo_date "Xray 透明入站流量嗅探已开启（HTTP/TLS）。"
 
 		# 检测用户json的服务器ip地址
 		resolve_node_ip4json || return 1
-	fi
 
-	cd /koolshare/bin
-	if xray run -test -config="$V2RAY_CONFIG_FILE" >/dev/null 2>&1; then
-		echo_date Xray配置文件通过测试!!!
-	else
-		echo_date Xray配置文件没有通过测试，请检查设置!!!
-		rm -rf "$V2RAY_CONFIG_FILE_TMP"
-		rm -rf "$V2RAY_CONFIG_FILE"
-		close_in_five
+		local bin_dir="${SS_BIN_DIR:-/koolshare/bin}"
+		local test_md5_file="${SS_XRAY_TEST_MD5_FILE:-/tmp/ss_xray_tested.md5}"
+		local cfg_md5="" bin_size="" cur_sig="" prev_sig=""
+		cfg_md5=$(ss_content_md5 < "$V2RAY_CONFIG_FILE" 2>/dev/null) || cfg_md5=""
+		bin_size=$(wc -c < "$bin_dir/xray" 2>/dev/null | tr -d ' \t')
+		[ -n "$cfg_md5" ] && cur_sig="${cfg_md5}:${bin_size}"
+		[ -r "$test_md5_file" ] && prev_sig=$(cat "$test_md5_file" 2>/dev/null)
+		if [ -n "$cur_sig" ] && [ "$cur_sig" = "$prev_sig" ]; then
+			echo_date "复用已通过校验的 Xray 配置（内容未变更）。"
+		else
+			cd "$bin_dir"
+			if GOMEMLIMIT=$(ss_xray_memlimit) GOGC=50 xray run -test -config="$V2RAY_CONFIG_FILE" >/dev/null 2>&1; then
+				echo_date Xray配置文件通过测试!!!
+				if [ -n "$cur_sig" ]; then
+					(umask 077; printf '%s\n' "$cur_sig" > "$test_md5_file.$$") && mv -f "$test_md5_file.$$" "$test_md5_file" 2>/dev/null || rm -f "$test_md5_file.$$"
+				fi
+			else
+				echo_date Xray配置文件没有通过测试，请检查设置!!!
+				rm -rf "$V2RAY_CONFIG_FILE_TMP"
+				rm -rf "$V2RAY_CONFIG_FILE"
+				close_in_five
+			fi
+		fi
 	fi
 }
 
@@ -1226,11 +1281,6 @@ create_trojan_json(){
 		close_in_five
 		return 1
 	fi
-	if ! xray run -test -config="$V2RAY_CONFIG_FILE" >/dev/null 2>&1; then
-		echo_date "trojan配置未通过Xray校验。"
-		close_in_five
-		return 1
-	fi
 }
 
 
@@ -1238,11 +1288,6 @@ create_trojango_json(){
 	local ss_basic_server="${SS_CONFIG_SERVER_ORIGINAL:-$ss_basic_server}"
 	if ! ss_xray_write_manual trojan-go "$V2RAY_CONFIG_FILE" 23456 1 "$mangle" ""; then
 		echo_date "trojan-go配置生成失败，请检查节点设置。"
-		close_in_five
-		return 1
-	fi
-	if ! xray run -test -config="$V2RAY_CONFIG_FILE" >/dev/null 2>&1; then
-		echo_date "trojan-go配置未通过Xray校验。"
 		close_in_five
 		return 1
 	fi
@@ -1263,11 +1308,6 @@ create_ss2022_json(){
 	local ss_basic_server="${SS_CONFIG_SERVER_ORIGINAL:-$ss_basic_server}"
 	if ! ss_xray_write_manual shadowsocks "$V2RAY_CONFIG_FILE" 23456 1 "$mangle" ""; then
 		echo_date "shadowsocks配置生成失败，请检查节点设置。"
-		close_in_five
-		return 1
-	fi
-	if ! xray run -test -config="$V2RAY_CONFIG_FILE" >/dev/null 2>&1; then
-		echo_date "shadowsocks配置未通过Xray校验。"
 		close_in_five
 		return 1
 	fi
@@ -1763,44 +1803,53 @@ ss_publish_exit_owner(){
 start_xray() {
 	# xray start
 	cd /koolshare/bin
-	#export GOGC=30
-	local xrayPID dns_mode=""
+	local xrayPID dns_mode="" memlimit
+	memlimit=$(ss_xray_memlimit)
+	rm -f /tmp/v2ray_log.log >/dev/null 2>&1
 	if [ "$ss_foreign_dns" = "7" ]; then
 		dns_mode=dns
-		ss_start_optional_socks xray "$V2RAY_CONFIG_FILE" && return 0
+		GOMEMLIMIT="$memlimit" GOGC=50 ss_start_optional_socks xray "$V2RAY_CONFIG_FILE" && return 0
 	fi
-	xray run -config="$V2RAY_CONFIG_FILE" 8>&- >/dev/null 2>&1 &
+	GOMEMLIMIT="$memlimit" GOGC=50 xray run -config="$V2RAY_CONFIG_FILE" 8>&- >/dev/null 2>&1 &
 	xrayPID=$!
 	if ! xray_wait_ready "$xrayPID" "$dns_mode"; then
 		echo_date "xray 未能建立本次启动所需的TCP/UDP监听！"
+		[ -s /tmp/v2ray_log.log ] && { echo_date "Xray 错误日志尾部："; tail -n 5 /tmp/v2ray_log.log; }
 		close_in_five
 	fi
-	echo_date xray启动成功，pid：$xrayPID
+	echo_date "xray启动成功，pid：$xrayPID（GOMEMLIMIT=$memlimit, GOGC=50）"
 }
 
 start_trojan() {
 	# trojan start
 	cd /koolshare/bin
-	#export GOGC=30
-	xray run -config=/koolshare/ss/v2ray.json 8>&- >/dev/null 2>&1 &
+	local memlimit
+	memlimit=$(ss_xray_memlimit)
+	rm -f /tmp/v2ray_log.log >/dev/null 2>&1
+	GOMEMLIMIT="$memlimit" GOGC=50 xray run -config=/koolshare/ss/v2ray.json 8>&- >/dev/null 2>&1 &
 	local trojanPID=$!
 	if ! xray_wait_ready "$trojanPID"; then
 		echo_date "Trojan未能建立本次启动所需的TCP/UDP监听！"
+		[ -s /tmp/v2ray_log.log ] && { echo_date "Xray 错误日志尾部："; tail -n 5 /tmp/v2ray_log.log; }
 		close_in_five
 	fi
-	echo_date trojan启动成功，pid：$trojanPID
+	echo_date "trojan启动成功，pid：$trojanPID（GOMEMLIMIT=$memlimit, GOGC=50）"
 }
 
 start_trojango() {
 	# trojan-go start by xray core
 	cd /koolshare/bin
-	xray run -config=$V2RAY_CONFIG_FILE 8>&- >/dev/null 2>&1 &
+	local memlimit
+	memlimit=$(ss_xray_memlimit)
+	rm -f /tmp/v2ray_log.log >/dev/null 2>&1
+	GOMEMLIMIT="$memlimit" GOGC=50 xray run -config=$V2RAY_CONFIG_FILE 8>&- >/dev/null 2>&1 &
 	local trojangoPID=$!
 	if ! xray_wait_ready "$trojangoPID"; then
 		echo_date "Trojan-Go Xray未能建立本次启动所需的TCP/UDP监听！"
+		[ -s /tmp/v2ray_log.log ] && { echo_date "Xray 错误日志尾部："; tail -n 5 /tmp/v2ray_log.log; }
 		close_in_five
 	fi
-	echo_date Trojan-Go Xray启动成功，pid：$trojangoPID
+	echo_date "Trojan-Go Xray启动成功，pid：$trojangoPID（GOMEMLIMIT=$memlimit, GOGC=50）"
 }
 
 
@@ -1855,18 +1904,21 @@ start_anytls(){
 start_ss2022() {
 	# Shadowsocks 2022  start
 	cd /koolshare/bin
-	#export GOGC=30
-	xray run -config=/koolshare/ss/v2ray.json 8>&- >/dev/null 2>&1 &
+	local memlimit
+	memlimit=$(ss_xray_memlimit)
+	rm -f /tmp/v2ray_log.log >/dev/null 2>&1
+	GOMEMLIMIT="$memlimit" GOGC=50 xray run -config=/koolshare/ss/v2ray.json 8>&- >/dev/null 2>&1 &
 	local ss2022PID=$!
 	if ! xray_wait_ready "$ss2022PID"; then
 		echo_date "Shadowsocks 2022未能建立本次启动所需的TCP/UDP监听！"
+		[ -s /tmp/v2ray_log.log ] && { echo_date "Xray 错误日志尾部："; tail -n 5 /tmp/v2ray_log.log; }
 		close_in_five
 	fi
-	echo_date Shadowsocks 2022 启动成功，pid：$ss2022PID
+	echo_date "Shadowsocks 2022 启动成功，pid：$ss2022PID（GOMEMLIMIT=$memlimit, GOGC=50）"
 }
 
 write_cron_job(){
-	sed -i '/ssupdate/d' /var/spool/cron/crontabs/* >/dev/null 2>&1
+	cru d ssupdate >/dev/null 2>&1
 	if [ "1" == "$ss_basic_rule_update" ]; then
 		echo_date 添加shadowsocks规则定时更新任务，每天"$ss_basic_rule_update_time"自动检测更新规则.
 		cru a ssupdate "15 $ss_basic_rule_update_time * * * /bin/sh /koolshare/scripts/ss_rule_update.sh"
@@ -1876,8 +1928,9 @@ write_cron_job(){
 	# UDP代理状态探测：主界面状态栏第4行的数据源。apply 收尾已经跑过一次，这里加个低频
 	# 定时刷新，让"链路就绪→已有流量"以及运行中出现的异常（别的组件抢了fwmark/table310、
 	# 代理核心崩了不再监听UDP/3333）能在界面上体现出来，而不是一直停在启动瞬间的快照。
-	sed -i '/ssudpstat/d' /var/spool/cron/crontabs/* >/dev/null 2>&1
+	cru d ssudpstat >/dev/null 2>&1
 	cru a ssudpstat "*/5 * * * * /bin/sh /koolshare/ss/cru/udp.sh"
+	cru d ss_exit_ip >/dev/null 2>&1
 	cru a ss_exit_ip "*/5 * * * * /bin/sh /koolshare/scripts/ss_exit_ip.sh"
 }
 
@@ -1885,11 +1938,11 @@ kill_cron_job(){
 	cru d ss_exit_ip >/dev/null 2>&1
 	if [ -n "`cru l|grep ssupdate`" ];then
 		echo_date 删除shadowsocks规则定时更新任务...
-		sed -i '/ssupdate/d' /var/spool/cron/crontabs/* >/dev/null 2>&1
+		cru d ssupdate >/dev/null 2>&1
 	fi
 	if [ -n "`cru l|grep ssudpstat`" ];then
 		echo_date 删除UDP代理状态探测任务...
-		sed -i '/ssudpstat/d' /var/spool/cron/crontabs/* >/dev/null 2>&1
+		cru d ssudpstat >/dev/null 2>&1
 	fi
 }
 #--------------------------------------nat part begin------------------------------------------------
@@ -2101,7 +2154,10 @@ flush_nat(){
 		ip6tables -t filter -X SHADOWSOCKS_IPV6 >/dev/null 2>&1
 	fi
 	# flush ipset
-	ipset -F chnroute >/dev/null 2>&1 && ipset -X chnroute >/dev/null 2>&1
+	if [ "${1:-}" != "keep_chnroute" ]; then
+		ipset -F chnroute >/dev/null 2>&1 && ipset -X chnroute >/dev/null 2>&1
+		rm -f "${SS_CHNROUTE_MD5_FILE:-/tmp/ss_chnroute.md5}" >/dev/null 2>&1
+	fi
 	ipset -F white_list >/dev/null 2>&1 && ipset -X white_list >/dev/null 2>&1
 	ipset -F black_list >/dev/null 2>&1 && ipset -X black_list >/dev/null 2>&1
 	ipset -F gfwlist >/dev/null 2>&1 && ipset -X gfwlist >/dev/null 2>&1
@@ -2322,12 +2378,24 @@ clean_legacy_dns_force(){
 # create ipset rules
 create_ipset(){
 	echo_date 创建ipset名单
-	local setname
-	for setname in white_list black_list gfwlist router chnroute; do
+	local setname chn_file="${SS_CHNROUTE_FILE:-/koolshare/ss/rules/chnroute.txt}"
+	local md5_file="${SS_CHNROUTE_MD5_FILE:-/tmp/ss_chnroute.md5}" cur_md5="" prev_md5=""
+	for setname in white_list black_list gfwlist router; do
 		ipset -! create "$setname" nethash && ipset flush "$setname" || return 1
 	done
-	[ -s /koolshare/ss/rules/chnroute.txt ] || return 1
-	awk 'NF {print "add chnroute " $0} END{print "COMMIT"}' /koolshare/ss/rules/chnroute.txt | ipset -R
+	[ -s "$chn_file" ] || return 1
+	ipset -! create chnroute nethash || return 1
+	cur_md5=$(ss_content_md5 < "$chn_file" 2>/dev/null) || cur_md5=""
+	[ -r "$md5_file" ] && prev_md5=$(cat "$md5_file" 2>/dev/null)
+	if [ -n "$cur_md5" ] && [ "$cur_md5" = "$prev_md5" ] && ipset list chnroute 2>/dev/null | grep -qE '^[0-9]'; then
+		echo_date "复用已加载的 chnroute ipset（规则未变更）。"
+		return 0
+	fi
+	ipset flush chnroute || return 1
+	awk 'NF {print "add chnroute " $0} END{print "COMMIT"}' "$chn_file" | ipset -R || return 1
+	if [ -n "$cur_md5" ]; then
+		(umask 077; printf '%s\n' "$cur_md5" > "$md5_file.$$") && mv -f "$md5_file.$$" "$md5_file" 2>/dev/null || rm -f "$md5_file.$$"
+	fi
 }
 
 add_white_black_ip(){
@@ -2591,6 +2659,7 @@ write_udp_runtime_state(){
 	# 紧接着跑一次运行层实测，把 ss_runtime_udp_probe* 一起刷新，界面不必等到下一次 cron。
 	# 探测逻辑只有 cru/udp.sh 一份实现（本函数管"配置层档位"，它管"此刻立起来了没有"），
 	# 不在这里复制一遍，避免两处判据漂移。
+	rm -f "${SS_UDP_PROBE_STAMP:-/tmp/ss_udp_probe.last}" >/dev/null 2>&1
 	[ -f /koolshare/ss/cru/udp.sh ] && sh /koolshare/ss/cru/udp.sh 8>&- >/dev/null 2>&1
 }
 
@@ -2679,25 +2748,31 @@ apply_nat_rules(){
 		# 预建全部模式的 mangle action 链，各填对应 UDP TPROXY 语义（镜像 nat 的 TCP 语义）。
 		# 否则混合 ACL（如主模式白名单、某设备 ACL 为游戏模式）会跳转到未创建的 SHADOWSOCKS_GAM
 		# 等链而报错、只留半套规则，脚本却仍报启动成功。
+		local udp_full_entry=0
+		if [ -n "$game_on" ] || [ "$ss_basic_mode" == "3" ] || [ "$ss_basic_udp_sync" == "1" ]; then
+			udp_full_entry=1
+		fi
 		for MCHAIN in SHADOWSOCKS_GFW SHADOWSOCKS_CHN SHADOWSOCKS_GAM SHADOWSOCKS_GLO SHADOWSOCKS_HOM; do
 			udp_iptables -t mangle -N $MCHAIN
 			# 主模式或 ACL 的游戏主机可以导入全量入口，但不能扩大其它主机的档位。
-			# 非 GAM 链统一执行同步档位，关闭时全部 RETURN；GAM 链保留全量 UDP。
+			# 仅当入口为全端口接入（存在游戏主机或主模式3）时才需在非 GAM 子链二次过滤；
+			# 档 2/3 且无游戏主机时，PREROUTING 入口已只放行 443/GAME_PORTS/black_list，跳过重复查表。
+			# 白名单已在 SHADOWSOCKS 主链入口放行，子链不再重复匹配 white_list 以降低 ARMv7 每包开销。
 			if [ "$MCHAIN" != "SHADOWSOCKS_GAM" ]; then
 				case "$ss_basic_udp_sync" in
 					1) ;;
 					2|3)
-						if [ -n "$GAME_PORTS" ]; then
-							udp_iptables -t mangle -A "$MCHAIN" -p udp ! --dport 443 -m set ! --match-set black_list dst -m multiport ! --dports "$GAME_PORTS" -j RETURN
-						else
-							udp_iptables -t mangle -A "$MCHAIN" -p udp ! --dport 443 -m set ! --match-set black_list dst -j RETURN
+						if [ "$udp_full_entry" = "1" ]; then
+							if [ -n "$GAME_PORTS" ]; then
+								udp_iptables -t mangle -A "$MCHAIN" -p udp ! --dport 443 -m set ! --match-set black_list dst -m multiport ! --dports "$GAME_PORTS" -j RETURN
+							else
+								udp_iptables -t mangle -A "$MCHAIN" -p udp ! --dport 443 -m set ! --match-set black_list dst -j RETURN
+							fi
 						fi
 						;;
 					*) udp_iptables -t mangle -A "$MCHAIN" -p udp -j RETURN ;;
 				esac
 			fi
-			# 白名单优先于黑名单和代理模式。
-			udp_iptables -t mangle -A $MCHAIN -p udp -m set --match-set white_list dst -j RETURN
 		done
 		# GFW：黑名单 + gfwlist 命中走代理
 		udp_iptables -t mangle -A SHADOWSOCKS_GFW -p udp -m set --match-set black_list dst -j TPROXY --on-port 3333 --tproxy-mark 0x07
@@ -2946,12 +3021,26 @@ load_module(){
 
 # write number into nvram with no commit
 write_numbers(){
-	nvram set update_ipset="$(cat /koolshare/ss/rules/version | sed -n 1p | sed 's/#/\n/g'| sed -n 1p)"
-	nvram set update_chnroute="$(cat /koolshare/ss/rules/version | sed -n 2p | sed 's/#/\n/g'| sed -n 1p)"
-	nvram set update_cdn="$(cat /koolshare/ss/rules/version | sed -n 4p | sed 's/#/\n/g'| sed -n 1p)"
-	nvram set ipset_numbers=$(cat /koolshare/ss/rules/gfwlist.conf | grep -c ipset)
-	nvram set chnroute_numbers=$(cat /koolshare/ss/rules/chnroute.txt | grep -c .)
-	nvram set cdn_numbers=$(cat /koolshare/ss/rules/cdn.txt | grep -c .)
+	local rules_dir="${SS_RULES_DIR:-/koolshare/ss/rules}"
+	local stamp_file="${SS_RULES_NUMBERS_STAMP:-/tmp/ss_rules_numbers.md5}"
+	local ver_md5="" prev_md5=""
+	[ -r "$rules_dir/version" ] && ver_md5=$(ss_content_md5 < "$rules_dir/version" 2>/dev/null)
+	[ -r "$stamp_file" ] && prev_md5=$(cat "$stamp_file" 2>/dev/null)
+	if [ -n "$ver_md5" ] && [ "$ver_md5" = "$prev_md5" ] &&
+		[ -n "$(nvram get ipset_numbers 2>/dev/null)" ] &&
+		[ -n "$(nvram get chnroute_numbers 2>/dev/null)" ] &&
+		[ -n "$(nvram get cdn_numbers 2>/dev/null)" ]; then
+		return 0
+	fi
+	nvram set update_ipset="$(sed -n '1p' "$rules_dir/version" 2>/dev/null | cut -d '#' -f 1)"
+	nvram set update_chnroute="$(sed -n '2p' "$rules_dir/version" 2>/dev/null | cut -d '#' -f 1)"
+	nvram set update_cdn="$(sed -n '4p' "$rules_dir/version" 2>/dev/null | cut -d '#' -f 1)"
+	nvram set ipset_numbers=$(grep -c ipset "$rules_dir/gfwlist.conf" 2>/dev/null)
+	nvram set chnroute_numbers=$(grep -c . "$rules_dir/chnroute.txt" 2>/dev/null)
+	nvram set cdn_numbers=$(grep -c . "$rules_dir/cdn.txt" 2>/dev/null)
+	if [ -n "$ver_md5" ]; then
+		(umask 077; printf '%s\n' "$ver_md5" > "$stamp_file.$$") && mv -f "$stamp_file.$$" "$stamp_file" 2>/dev/null || rm -f "$stamp_file.$$"
+	fi
 }
 
 set_ulimit(){
@@ -3269,7 +3358,7 @@ apply_ss(){
 	if [ "${SS_DNS_CONFIG_REMOVED:-1}" = 1 ] || ! pidof dnsmasq >/dev/null 2>&1; then
 		restart_dnsmasq || close_in_five
 	fi
-	flush_nat
+	flush_nat keep_chnroute
 	kill_cron_job
 	ss_stage_elapsed "清理旧进程、DNS 与路由规则"
 	#echo_date ------------------------ 【科学上网】已关闭 ----------------------------
@@ -3324,9 +3413,8 @@ apply_ss(){
 	load_nat || close_in_five
 	ss_stage_elapsed "名单预解析与防火墙"
 	#===load nat end===
-	ss_dns_verify_runtime || :
-	ss_stage_elapsed "DNS 查询检查"
 	dbus set "ss_runtime_config_revision=$SS_CONFIG_REVISION" >/dev/null 2>&1
+	dbus remove ss_runtime_dns_query_state >/dev/null 2>&1
 	auto_start
 	write_cron_job
 	set_ss_reboot_job
@@ -3339,6 +3427,9 @@ apply_ss(){
 	ss_publish_exit_owner "$exit_generation"
 	if dbus set "ss_runtime_exit_generation=$exit_generation"; then
 		sh /koolshare/scripts/ss_exit_ip.sh "$exit_generation" 8>&- </dev/null >/dev/null 2>&1 &
+		# DNS 实测放在后台异步运行，避免代理冷握手或高延迟链路阻塞启停主流程；
+		# 带当前 revision + generation 校验，确保旧启动或同配置二次重启不会覆盖新状态。
+		ss_dns_verify_runtime "$SS_CONFIG_REVISION" "$exit_generation" 8>&- </dev/null >/dev/null 2>&1 &
 	fi
 	ss_stage_elapsed "启动项与后置脚本"
 	HY2_APPLY_PROFILE=""

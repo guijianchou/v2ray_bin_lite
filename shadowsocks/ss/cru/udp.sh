@@ -4,15 +4,46 @@
 source /koolshare/scripts/base.sh
 . /koolshare/scripts/ss_socket.sh
 
+MIN_INTERVAL=0
+if [ "${1:-}" = "--min-interval" ]; then
+	case "${2:-}" in
+		''|*[!0-9]*) MIN_INTERVAL=0 ;;
+		*) MIN_INTERVAL="$2" ;;
+	esac
+fi
+STAMP_FILE="${SS_UDP_PROBE_STAMP:-/tmp/ss_udp_probe.last}"
+LOCK_FILE="${SS_UDP_PROBE_LOCK:-/var/lock/koolss_udp_probe.lock}"
+if ! ( : >> "$LOCK_FILE" ) 2>/dev/null; then
+	LOCK_FILE="/tmp/koolss_udp_probe.lock"
+fi
+if command -v flock >/dev/null 2>&1 && ( : >> "$LOCK_FILE" ) 2>/dev/null; then
+	exec 9>> "$LOCK_FILE"
+	if [ "$MIN_INTERVAL" -gt 0 ]; then
+		flock -n 9 2>/dev/null || exit 0
+	else
+		flock -x 9 2>/dev/null || true
+	fi
+fi
+if [ "$MIN_INTERVAL" -gt 0 ] && [ -r "$STAMP_FILE" ]; then
+	LAST_RUN=$(cat "$STAMP_FILE" 2>/dev/null)
+	NOW_PRE=$(date +%s 2>/dev/null)
+	case "$LAST_RUN" in ''|*[!0-9]*) LAST_RUN=0 ;; esac
+	case "$NOW_PRE" in ''|*[!0-9]*) NOW_PRE=0 ;; esac
+	[ "$LAST_RUN" -gt 0 ] && [ "$NOW_PRE" -ge "$LAST_RUN" ] && [ $((NOW_PRE - LAST_RUN)) -lt "$MIN_INTERVAL" ] && exit 0
+fi
+
 STATE=$(dbus get ss_runtime_udp_state 2>/dev/null)
 STATE_TEXT=$(dbus get ss_runtime_udp_text 2>/dev/null)
 ENABLE=$(dbus get ss_basic_enable 2>/dev/null)
 PROBE=off
 PTEXT=""
 write_out(){
+	local stamp_now
+	stamp_now=$(date +%s 2>/dev/null)
+	case "$stamp_now" in ''|*[!0-9]*) ;; *) printf '%s\n' "$stamp_now" > "$STAMP_FILE" 2>/dev/null ;; esac
 	dbus set ss_runtime_udp_probe="$PROBE" >/dev/null 2>&1
 	dbus set ss_runtime_udp_probe_text="$PTEXT" >/dev/null 2>&1
-	dbus set ss_runtime_udp_probe_time="$(TZ=UTC-8 date '+%H:%M:%S')" >/dev/null 2>&1
+	dbus set ss_runtime_udp_probe_time="$(date '+%H:%M:%S')" >/dev/null 2>&1
 	exit 0
 }
 [ "$ENABLE" = "1" ] || { PTEXT="插件未启用"; write_out; }
@@ -81,6 +112,12 @@ if [ -n "$MISS" ]; then
 	PROBE=fail; PTEXT="UDP透明代理未就绪：$(echo "$MISS" | sed 's/;/、/g')"; write_out
 fi
 
+clean_uint(){
+	case "$1" in
+		''|*[!0-9]*) printf '0' ;;
+		*) printf '%s' "$1" ;;
+	esac
+}
 sum_pkts(){
 	awk 'function num(v) {
 		if (v ~ /[Kk]$/) return substr(v,1,length(v)-1)*1000
@@ -94,19 +131,23 @@ TP_PKTS=$(
 		iptables -t mangle -nvxL "$chain" 2>/dev/null | awk '$3=="TPROXY" {print $1}'
 	done | sum_pkts
 )
-NOW_T=$(date +%s)
+TP_PKTS=$(clean_uint "$TP_PKTS")
+NOW_T=$(date +%s 2>/dev/null)
 case "$NOW_T" in ''|*[!0-9]*) NOW_T=0 ;; esac
 # 规则重建时 ssconfig 清空基线；这里还处理计数器回绕及损坏的历史值。
 measure_delta(){
-	local key="$1" current="$2" prev previous_time
+	local key="$1" current prev previous_time
+	current=$(clean_uint "$2")
 	prev=$(dbus get "ss_runtime_udp_probe_${key}_prev" 2>/dev/null)
 	previous_time=$(dbus get "ss_runtime_udp_probe_${key}_prev_t" 2>/dev/null)
 	case "$prev" in ''|*[!0-9]*) prev="$current" ;; esac
 	case "$previous_time" in ''|*[!0-9]*) previous_time="$NOW_T" ;; esac
 	ELAPSED=$((NOW_T - previous_time))
 	[ "$ELAPSED" -ge 0 ] || ELAPSED=0
-	DELTA=$(awk -v now="$current" -v old="$prev" 'BEGIN {printf "%.0f", now>=old ? now-old : now}')
-	if [ "$ELAPSED" -ge 60 ] || [ "$previous_time" = "$NOW_T" ] || awk -v now="$current" -v old="$prev" 'BEGIN {exit(now<old ? 0 : 1)}'; then
+	# BusyBox awk 在 printf 参数内直接使用 >=/三元运算可能解析失败并输出空串；先用显式数值变量求差。
+	DELTA=$(awk -v now="$current" -v old="$prev" 'BEGIN { n = now + 0; o = old + 0; if (n >= o) d = n - o; else d = n; printf "%.0f", d }' </dev/null)
+	DELTA=$(clean_uint "$DELTA")
+	if [ "$ELAPSED" -ge 60 ] || [ "$previous_time" = "$NOW_T" ] || awk -v now="$current" -v old="$prev" 'BEGIN { n = now + 0; o = old + 0; if (n < o) exit 0; exit 1 }' </dev/null; then
 		dbus set "ss_runtime_udp_probe_${key}_prev=$current" >/dev/null 2>&1
 		dbus set "ss_runtime_udp_probe_${key}_prev_t=$NOW_T" >/dev/null 2>&1
 	fi
@@ -114,7 +155,7 @@ measure_delta(){
 measure_delta tproxy "$TP_PKTS"
 PROBE=ok
 PTEXT="UDP链路就绪；插件TPROXY累计命中${TP_PKTS}包"
-if [ "$DELTA" != "0" ]; then
+if awk -v d="$DELTA" 'BEGIN { if ((d + 0) > 0) exit 0; exit 1 }' </dev/null; then
 	PROBE=flow
 	PTEXT="$PTEXT，最近${ELAPSED}秒新增${DELTA}包"
 else
@@ -122,6 +163,7 @@ else
 fi
 if [ "$STATE" = "quic_game" ]; then
 	GAME_PKTS=$(iptables -t mangle -nvxL PREROUTING 2>/dev/null | awk '$3=="SHADOWSOCKS" && /multiport/ {print $1}' | sum_pkts)
+	GAME_PKTS=$(clean_uint "$GAME_PKTS")
 	measure_delta game "$GAME_PKTS"
 	PTEXT="$PTEXT；Game端口入口累计${GAME_PKTS}包（按ACL/黑白名单分流，入口命中不代表游戏已代理）"
 	# 只有整次应用后仍未命中Game端口且代理目标范围内存在未接管UDP时才提示检查；
@@ -132,7 +174,8 @@ if [ "$STATE" = "quic_game" ]; then
 			iptables -t filter -nvxL "$chain" 2>/dev/null | awk '$3=="RETURN" && $4=="udp" && $6=="*" && $7=="*" && $8=="0.0.0.0/0" && $9=="0.0.0.0/0" && NF==9 {print $1}'
 		done | sum_pkts
 	)
-	if [ "$GAME_PKTS" = "0" ] && awk -v n="$FWD_TAIL" 'BEGIN {exit(n>200 ? 0 : 1)}'; then
+	FWD_TAIL=$(clean_uint "$FWD_TAIL")
+	if [ "$GAME_PKTS" = "0" ] && awk -v n="$FWD_TAIL" 'BEGIN { if ((n + 0) > 200) exit 0; exit 1 }' </dev/null; then
 		PROBE=warn
 		PTEXT="$PTEXT；Game端口尚未命中，代理目标范围内未接管UDP累计${FWD_TAIL}包。若游戏正在运行，请核对真实目的端口；这些流量也可能来自其它应用。"
 	fi

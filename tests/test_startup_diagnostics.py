@@ -129,6 +129,7 @@ class DnsmasqDiagnosticTests(unittest.TestCase):
                 executable(tool, 'echo "fixture $0 $*"')
             (base / "ss_compat.sh").write_bytes((sources / "ss_compat.sh").read_bytes())
             (base / "version").write_text("test\n")
+            (base / "v2ray_log.log").write_text("".join(f"xray-err-line-{i}\n" for i in range(1, 26)))
             script = (sources / "ss_proc_status.sh").read_text().replace(
                 "/tmp/", folder + "/").replace("/koolshare/ss/version", str(base / "version")).replace(
                 "/koolshare/bin/dnsmasq", str(bin_dir / "dnsmasq"))
@@ -140,6 +141,11 @@ class DnsmasqDiagnosticTests(unittest.TestCase):
             self.assertNotIn("not found", result.stdout + result.stderr)
             self.assertIn("pid：9672", result.stdout)
             self.assertIn("ip rule / table 310", result.stdout)
+            self.assertIn("④ 内核瓶颈与 Xray 运行观测", result.stdout)
+            self.assertIn("conntrack 占用：", result.stdout)
+            self.assertIn("Broadcom CTF/FA：", result.stdout)
+            self.assertIn("xray-err-line-25", result.stdout)
+            self.assertNotIn("xray-err-line-5", result.stdout)
             self.assertEqual(result.stdout.splitlines()[-1], "SS_DIAG_END 12-34")
 
     def test_command_log_stream_on_firmware_without_mktemp_or_cksum(self):

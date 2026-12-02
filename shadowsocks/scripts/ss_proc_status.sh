@@ -462,6 +462,44 @@ check_status(){
 	fi
 	echo -----------------------------------------------------------------------------------------------------------------------------------
 	echo
+	echo "④ 内核瓶颈与 Xray 运行观测（Merlin 380 / 2.6.36.4）："
+	echo -----------------------------------------------------------------------------------------------------------------------------------
+	local ct_cnt="" ct_max="" ct_udp="" ct_udp_st="" ctf_dis="" ctf_force="" ctf_loaded="no"
+	[ -r /proc/sys/net/netfilter/nf_conntrack_count ] && ct_cnt=$(cat /proc/sys/net/netfilter/nf_conntrack_count 2>/dev/null)
+	[ -r /proc/sys/net/netfilter/nf_conntrack_max ] && ct_max=$(cat /proc/sys/net/netfilter/nf_conntrack_max 2>/dev/null)
+	[ -r /proc/sys/net/netfilter/nf_conntrack_udp_timeout ] && ct_udp=$(cat /proc/sys/net/netfilter/nf_conntrack_udp_timeout 2>/dev/null)
+	[ -r /proc/sys/net/netfilter/nf_conntrack_udp_timeout_stream ] && ct_udp_st=$(cat /proc/sys/net/netfilter/nf_conntrack_udp_timeout_stream 2>/dev/null)
+	echo "  conntrack 占用：${ct_cnt:-未知} / ${ct_max:-未知}（UDP timeout=${ct_udp:-未知}s, stream=${ct_udp_st:-未知}s）"
+	if command -v nvram >/dev/null 2>&1; then
+		ctf_dis=$(nvram get ctf_disable 2>/dev/null)
+		ctf_force=$(nvram get ctf_disable_force 2>/dev/null)
+	fi
+	if [ -r /proc/modules ] && awk '$1=="ctf" || $1=="fa" {found=1} END {exit !found}' /proc/modules 2>/dev/null; then
+		ctf_loaded="yes"
+	fi
+	echo "  Broadcom CTF/FA：ctf_disable=[${ctf_dis:-未设}] ctf_disable_force=[${ctf_force:-未设}] 内核模块已加载=[$ctf_loaded]"
+	if [ -n "$XRAY" ]; then
+		local xpid xrss="" xsize="" xthr="" xenv=""
+		xpid=$(printf '%s\n' "$XRAY" | awk '{print $1}')
+		if [ -r "/proc/$xpid/status" ]; then
+			xrss=$(awk '/^VmRSS:/ {print $2 " " $3; exit}' "/proc/$xpid/status" 2>/dev/null)
+			xsize=$(awk '/^VmSize:/ {print $2 " " $3; exit}' "/proc/$xpid/status" 2>/dev/null)
+			xthr=$(awk '/^Threads:/ {print $2; exit}' "/proc/$xpid/status" 2>/dev/null)
+		fi
+		if command -v tr >/dev/null 2>&1 && [ -r "/proc/$xpid/environ" ]; then
+			xenv=$(tr '\0' '\n' < "/proc/$xpid/environ" 2>/dev/null | grep -E '^(GOMEMLIMIT|GOGC)=' | tr '\n' ' ')
+		fi
+		echo "  Xray 进程资源（pid=$xpid）：VmRSS=[${xrss:-未知}] VmSize=[${xsize:-未知}] Threads=[${xthr:-未知}] ${xenv}"
+	fi
+	echo "  Xray 流量嗅探开关：ss_basic_xray_sniffing=[${ss_basic_xray_sniffing:-0}]"
+	if [ -s /tmp/v2ray_log.log ]; then
+		echo "  Xray 最近错误日志（/tmp/v2ray_log.log 尾 20 行）："
+		awk '{ buf[NR % 20] = $0; n = NR } END { start = (n > 20 ? n - 20 + 1 : 1); for (i = start; i <= n; i++) print "    " buf[i % 20] }' /tmp/v2ray_log.log 2>/dev/null
+	else
+		echo "  Xray 错误日志（/tmp/v2ray_log.log）：无错误输出"
+	fi
+	echo -----------------------------------------------------------------------------------------------------------------------------------
+	echo
 }
 
 diagnostic_report(){
@@ -476,7 +514,7 @@ diagnostic_report(){
 	if [ "$ss_basic_enable" = "1" ]; then
 		for key in ss_basic_type ss_basic_mode ss_basic_method ss_basic_rss_protocol ss_basic_rss_obfs \
 			ss_basic_koolgame_udp ss_basic_v2ray_use_json ss_basic_trojan_binary ss_basic_udp_sync \
-			ss_basic_dns_hijack ss_basic_dnsmasq_fastlookup ss_basic_ssh_bypass ss_basic_ssh_port \
+			ss_basic_xray_sniffing ss_basic_dns_hijack ss_basic_dnsmasq_fastlookup ss_basic_ssh_bypass ss_basic_ssh_port \
 			ss_dns_china ss_foreign_dns ss_basic_xray_version ss_basic_hysteria_version \
 			ss_basic_naive_version ss_basic_anytls_version; do
 			export "$key=$(dbus get "$key")"
