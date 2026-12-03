@@ -118,6 +118,7 @@ check_ip_identity(){
 check_ip(){
 	(
 	local record snapshot host old_ip new_ip ip current_server policy lock=/var/lock/koolss.lock
+	local ip_changed=1 server_conf="/jffs/configs/dnsmasq.d/ss_server.conf" want_server="" cur_server="" resolver_changed=0
 	local ss_basic_server_resolver ss_basic_server_resolver_user
 	local SS_BOOTSTRAP_IP="" SS_BOOTSTRAP_IPS="" SS_BOOTSTRAP_RESOLVER=""
 	[ "$(dbus get ss_basic_enable)" = 1 ] || exit 0
@@ -131,7 +132,7 @@ check_ip(){
 	# record to that new node, even if the DBus snapshot stays stable during DNS.
 	current_server=$(dbus get ss_basic_server)
 	if [ "$(dbus get ss_basic_type)" = 3 ] && [ "$(dbus get ss_basic_v2ray_use_json)" = 1 ]; then
-		current_server=$(dbus get ss_basic_v2ray_json | base64_decode | jq -r '(.outbounds[0] // .outbound).settings | .vnext[0].address // .servers[0].address // empty' 2>/dev/null)
+		current_server=$(dbus get ss_basic_v2ray_json | base64_decode | jq -r '((.outbounds // (if .outbound then [.outbound] else [] end)) | map(select((.tag // "") != "fragment")) | .[0] // {}).settings | .vnext[0].address // .servers[0].address // empty' 2>/dev/null)
 	fi
 	[ "$(printf '%s\n' "$current_server" | ss_dns_normalize_domains)" = "$host" ] || exit 0
 	ss_basic_server_resolver=$(dbus get ss_basic_server_resolver)
@@ -140,9 +141,13 @@ check_ip(){
 		logger "【科学上网插件触发重启功能】：节点IPv4解析失败或超时，保留旧地址，不触发重启。"
 		exit 1
 	fi
-	# DNS rotation is not a change while the currently used address remains valid.
-	printf '%s\n' $SS_BOOTSTRAP_IPS | grep -Fxq "$old_ip" && exit 0
+	# DNS rotation is not a restart trigger while old_ip remains valid,
+	# but we still sync newly added A records to white_list and refresh ss_server.conf if resolver changed.
+	printf '%s\n' $SS_BOOTSTRAP_IPS | grep -Fxq "$old_ip" && ip_changed=0
 	new_ip="$SS_BOOTSTRAP_IP"
+	if ss_dns_valid_ipv4 "$SS_BOOTSTRAP_RESOLVER"; then
+		want_server="server=/${host}/${SS_BOOTSTRAP_RESOLVER}#53"
+	fi
 	# DNS runs outside the apply lock. A stop/restart in progress wins immediately.
 	# Never unlink this shared lock: ssconfig owns its lifecycle. Its unlock removes
 	# the path, so also reject a detached inode after a concurrent apply finishes.
@@ -152,6 +157,30 @@ check_ip(){
 	[ "$(check_ip_identity)" = "$snapshot" ] || exit 0
 	[ "$(dbus get ss_basic_enable)" = 1 ] || exit 0
 	[ "$(cat /tmp/ss_host.conf 2>/dev/null)" = "$record" ] || exit 0
+	if [ "$ip_changed" = "0" ]; then
+		if command -v ipset >/dev/null 2>&1; then
+			for ip in $SS_BOOTSTRAP_IPS $SS_BOOTSTRAP_RESOLVER; do
+				ss_dns_valid_ipv4 "$ip" || continue
+				ipset -! add white_list "$ip" </dev/null >/dev/null 2>&1
+			done
+		fi
+		if [ -d /jffs/configs/dnsmasq.d ]; then
+			[ -r "$server_conf" ] && cur_server=$(cat "$server_conf" 2>/dev/null)
+			if [ "$cur_server" != "$want_server" ]; then
+				resolver_changed=1
+				if [ -n "$want_server" ]; then
+					printf '%s\n' "$want_server" > "$server_conf" 2>/dev/null
+				else
+					rm -f "$server_conf" 2>/dev/null
+				fi
+			fi
+		fi
+		if [ "$resolver_changed" = "1" ]; then
+			logger "【科学上网插件触发重启功能】：节点当前IP(${old_ip})仍有效，已同步有效DNS上游并重载dnsmasq。"
+			service restart_dnsmasq >/dev/null 2>&1
+		fi
+		exit 0
+	fi
 	policy=$(dbus get ss_basic_tri_reboot_policy)
 	trap 'rm -f "/tmp/ss_host.conf.$$"' EXIT
 	printf 'address=/%s/%s\n' "$host" "$new_ip" > "/tmp/ss_host.conf.$$" && mv -f "/tmp/ss_host.conf.$$" /tmp/ss_host.conf || exit 1
@@ -167,15 +196,16 @@ check_ip(){
 		logger "【科学上网插件触发重启功能】：服务器IP由${old_ip}变为${new_ip}，更新白名单并重启dnsmasq。"
 		dbus set "ss_basic_server_ip=$new_ip" >/dev/null 2>&1
 		if command -v ipset >/dev/null 2>&1; then
-			for ip in $SS_BOOTSTRAP_IPS; do
+			for ip in $SS_BOOTSTRAP_IPS $SS_BOOTSTRAP_RESOLVER; do
+				ss_dns_valid_ipv4 "$ip" || continue
 				ipset -! add white_list "$ip" </dev/null >/dev/null 2>&1
 			done
 		fi
 		if [ -d /jffs/configs/dnsmasq.d ]; then
-			if ss_dns_valid_ipv4 "$SS_BOOTSTRAP_RESOLVER"; then
-				printf 'server=/%s/%s#53\n' "$host" "$SS_BOOTSTRAP_RESOLVER" > /jffs/configs/dnsmasq.d/ss_server.conf 2>/dev/null
+			if [ -n "$want_server" ]; then
+				printf '%s\n' "$want_server" > "$server_conf" 2>/dev/null
 			else
-				rm -f /jffs/configs/dnsmasq.d/ss_server.conf 2>/dev/null
+				rm -f "$server_conf" 2>/dev/null
 			fi
 		fi
 		[ -L "/jffs/configs/dnsmasq.d/ss_host.conf" ] && rm -f /jffs/configs/dnsmasq.d/ss_host.conf

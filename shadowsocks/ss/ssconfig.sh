@@ -225,6 +225,45 @@ if [ "$ss_basic_type" == "1" ] && [ -n "$ss_basic_rss_obfs" ] && [ "$ss_basic_rs
 	echo_date "提示：Game端口若出现丢包或一会儿掉线，请先把 obfs 换成 plain 或改用其它协议节点验证。"
 fi
 
+# 普通 xtls-rprx-vision（非 -udp443）会在 Xray 内核中主动拒绝 UDP/443（QUIC），但允许非 443 UDP：
+# - 档位 2（仅代理 QUIC）或档位 3 无有效 Game 端口：自动跳过 QUIC TPROXY，免除黑洞与超时等待；
+#   大陆白名单模式下境外 UDP/443 交由 filter/SHADOWSOCKS_FWD 毫秒级 REJECT 促浏览器回退 TCP。
+# - 档位 3（含有效 Game 端口）或档位 1（全量 UDP）：保留非 443 UDP/Game 透明代理，仅在 mangle 跳过 UDP/443。
+SS_VISION_NO_UDP443=0
+if [ "$ss_basic_type" = "3" ] && [ "$SS2022" != "Y" ]; then
+	if [ "$ss_basic_v2ray_use_json" = "1" ]; then
+		if [ -n "$ss_basic_v2ray_json" ] && printf '%s' "$ss_basic_v2ray_json" | base64_decode 2>/dev/null | ss_xray_is_plain_vision_stdin; then
+			SS_VISION_NO_UDP443=1
+		fi
+	elif [ "$ss_basic_v2ray_use_json" = "0" ] && [ "$ss_basic_v2ray_protocol" = "vless" ]; then
+		local _vnet="${ss_basic_v2ray_network:-tcp}" _vsec="${ss_basic_v2ray_network_security:-none}"
+		local _vhead _vflow
+		_vhead=$(ss_xray_trim "${ss_basic_v2ray_headtype_tcp:-none}")
+		[ -n "$_vhead" ] || _vhead="none"
+		_vflow=$(ss_xray_trim "${ss_basic_v2ray_network_flow:-}")
+		if [ "$_vnet" = "tcp" ] && [ "$_vhead" != "http" ] && { [ "$_vsec" = "tls" ] || [ "$_vsec" = "reality" ]; } && [ "$_vflow" = "xtls-rprx-vision" ]; then
+			SS_VISION_NO_UDP443=1
+		fi
+	fi
+fi
+if [ "$SS_VISION_NO_UDP443" = "1" ] && [ "$mangle" = "1" ]; then
+	if [ "$ss_basic_udp_sync" = "2" ]; then
+		if [ "$ss_basic_mode" = "2" ]; then
+			echo_date "当前节点使用普通 xtls-rprx-vision（不支持转发 UDP/443 QUIC）：已自动跳过 QUIC TPROXY，避免黑洞超时；大陆白名单模式下境外 QUIC 由 filter 守卫直接拒绝促浏览器毫秒回退 TCP。"
+		else
+			echo_date "当前节点使用普通 xtls-rprx-vision（不支持转发 UDP/443 QUIC）：已自动跳过 QUIC TPROXY（当前主模式无 filter 兜底；如需代理 QUIC 请服务端与客户端改用 xtls-rprx-vision-udp443）。"
+		fi
+		SS_UDP_DEGRADE="vision_quic"
+		ss_basic_udp_sync="0"
+		mangle=""
+	elif [ "$ss_basic_udp_sync" = "3" ] && command -v validate_game_ports >/dev/null 2>&1 && [ -z "$(validate_game_ports "$ss_basic_udp_sync_game_port")" ]; then
+		echo_date "当前节点使用普通 xtls-rprx-vision 且未配置有效 Game 端口：已自动跳过 QUIC TPROXY，避免黑洞超时。"
+		SS_UDP_DEGRADE="vision_quic"
+		ss_basic_udp_sync="0"
+		mangle=""
+	fi
+fi
+
 return 0
 }
 
@@ -269,8 +308,9 @@ get_wan0_cidr(){
 }
 
 get_server_resolver(){
+	local RESOLVER=""
 	if [ "$ss_basic_server_resolver" == "1" ];then
-		if [ -n "$IFIP_DNS1" ];then
+		if ss_dns_valid_ipv4 "$ISP_DNS1";then
 			RESOLVER="$ISP_DNS1"
 		else
 			RESOLVER="114.114.114.114"
@@ -288,9 +328,14 @@ get_server_resolver(){
 	[ "$ss_basic_server_resolver" == "11" ] && RESOLVER="119.29.29.29"
 	[ "$ss_basic_server_resolver" == "13" ] && RESOLVER="8.8.8.8"
 	[ "$ss_basic_server_resolver" == "12" ] && {
-		[ -n "$ss_basic_server_resolver_user" ] && RESOLVER="$ss_basic_server_resolver_user" || RESOLVER="114.114.114.114"
+		if ss_dns_valid_ipv4 "$ss_basic_server_resolver_user"; then
+			RESOLVER="$ss_basic_server_resolver_user"
+		else
+			RESOLVER="114.114.114.114"
+		fi
 	}
-	echo $RESOLVER
+	ss_dns_valid_ipv4 "$RESOLVER" || RESOLVER="114.114.114.114"
+	echo "$RESOLVER"
 }
 
 ss_clear_consumed_apply_record(){
@@ -403,9 +448,9 @@ restore_conf(){
 }
 
 # 仅终止主运行代理进程，避免 killall 误杀并发 ss_webtest.sh 测速核心；
-# 同时逐 PID 发送信号，修复多 PID 带引号导致 kill -9 失效的问题。
+# 同时逐 PID 发送信号并校验 starttime，优先以短退让等待退出，避免每次重启白等 1 秒。
 ss_kill_main_core(){
-	local name="$1" label="$2" pids pid cmdline targets="" alive=0
+	local name="$1" label="$2" pids pid cmdline targets="" entry ident alive=0 tries=0
 	pids=$(pidof "$name" 2>/dev/null)
 	[ -n "$pids" ] || return 0
 	for pid in $pids; do
@@ -415,22 +460,50 @@ ss_kill_main_core(){
 				*ss-webtest*|*tmp_v2ray.json*|*tmp_hysteria.json*|*tmp2_naive.json*|*127.0.0.1:23458*) continue ;;
 			esac
 		fi
-		targets="${targets:+$targets }$pid"
+		ident=$(ss_process_start_time "$pid" 2>/dev/null) || ident=""
+		targets="${targets:+$targets }${pid}:${ident}"
 	done
 	[ -n "$targets" ] || return 0
 	echo_date "关闭${label}进程..."
-	for pid in $targets; do
+	for entry in $targets; do
+		pid=${entry%%:*}
 		kill "$pid" >/dev/null 2>&1
 	done
-	for pid in $targets; do
-		kill -0 "$pid" >/dev/null 2>&1 && alive=1
-	done
-	if [ "$alive" = "1" ]; then
-		sleep 1
-		for pid in $targets; do
-			kill -9 "$pid" >/dev/null 2>&1
+	if command -v usleep >/dev/null 2>&1; then
+		while [ "$tries" -lt 6 ]; do
+			alive=0
+			for entry in $targets; do
+				pid=${entry%%:*}; ident=${entry#*:}
+				if kill -0 "$pid" >/dev/null 2>&1; then
+					if [ -z "$ident" ] || [ "$(ss_process_start_time "$pid" 2>/dev/null)" = "$ident" ]; then
+						alive=1; break
+					fi
+				fi
+			done
+			[ "$alive" = "0" ] && return 0
+			usleep 50000 2>/dev/null || break
+			tries=$((tries + 1))
 		done
+	else
+		for entry in $targets; do
+			pid=${entry%%:*}; ident=${entry#*:}
+			if kill -0 "$pid" >/dev/null 2>&1; then
+				if [ -z "$ident" ] || [ "$(ss_process_start_time "$pid" 2>/dev/null)" = "$ident" ]; then
+					alive=1; break
+				fi
+			fi
+		done
+		[ "$alive" = "0" ] && return 0
+		sleep 1
 	fi
+	for entry in $targets; do
+		pid=${entry%%:*}; ident=${entry#*:}
+		if kill -0 "$pid" >/dev/null 2>&1; then
+			if [ -z "$ident" ] || [ "$(ss_process_start_time "$pid" 2>/dev/null)" = "$ident" ]; then
+				kill -9 "$pid" >/dev/null 2>&1
+			fi
+		fi
+	done
 }
 
 kill_process(){
@@ -1130,10 +1203,10 @@ get_function_switch() {
 resolve_node_ip4json(){
 	local node_protocol node_server resolver ok=0
 	local SS_BOOTSTRAP_IP="" SS_BOOTSTRAP_IPS="" SS_BOOTSTRAP_RESOLVER=""
-	node_protocol=$(jq -r '.outbounds[0].protocol // empty' "$V2RAY_CONFIG_FILE") || return 1
+	node_protocol=$(jq -r '(.outbounds // [] | map(select((.tag // "") != "fragment")) | .[0] // {}).protocol // empty' "$V2RAY_CONFIG_FILE") || return 1
 	case "$node_protocol" in
-		vmess|vless) node_server=$(jq -r '.outbounds[0].settings.vnext[0].address // empty' "$V2RAY_CONFIG_FILE") ;;
-		socks|trojan|trojan-go|shadowsocks) node_server=$(jq -r '.outbounds[0].settings.servers[0].address // empty' "$V2RAY_CONFIG_FILE") ;;
+		vmess|vless) node_server=$(jq -r '(.outbounds // [] | map(select((.tag // "") != "fragment")) | .[0] // {}).settings.vnext[0].address // empty' "$V2RAY_CONFIG_FILE") ;;
+		socks|trojan|trojan-go|shadowsocks) node_server=$(jq -r '(.outbounds // [] | map(select((.tag // "") != "fragment")) | .[0] // {}).settings.servers[0].address // empty' "$V2RAY_CONFIG_FILE") ;;
 		*) echo_date "自定义出站无可自动解析的节点，请确保其出口地址已加入白名单。"; return 0 ;;
 	esac
 	resolver=$(get_server_resolver)
@@ -1203,91 +1276,40 @@ ss_xray_memlimit(){
 }
 
 ss_xray_assemble_custom(){
-	local raw_file="$1" out_file="$2" POLICY_JSON TEMPLATE OUTBOUNDS_ARR
-	POLICY_JSON='"policy":{"levels":{"0":{"handshake":4,"connIdle":180,"uplinkOnly":1,"downlinkOnly":2,"bufferSize":4},"1":{"handshake":4,"connIdle":180,"uplinkOnly":1,"downlinkOnly":2,"bufferSize":4}}}'
+	local raw_file="$1" out_file="$2" socks_port=23456 dns_port=""
 	if [ "$ss_foreign_dns" == "7" ]; then
-		TEMPLATE="{
-							\"log\": {
-								\"access\": \"/dev/null\",
-								\"error\": \"/tmp/v2ray_log.log\",
-								\"loglevel\": \"error\"
-							},
-							$POLICY_JSON,
-							\"inbounds\": [
-								{
-									\"tag\": \"in-dns\",
-									\"listen\": \"127.0.0.1\",
-									\"protocol\": \"dokodemo-door\",
-									\"port\": $DNSF_PORT,
-									\"settings\": {
-										\"address\": \"8.8.8.8\",
-										\"port\": 53,
-										\"network\": \"udp\",
-										\"timeout\": 0,
-										\"followRedirect\": false
-									}
-								},
-								$(xray_in_redir)$( [ -n "$mangle" ] && printf ',%s' "$(xray_in_tproxy)" )
-							]
-						}"
-	else
-		TEMPLATE="{
-							\"log\": {
-								\"access\": \"/dev/null\",
-								\"error\": \"/tmp/v2ray_log.log\",
-								\"loglevel\": \"error\"
-							},
-							$POLICY_JSON,
-							\"inbounds\": [
-								{
-									\"tag\": \"in-socks\",
-									\"port\": 23456,
-									\"listen\": \"127.0.0.1\",
-									\"protocol\": \"socks\",
-									\"settings\": {
-										\"auth\": \"noauth\",
-										\"udp\": true,
-										\"ip\": \"127.0.0.1\",
-										\"clients\": null
-									},
-									\"streamSettings\": null
-								},
-								$(xray_in_redir)$( [ -n "$mangle" ] && printf ',%s' "$(xray_in_tproxy)" )
-							]
-						}"
+		socks_port=""
+		dns_port="$DNSF_PORT"
 	fi
-	# 1) 统一 OUTBOUNDS 为非空数组（仅保留 outbounds/outbound，不继承用户顶层 routing/dns/policy/stats）
-	OUTBOUNDS_ARR=$(jq -ec '
-	if (.outbounds? | type) == "array" and (.outbounds | length) > 0 then
-		.outbounds
-	elif (.outbound? | type) == "object" then
-		[ .outbound ]
-	else
-		empty
-	end
-	' "$raw_file" 2>/dev/null) || {
+	# 1) 统一 OUTBOUNDS 为非空数组（与测速共用 ss_xray_write_custom，避免两份模板漂移）
+	if ! ss_xray_extract_outbounds "$raw_file" >/dev/null 2>&1; then
 		echo_date "自定义JSON缺少有效outbounds配置。"
 		return 1
-	}
-	# 保留普通自定义出站；不再生成本地聚合的 balancer/observatory。
-	printf '%s\n' "$TEMPLATE" | jq \
-		--argjson outbounds "$OUTBOUNDS_ARR" \
-		'. + {outbounds: $outbounds}' >"$out_file" || {
+	fi
+	if ! ss_xray_write_custom "$raw_file" "$out_file" "$socks_port" 1 "$mangle" "$dns_port"; then
 		echo_date "自定义Xray配置文件组装失败。"
 		rm -f "$out_file"
 		return 1
-	}
+	fi
 	return 0
 }
 
 ss_xray_test_config(){
 	local cfg_file="$1" bin_dir="${SS_BIN_DIR:-/koolshare/bin}"
 	local test_md5_file="${SS_XRAY_TEST_MD5_FILE:-/tmp/ss_xray_tested.md5}"
-	local cfg_md5="" bin_md5="" cur_sig="" prev_sig="" test_err=""
+	local cfg_md5="" bin_md5="" cur_sig="" prev_sig="" test_err="" xray_bin="xray"
 	[ -r "$cfg_file" ] || return 1
 	cfg_md5=$(ss_content_md5 < "$cfg_file" 2>/dev/null) || cfg_md5=""
 	if [ -r "$bin_dir/xray" ]; then
-		bin_md5=$(ss_content_md5 < "$bin_dir/xray" 2>/dev/null) || bin_md5=""
+		if [ "${SS_XRAY_BIN_MD5_CACHE:-0}" = "1" ] && [ "${SS_XRAY_BIN_MD5_PATH:-}" = "$bin_dir/xray" ] && [ -n "${SS_XRAY_BIN_MD5_VAL:-}" ]; then
+			bin_md5="$SS_XRAY_BIN_MD5_VAL"
+		else
+			bin_md5=$(ss_content_md5 < "$bin_dir/xray" 2>/dev/null) || bin_md5=""
+			if [ "${SS_XRAY_BIN_MD5_CACHE:-0}" = "1" ] && [ -n "$bin_md5" ]; then
+				SS_XRAY_BIN_MD5_PATH="$bin_dir/xray"
+				SS_XRAY_BIN_MD5_VAL="$bin_md5"
+			fi
+		fi
 	fi
 	[ -n "$cfg_md5" ] && [ -n "$bin_md5" ] && cur_sig="${cfg_md5}:${bin_md5}"
 	[ -r "$test_md5_file" ] && prev_sig=$(cat "$test_md5_file" 2>/dev/null)
@@ -1295,7 +1317,8 @@ ss_xray_test_config(){
 		echo_date "复用已通过校验的 Xray 配置（内容未变更）。"
 		return 0
 	fi
-	if test_err=$(cd "$bin_dir" && GOMEMLIMIT=$(ss_xray_memlimit) GOGC=50 xray run -test -config="$cfg_file" 2>&1); then
+	[ -x "$bin_dir/xray" ] && xray_bin="$bin_dir/xray"
+	if test_err=$(cd "$bin_dir" && GOMEMLIMIT=$(ss_xray_memlimit) GOGC=50 "$xray_bin" run -test -config="$cfg_file" 2>&1); then
 		echo_date Xray配置文件通过测试!!!
 		if [ -n "$cur_sig" ]; then
 			(umask 077; printf '%s\n' "$cur_sig" > "$test_md5_file.$$") && mv -f "$test_md5_file.$$" "$test_md5_file" 2>/dev/null || rm -f "$test_md5_file.$$"
@@ -1313,9 +1336,6 @@ create_v2ray_json(){
 	if [ "$ss_basic_v2ray_use_json" == "0" ]; then
 		local ss_basic_server="${SS_CONFIG_SERVER_ORIGINAL:-$ss_basic_server}" socks_port=23456 dns_port=""
 		if [ "$ss_foreign_dns" = "7" ]; then socks_port=""; dns_port="$DNSF_PORT"; fi
-		if [ "$ss_basic_v2ray_protocol" = "vless" ] && [ "$ss_basic_v2ray_network_flow" = "xtls-rprx-vision" ] && [ "$mangle" = "1" ]; then
-			echo_date "提示：当前 VLESS 流控为 xtls-rprx-vision，Xray 会主动拒绝经该流控的 UDP/443（QUIC）流量；如需透明代理 QUIC，请改为 xtls-rprx-vision-udp443，或关闭【同步UDP与TCP】由大陆白名单兜底促浏览器回退 TCP。"
-		fi
 		if ! ss_xray_write_manual "$ss_basic_v2ray_protocol" "$V2RAY_CONFIG_FILE" "$socks_port" 1 "$mangle" "$dns_port"; then
 			echo_date "Xray节点配置无效；请检查协议、传输、REALITY及Fragment设置。"
 			close_in_five
@@ -1324,6 +1344,9 @@ create_v2ray_json(){
 		echo_date "V2Ray/Xray 配置文件写入成功: $V2RAY_CONFIG_FILE"
 		if [ "${ss_basic_xray_sniffing:-0}" = "1" ]; then
 			echo_date "Xray 透明入站流量嗅探已开启（HTTP/TLS）。"
+		fi
+		if ss_xray_is_plain_vision_config "$V2RAY_CONFIG_FILE" && [ "$mangle" = "1" ]; then
+			echo_date "提示：当前有效出站使用普通 xtls-rprx-vision，Xray 会主动拒绝 UDP/443（QUIC）；mangle 链将自动跳过 UDP/443 交由兜底回退 TCP，并保留其余非 443 UDP 透明代理。"
 		fi
 		if ! ss_xray_test_config "$V2RAY_CONFIG_FILE"; then
 			rm -rf "$V2RAY_CONFIG_FILE"
@@ -1345,6 +1368,9 @@ create_v2ray_json(){
 		echo_date "V2Ray/Xray 配置文件写入成功: $V2RAY_CONFIG_FILE"
 		if [ "${ss_basic_xray_sniffing:-0}" = "1" ]; then
 			echo_date "Xray 透明入站流量嗅探已开启（HTTP/TLS）。"
+		fi
+		if ss_xray_is_plain_vision_config "$V2RAY_CONFIG_FILE" && [ "$mangle" = "1" ]; then
+			echo_date "提示：当前自定义出站使用普通 xtls-rprx-vision，Xray 会主动拒绝 UDP/443（QUIC）；mangle 链将自动跳过 UDP/443 交由兜底回退 TCP，并保留其余非 443 UDP 透明代理。"
 		fi
 
 		# 检测用户json的服务器ip地址
@@ -2728,10 +2754,12 @@ ss_udp_state_publish_stop(){
 		flock -x 6 2>/dev/null && locked=1
 	fi
 	dbus set ss_runtime_udp_token="$token" >/dev/null 2>&1
+	dbus set ss_runtime_udp_probe_token="$token" >/dev/null 2>&1
 	dbus set ss_runtime_udp_state="$st" >/dev/null 2>&1
 	dbus set ss_runtime_udp_text="$txt" >/dev/null 2>&1
 	dbus set ss_runtime_udp_probe="$probe" >/dev/null 2>&1
 	dbus set ss_runtime_udp_probe_text="$ptext" >/dev/null 2>&1
+	dbus remove ss_runtime_udp_probe_time >/dev/null 2>&1
 	for key in game_prev game_prev_t tproxy_prev tproxy_prev_t; do
 		dbus remove "ss_runtime_udp_probe_$key" >/dev/null 2>&1
 	done
@@ -2749,6 +2777,12 @@ ss_udp_state_mark_rebuilding(){
 		flock -x 6 2>/dev/null && locked=1
 	fi
 	dbus set ss_runtime_udp_token="$token" >/dev/null 2>&1
+	dbus set ss_runtime_udp_probe_token="$token" >/dev/null 2>&1
+	dbus set ss_runtime_udp_probe="pass" >/dev/null 2>&1
+	dbus remove ss_runtime_udp_probe_text >/dev/null 2>&1
+	dbus remove ss_runtime_udp_probe_time >/dev/null 2>&1
+	dbus remove ss_runtime_udp_pkts >/dev/null 2>&1
+	dbus remove ss_runtime_udp_game_pkts >/dev/null 2>&1
 	if [ "$locked" = "1" ]; then flock -u 6 2>/dev/null || true; exec 6>&-; fi
 }
 
@@ -2758,7 +2792,7 @@ ss_udp_state_mark_rebuilding(){
 # 只回显 ss_basic_udp_sync 等于把这个偏差原样搬到界面上，所以这里回写的是降级后的真实状态。
 # 必须在全部降级判定与hook下发之后调用。
 write_udp_runtime_state(){
-	local st="off" txt="" req="" key lock locked=0 token
+	local st="off" txt="" req="" key lock locked=0 token init_probe="pass"
 	# 降级提示里点明"你选的是哪一档"，否则用户看到"UDP全部直连"会以为是自己没开
 	case "$SS_UDP_REQ" in
 		1) req="全量UDP" ;;
@@ -2770,6 +2804,7 @@ write_udp_runtime_state(){
 	if [ -n "$SS_UDP_DEGRADE" ]; then
 		case "$SS_UDP_DEGRADE" in
 			hy2_udp_kernel) st="degraded_node"; txt="不支持：Hysteria2 的 udpTProxy 依赖 xt_TPROXY 的 UDP established 接管，本固件内核(2.6.36.4)没有这一段（2.6.37 才引入），会退化成一包一会话导致游戏连不上，故已下线；TCP代理不受影响，要UDP请改用 Xray 系节点" ;;
+			vision_quic) st="degraded_node"; txt="已跳过 QUIC TPROXY：当前节点使用普通 xtls-rprx-vision，Xray 核心会主动拒绝 UDP/443（QUIC），送入 TPROXY 只会形成黑洞等待超时；已避免送入 TPROXY（如需真正代理 QUIC 请服务端改用 xtls-rprx-vision-udp443 或换其它支持 UDP/443 的协议；如需代理游戏等非 443 端口请改选【仅代理QUIC+Game】或【全量UDP】）" ;;
 			node)     st="degraded_node";   txt="已降级：本插件未为当前节点类型配置透明UDP入站（naive/hysteria2/anytls）——是缺配置而非核心无能力" ;;
 			plugin)   st="degraded_plugin"; txt="已降级：节点启用了 SIP003 插件 simple-obfs，它没有UDP通路，UDP会绕过插件直发服务端而不被接受（CDN前置节点还可能因此招致限流）" ;;
 			tproxy)   st="degraded_kernel"; txt="已降级：内核不接受TPROXY（缺xt_TPROXY或版本过老）" ;;
@@ -2784,23 +2819,37 @@ write_udp_runtime_state(){
 		else
 			txt="$txt（当前没有filter兜底，UDP按系统路由直连）"
 		fi
+		case "$st" in
+			degraded_node|degraded_plugin) init_probe="unsupported" ;;
+			degraded_kernel) init_probe="fail" ;;
+		esac
 	elif [ "$mangle" != "1" ]; then
-		st="off"; txt="关闭：UDP不走代理"
+		st="off"; txt="关闭：UDP不走代理"; init_probe="off"
 	elif [ "$ss_basic_mode" == "3" ] || [ -n "$game_on" ]; then
 		st="game"; txt="游戏模式主机：全量UDP按chnroute分流；其它主机仍按各自ACL及同步UDP档位分流"
 	else
 		case "$ss_basic_udp_sync" in
-			1) st="full"; txt="全量UDP：所有UDP按当前模式分流走代理（高负载）" ;;
+			1)
+				if [ "${SS_VISION_NO_UDP443:-0}" = "1" ]; then
+					st="full"; txt="全量UDP（普通 xtls-rprx-vision 已自动跳过 UDP/443 促回退 TCP）：其余UDP按当前模式分流走代理（高负载）"
+				else
+					st="full"; txt="全量UDP：所有UDP按当前模式分流走代理（高负载）"
+				fi
+				;;
 			2) st="quic"; txt="仅代理QUIC：UDP/443及黑名单目标UDP按当前模式和ACL分流，其余UDP直连" ;;
 			3) if [ -n "$GAME_PORTS" ]; then
-					st="quic_game"; txt="仅代理QUIC+Game：UDP/443、Game端口【$(echo $GAME_PORTS | sed 's/:/-/g')】及黑名单目标UDP按当前模式和ACL分流，其余UDP直连"
+					if [ "${SS_VISION_NO_UDP443:-0}" = "1" ]; then
+						st="quic_game"; txt="仅代理QUIC+Game（普通 xtls-rprx-vision 已自动跳过 UDP/443 促回退 TCP）：Game端口【$(echo $GAME_PORTS | sed 's/:/-/g')】及黑名单非443目标UDP按当前模式和ACL分流，其余UDP直连"
+					else
+						st="quic_game"; txt="仅代理QUIC+Game：UDP/443、Game端口【$(echo $GAME_PORTS | sed 's/:/-/g')】及黑名单目标UDP按当前模式和ACL分流，其余UDP直连"
+					fi
 				else
 					st="quic"; txt="仅代理QUIC：Game端口未配置或语法检查未通过，本次仅将UDP/443及黑名单目标UDP按模式和ACL分流，详见日志"
 				fi ;;
-			*) st="off"; txt="关闭：UDP不走代理" ;;
+			*) st="off"; txt="关闭：UDP不走代理"; init_probe="off" ;;
 		esac
 	fi
-	# 用独立短发布锁原子写入档位与新代际 token，随后立刻释放，避免与同步调用的 cru/udp.sh 死锁。
+	# 用独立短发布锁原子写入档位、新代际 token 并清空上一代探针样本，随后立刻释放，避免与同步调用的 cru/udp.sh 死锁。
 	lock=$(ss_udp_state_lock_file)
 	token=$(ss_udp_next_token active)
 	if command -v flock >/dev/null 2>&1 && ( : >> "$lock" ) 2>/dev/null; then
@@ -2808,8 +2857,12 @@ write_udp_runtime_state(){
 		flock -x 6 2>/dev/null && locked=1
 	fi
 	dbus set ss_runtime_udp_token="$token" >/dev/null 2>&1
+	dbus set ss_runtime_udp_probe_token="$token" >/dev/null 2>&1
 	dbus set ss_runtime_udp_state="$st" >/dev/null 2>&1
 	dbus set ss_runtime_udp_text="$txt" >/dev/null 2>&1
+	dbus set ss_runtime_udp_probe="$init_probe" >/dev/null 2>&1
+	dbus remove ss_runtime_udp_probe_text >/dev/null 2>&1
+	dbus remove ss_runtime_udp_probe_time >/dev/null 2>&1
 	# 规则重建后旧累计值不可作为本次流量基线。
 	for key in game_prev game_prev_t tproxy_prev tproxy_prev_t; do
 		dbus remove "ss_runtime_udp_probe_$key" >/dev/null 2>&1
@@ -2904,6 +2957,10 @@ apply_nat_rules(){
 		udp_iptables -t mangle -N SHADOWSOCKS
 		# DNS(UDP/53)优先RETURN，留给NAT层DNS劫持处理，避免LAN DNS查询被TPROXY误送入代理(B5)
 		udp_iptables -t mangle -A SHADOWSOCKS -p udp --dport 53 -j RETURN
+		if [ "${SS_VISION_NO_UDP443:-0}" = "1" ]; then
+			# 普通 xtls-rprx-vision 会在 Xray 内核拒绝 UDP/443：在 mangle 主链跳过，交由 filter/SHADOWSOCKS_FWD 促回退 TCP，保留其余 UDP/Game 代理。
+			udp_iptables -t mangle -A SHADOWSOCKS -p udp --dport 443 -j RETURN
+		fi
 		# IP/cidr/白域名 白名单控制（不走ss）
 		udp_iptables -t mangle -A SHADOWSOCKS -p udp -m set --match-set white_list dst -j RETURN
 		# 预建全部模式的 mangle action 链，各填对应 UDP TPROXY 语义（镜像 nat 的 TCP 语义）。
@@ -2991,14 +3048,20 @@ apply_nat_rules(){
 			# 与全量档一致；所有hook都跳SHADOWSOCKS，链内white-first + mode语义统一决策，
 			# 因此Game端口同样按国内外分流：境外游戏服走代理，国内游戏服直连。
 			udp_iptables -t mangle -I PREROUTING 1 -i br+ -p udp -m set --match-set black_list dst -j SHADOWSOCKS
-			# 普通目标只把QUIC(UDP/443)导入代理，其余UDP直连，降低ARMv7负载。
-			udp_iptables -t mangle -I PREROUTING 1 -i br+ -p udp --dport 443 -j SHADOWSOCKS
+			if [ "${SS_VISION_NO_UDP443:-0}" != "1" ]; then
+				# 普通目标只把QUIC(UDP/443)导入代理，其余UDP直连，降低ARMv7负载。
+				udp_iptables -t mangle -I PREROUTING 1 -i br+ -p udp --dport 443 -j SHADOWSOCKS
+			fi
 			if [ -n "$GAME_PORTS" ]; then
 				# 必须看返回码再打日志：语法过了 validate_game_ports 也不代表 iptables 一定接受
 				# （槽位/内核multiport上限等），此前无条件打印"已导入代理"会在规则写失败时说谎。
 				# 写失败会由统一回滚撤销UDP接管，不留下半套规则。
 				if udp_iptables -t mangle -I PREROUTING 1 -i br+ -p udp -m multiport --dports $GAME_PORTS -j SHADOWSOCKS; then
-					echo_date "仅代理QUIC+Game模式：境外QUIC（UDP/443）、Game端口【$(echo $GAME_PORTS | sed 's/:/-/g')】与黑名单目标UDP导入透明代理，其余UDP直连。"
+					if [ "${SS_VISION_NO_UDP443:-0}" = "1" ]; then
+						echo_date "仅代理QUIC+Game模式（普通 xtls-rprx-vision 已自动跳过 UDP/443 促回退 TCP）：Game端口【$(echo $GAME_PORTS | sed 's/:/-/g')】与黑名单非443目标UDP导入透明代理，其余UDP直连。"
+					else
+						echo_date "仅代理QUIC+Game模式：境外QUIC（UDP/443）、Game端口【$(echo $GAME_PORTS | sed 's/:/-/g')】与黑名单目标UDP导入透明代理，其余UDP直连。"
+					fi
 					# 宽端口段的负载提醒：槽位限制拦不住它，但它的实际效果接近全量UDP
 					GAME_PORT_CNT=$(count_game_ports "$GAME_PORTS")
 					if [ "$GAME_PORT_CNT" -gt 2048 ]; then
@@ -3457,6 +3520,7 @@ disable_ss(){
 	restart_dnsmasq
 	kill_cron_job
 	ss_udp_state_publish_stop "disabled" "插件未启用" "off" "插件未启用" "disabled"
+	dbus remove ss_runtime_active_node >/dev/null 2>&1
 	dbus set ss_runtime_dns_state="off" >/dev/null 2>&1
 	dbus set ss_runtime_dns_text="插件未启用" >/dev/null 2>&1
 	dbus set ss_runtime_dns_query_state="off" >/dev/null 2>&1
@@ -3482,7 +3546,10 @@ ss_precheck_candidate_config(){
 		3:*:Y:*|3:*:*:0|3:*:*:1|4:Trojan:*:*|4:Trojan-Go:*:*) ;;
 		*) return 0 ;;
 	esac
-	cand_dir=$(ss_private_dir /tmp/ss-precheck) || return 0
+	cand_dir=$(ss_private_dir /tmp/ss-precheck) || {
+		echo_date "！！！无法创建预检临时目录，已保留当前运行中的代理与防火墙规则，未执行切换。"
+		return 1
+	}
 	cand_raw="$cand_dir/raw.json"
 	cand_cfg="$cand_dir/v2ray.json"
 	if [ "$ss_basic_type" = "3" ] && [ "$SS2022" = "Y" ]; then
@@ -3512,6 +3579,9 @@ ss_precheck_candidate_config(){
 apply_ss(){
 	HY2_APPLY_PROFILE=""
 	SS_DNS_SOCKS_READY=0
+	SS_XRAY_BIN_MD5_CACHE=1
+	SS_XRAY_BIN_MD5_PATH=""
+	SS_XRAY_BIN_MD5_VAL=""
 	[ -n "$SS_STAGE_START" ] || ss_stage_begin
 	# now stop first
 	echo_date ======================= 梅林固件 - 【科学上网】 ========================
@@ -3520,12 +3590,17 @@ apply_ss(){
 	if ! is_retired_node_selected; then
 		if ! ss_precheck_candidate_config; then
 			SS_START_ABORTED=1
+			SS_XRAY_BIN_MD5_CACHE=0
 			echo_date ------------------------ 【科学上网】 未切换 ------------------------
 			return 1
 		fi
 	fi
 	dbus remove ss_runtime_exit_generation >/dev/null 2>&1
 	dbus remove ss_runtime_exit_report >/dev/null 2>&1
+	dbus remove ss_runtime_dns_query_state >/dev/null 2>&1
+	dbus remove ss_runtime_dns_query_time >/dev/null 2>&1
+	dbus remove ss_runtime_dns_query_source >/dev/null 2>&1
+	rm -f "${SS_DNS_RECHECK_STAMP:-/tmp/ss_dns_recheck.last}" >/dev/null 2>&1
 	ss_udp_state_mark_rebuilding
 	ss_pre_stop
 	if [ "$(nvram get ss_mode)" != 0 ]; then nvram set ss_mode=0 && nvram commit; fi
@@ -3553,12 +3628,14 @@ apply_ss(){
 		kill_cron_job
 		echo_date "！！！已清理插件规则并恢复DNS配置，本次未启用代理。"
 		ss_udp_state_publish_stop "disabled" "插件未启动：$retired_node_reason" "fail" "插件未启动：$retired_node_reason，请改选普通节点" "retired"
+		dbus remove ss_runtime_active_node >/dev/null 2>&1
 		dbus set ss_runtime_dns_state="off" >/dev/null 2>&1
 		dbus set ss_runtime_dns_text="插件未启动：$retired_node_reason" >/dev/null 2>&1
 		dbus set ss_runtime_dns_query_state="off" >/dev/null 2>&1
 		dbus remove ss_runtime_dns_query_time >/dev/null 2>&1
 		dbus remove ss_runtime_dns_query_source >/dev/null 2>&1
 		SS_START_ABORTED=1
+		SS_XRAY_BIN_MD5_CACHE=0
 		echo_date ------------------------ 【科学上网】 未启动 ------------------------
 		return 1
 	fi
@@ -3623,6 +3700,7 @@ apply_ss(){
 	ss_stage_elapsed "名单预解析与防火墙"
 	#===load nat end===
 	dbus set "ss_runtime_config_revision=$SS_CONFIG_REVISION" >/dev/null 2>&1
+	dbus set "ss_runtime_active_node=${ssconf_basic_node:-0}" >/dev/null 2>&1
 	dbus remove ss_runtime_dns_query_state >/dev/null 2>&1
 	dbus remove ss_runtime_dns_query_time >/dev/null 2>&1
 	dbus remove ss_runtime_dns_query_source >/dev/null 2>&1
@@ -3645,6 +3723,7 @@ apply_ss(){
 	fi
 	ss_stage_elapsed "启动项与后置脚本"
 	HY2_APPLY_PROFILE=""
+	SS_XRAY_BIN_MD5_CACHE=0
 	echo_date ------------------------ 【科学上网】 启动完毕 ------------------------
 }
 

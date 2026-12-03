@@ -119,6 +119,7 @@ rm -rf /koolshare/res/shadowsocks.css
 rm -rf /koolshare/res/icon-shadowsocks.png
 rm -rf /koolshare/res/ss-menu.js
 rm -rf /koolshare/res/all.png
+rm -rf /koolshare/res/gfw.png
 rm -rf /koolshare/res/gfwlist.png
 rm -rf /koolshare/res/chn.png
 rm -rf /koolshare/res/game.png

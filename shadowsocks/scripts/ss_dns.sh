@@ -186,6 +186,7 @@ ss_dns_apply_node_record(){
 	normalized=$(printf '%s\n' "$original" | ss_dns_normalize_domains)
 	[ -n "$normalized" ] || return 0
 	if ss_dns_valid_ipv4 "$effective_resolver"; then
+		mkdir -p "$(dirname "$server_conf")" 2>/dev/null || :
 		printf 'server=/%s/%s#53\n' "$normalized" "$effective_resolver" > "$server_conf"
 	else
 		rm -f "$server_conf"
@@ -198,8 +199,12 @@ ss_dns_local_53_ready(){
 }
 
 ss_dns_runtime_guard(){
-	local revision="$1" generation="$2"
-	[ -n "$revision$generation" ] || return 0
+	local revision="$1" generation="$2" require_both="${3:-0}"
+	if [ "$require_both" = "1" ]; then
+		[ -n "$revision" ] && [ -n "$generation" ] || return 1
+	else
+		[ -n "$revision$generation" ] || return 0
+	fi
 	[ "$(dbus get ss_basic_enable 2>/dev/null)" = "1" ] || return 1
 	[ -z "$revision" ] || [ "$(dbus get ss_runtime_config_revision 2>/dev/null)" = "$revision" ] || return 1
 	[ -z "$generation" ] || [ "$(dbus get ss_runtime_exit_generation 2>/dev/null)" = "$generation" ] || return 1
@@ -211,24 +216,25 @@ ss_dns_runtime_guard(){
 # Optional revision/generation prevent an async background check from overwriting a newer apply.
 ss_dns_verify_runtime(){
 	local revision="${1:-}" generation="${2:-}" source="${3:-startup}"
-	local attempt=0 max_attempts=2 query_timeout=5 wait_53=0 now_time=""
+	local attempt=0 max_attempts=2 query_timeout=5 wait_53=0 now_time="" require_both=0
 	if [ "$source" = "recheck" ]; then
 		max_attempts=1
 		query_timeout=3
+		require_both=1
 	else
 		source="startup"
 		# service restart_dnsmasq on Merlin 380 may finish asynchronously; wait boundedly for UDP/53.
 		while [ "$wait_53" -lt 3 ]; do
-			ss_dns_runtime_guard "$revision" "$generation" || return 0
+			ss_dns_runtime_guard "$revision" "$generation" "$require_both" || return 0
 			ss_dns_local_53_ready && break
 			wait_53=$((wait_53 + 1))
 			sleep 1
 		done
 	fi
 	while [ "$attempt" -lt "$max_attempts" ]; do
-		ss_dns_runtime_guard "$revision" "$generation" || return 0
+		ss_dns_runtime_guard "$revision" "$generation" "$require_both" || return 0
 		if ss_dns_query_ipv4 www.google.com 127.0.0.1 "$query_timeout" >/dev/null; then
-			ss_dns_runtime_guard "$revision" "$generation" || return 0
+			ss_dns_runtime_guard "$revision" "$generation" "$require_both" || return 0
 			now_time=$(date '+%H:%M:%S' 2>/dev/null)
 			dbus set ss_runtime_dns_query_state=ready >/dev/null 2>&1
 			dbus set ss_runtime_dns_query_source="$source" >/dev/null 2>&1
@@ -238,7 +244,7 @@ ss_dns_verify_runtime(){
 		attempt=$((attempt + 1))
 		[ "$attempt" -lt "$max_attempts" ] && sleep 2
 	done
-	ss_dns_runtime_guard "$revision" "$generation" || return 0
+	ss_dns_runtime_guard "$revision" "$generation" "$require_both" || return 0
 	now_time=$(date '+%H:%M:%S' 2>/dev/null)
 	dbus set ss_runtime_dns_query_state=degraded >/dev/null 2>&1
 	dbus set ss_runtime_dns_query_source="$source" >/dev/null 2>&1
@@ -247,14 +253,16 @@ ss_dns_verify_runtime(){
 	return 1
 }
 
-# Controlled live recheck guarded by active revision/generation.
+# Controlled live recheck guarded by active revision + generation (skips during rebuild/stop).
 ss_dns_recheck_runtime(){
 	local min_interval="${1:-0}" stamp="${SS_DNS_RECHECK_STAMP:-/tmp/ss_dns_recheck.last}"
-	local rev gen last_run now_s
+	local rev gen udp_token last_run now_s
 	[ "$(dbus get ss_basic_enable 2>/dev/null)" = "1" ] || return 0
+	udp_token=$(dbus get ss_runtime_udp_token 2>/dev/null)
+	case "$udp_token" in rebuilding-*) return 0 ;; esac
 	rev=$(dbus get ss_runtime_config_revision 2>/dev/null)
 	gen=$(dbus get ss_runtime_exit_generation 2>/dev/null)
-	[ -n "$rev$gen" ] || return 0
+	[ -n "$rev" ] && [ -n "$gen" ] || return 0
 	case "$min_interval" in ''|*[!0-9]*) min_interval=0 ;; esac
 	if [ "$min_interval" -gt 0 ] && [ -r "$stamp" ]; then
 		last_run=$(cat "$stamp" 2>/dev/null)

@@ -42,6 +42,7 @@ rm -f /koolshare/res/shadowsocks.css /koolshare/res/ss-tables.css
 rm -rf /koolshare/res/icon-shadowsocks.png
 rm -rf /koolshare/res/ss-menu.js
 rm -rf /koolshare/res/all.png
+rm -rf /koolshare/res/gfw.png
 rm -rf /koolshare/res/gfwlist.png
 rm -rf /koolshare/res/chn.png
 rm -rf /koolshare/res/game.png
@@ -65,8 +66,8 @@ sed -i '/ss_config.sh/d;/ssconfig.sh/d' /koolshare/scripts/nat-start >/dev/null 
 # 旧状态显示在新装的界面上。
 for k in koolss_log_data ss_runtime_diag_request ss_runtime_test_busy ss_runtime_test_done ss_runtime_test_error \
          ssconf_basic_test_request ss_local_submit_id ss_runtime_apply_id ss_runtime_apply_len \
-         ss_runtime_udp_state ss_runtime_udp_text ss_runtime_udp_token ss_runtime_udp_probe \
-         ss_runtime_udp_probe_text ss_runtime_udp_probe_time \
+         ss_runtime_active_node ss_runtime_udp_state ss_runtime_udp_text ss_runtime_udp_token ss_runtime_udp_probe \
+         ss_runtime_udp_probe_token ss_runtime_udp_probe_text ss_runtime_udp_probe_time \
          ss_runtime_udp_pkts ss_runtime_udp_game_pkts \
          ss_runtime_udp_probe_game_prev ss_runtime_udp_probe_game_prev_t \
          ss_runtime_udp_probe_tproxy_prev ss_runtime_udp_probe_tproxy_prev_t \

@@ -1,11 +1,15 @@
 # Shadowsocks for koolshare Merlin 380 ARM
 
-当前版本：**5.4.2** · 目标：网件 R7000 / 梅林 380 / Linux 2.6.36.4。
+当前版本：**5.4.3** · 目标：网件 R7000 / 梅林 380 / Linux 2.6.36.4。
 
-本次聚焦 Xray 运行正确性、可观测性与启停稳定性：补齐 DNS 查询状态的时间/来源与受保护复测自愈、修复诊断页实机准确性与 UDP 探针采集失败/并发晚写问题（F04/F05）、贯通节点域名 DNS 回退解析器与白名单（F01）、统一前后端 Xray 协议组合校验与手动配置前置预检（F02）、收敛自定义 JSON 运行/测速契约（F03）与核心缓存/重打包/进程清理精度（F06/H02）。范围限于 IPv4，暂不新增 IPv6 支持。
+本次基于双源 5.4.2 交叉审计收口剩余一致性、状态边界与普通 `xtls-rprx-vision` UDP/443 链路优化：消除 DNS 复测空 `generation` 窗口竞态（R2）、修复定时解析旧 IP 仍在集合时跳过刷新 resolver/新增 A（R1）、分离已保存候选节点与实际运行节点 `ss_runtime_active_node`（R3）、取消隐藏 Mux 并发值阻断与密码静默 `trim`（R4/R5）、清除 UDP 重建暂态旧包数显示（R6）、修复诊断摘要空串与非 Xray 残留、收紧 43 位无填充 Base64URL REALITY `publicKey` 校验与普通 `xtls-rprx-vision` 自动跳过 UDP/443 TPROXY（交由大陆白名单 `filter/SHADOWSOCKS_FWD` 毫秒级回退 TCP，同时保留其它支持 QUIC 节点与非 443 Game UDP）。范围限于 IPv4，暂不新增 IPv6 支持。
 实现位于 `shadowsocks/`，上游参照及二进制来源位于 `Source/v2ray_bin-main/`。
 
 ## 本版变化
+
+- 5.4.3 修复双源交叉审计确认的运行一致性与输入回归（R1–R6）：`ss_dns_recheck_runtime` 改为必须同时具备有效 `revision` 与 `generation` 且跳过 `rebuilding-*`，并在 `apply_ss` 停旧前即清除旧 DNS 查询状态，根治启动同步误触发与同配置重启覆盖竞态；`ss_reboot_job.sh` 即使旧 IP 仍在答案中也幂等补全 `white_list` 并在解析器变更时同步 `ss_server.conf` 重载 dnsmasq（无变化不重载）；新增 `ss_runtime_active_node` 区分真实运行节点与预检失败的已保存候选节点，节点列表与诊断页不再误将未生效候选标成“运行中”；仅在实际启用 Mux 时校验 `v2ray_mux_concurrency`（放行隐藏残留 `0/-1` 及非 Mux 协议）；移除新增/编辑/主表单对密码的静默 `$.trim()`；UDP 重建与新档位发布时同步复位 `probe=pass` 并绑定 `ss_runtime_udp_probe_token`，杜绝重建瞬间闪现上一代包数。
+- 5.4.3 面向普通 `xtls-rprx-vision` 优化 UDP/443（QUIC）分流并收敛核心/诊断精度：自动识别手动与自定义 JSON 中的普通 `xtls-rprx-vision` 出站——选【仅代理QUIC】时自动跳过 UDP/443 TPROXY（大陆白名单下由 `filter/SHADOWSOCKS_FWD` 毫秒级拒绝促浏览器回退 TCP，避免黑洞超时，切到支持 QUIC 的节点自动恢复）；选【仅代理QUIC+Game】或【全量UDP】时在 `mangle SHADOWSOCKS` 跳过 UDP/443 并保留 Game/非 443 UDP 透明代理。`ss_kill_main_core` 改用 `usleep` 短退让并核对 `starttime`（消除每次启停 1 秒睡眠）；`ss_xray_test_config` 显式调用 `"$bin_dir/xray"` 并在单次 `apply_ss` 内缓存核心 MD5；预检建临时目录失败改为 fail-closed 保活旧服务；主运行与测速统一共用 `ss_xray_write_custom`。
+- 5.4.3 收口诊断与校验边界：`ss_proc_status.sh` 修复固件 `jq 1.5` 空字符串输出 `security=[]`/`flow=[]`、非 Xray 节点隐藏残留 `v2ray.json` 摘要、按 `in-redir` 锁定嗅探状态；前后端 REALITY `publicKey` 按实机 Xray 26.6.1 要求收紧为 43 位无填充 Base64URL 并禁空 `server`/`uuid`（保留 UUIDv5 字符串映射）；`resolve_node_ip4json` 与 `ss_reboot_job.sh` 跳过首位 `fragment` 出站；对齐 `ssconfig.sh` `get_server_resolver` IPv4 校验与 `install.sh`/`uninstall.sh` 的 `gfw.png` 清理。
 
 - 5.4.2 补齐 DNS 状态自愈与诊断准确性：启动 `ss_dns_verify_runtime` 增加有界 UDP/53 就绪等待，记录采样时间与来源（`startup`/`recheck`），并在诊断页与 `cru/udp.sh`（节流 60 秒且仅 `degraded` 时）提供受 `revision+generation` 保护的复测恢复；修复 `ss_proc_status.sh` 的 `tr '\000' '\n'`（正确显示 `GOMEMLIMIT`/`GOGC`）、按实际安装组件与运行核心展示版本/进程、新增脱敏后的当前有效 Xray 出站摘要并明确区分 `/tmp/v2ray_log.log` 不存在/为空及 `loglevel=error` 过滤说明。
 - 5.4.2 加固 UDP 观测与 socket 检查性能（F04/F05）：分离 `iptables -nvxL` 读取失败与有效 `0`，读取失败标记为 `unknown`（前端显示 `—`）且保留上次基线、不误报新增流量或 Game 端口告警；引入独立 `ss_runtime_udp_token` 与短发布锁 `fd 6`，在不与生命周期锁 `fd 8` 死锁的前提下防止过期探针晚写污染 DBus；优化 `ss_socket.sh` 为先查 `/proc/net/{tcp,udp}{,6}` 目标 inode、缓存 `fd+inode` 快路径并命中早停。

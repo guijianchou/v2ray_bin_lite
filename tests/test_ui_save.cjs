@@ -70,6 +70,7 @@ function fixture(kind = 'Trojan') {
   const values = {
     ssconf_basic_node: '1', ss_basic_mode: '2', ss_basic_server: 'example.com',
     ss_basic_port: '443', ss_basic_password: 'demo-password', ss_basic_method: 'aes-128-gcm',
+    ss_basic_v2ray_uuid: '11111111-1111-4111-8111-111111111111',
     ss_basic_trojan_binary: kind === 'Hysteria2' ? kind : 'Trojan',
     ss_basic_udp_sync: '2', ss_basic_ssh_port: '22', ss_basic_hy2_cc_mode: 'brutal',
     ss_basic_hy2_fast_open: '1', ss_basic_hy2_lazy: '1',
@@ -85,6 +86,7 @@ function fixture(kind = 'Trojan') {
     ssconf_basic_server_2: 'hy2.example.com', ssconf_basic_port_2: '443',
     ssconf_basic_password_2: encode('demo-password'), ssconf_basic_mode_2: '2',
     ssconf_basic_v2ray_use_json_3: '0', ssconf_basic_v2ray_protocol_3: 'vless',
+    ssconf_basic_v2ray_uuid_3: '33333333-3333-4333-8333-333333333333',
     ssconf_basic_server_3: 'vless.example.com', ssconf_basic_port_3: '443', ssconf_basic_mode_3: '2',
     ssconf_basic_method_4: 'aes-128-gcm', ssconf_basic_server_4: 'ss.example.com',
     ssconf_basic_port_4: '443', ssconf_basic_mode_4: '2', ss_reboot_check: '0'
@@ -1267,23 +1269,28 @@ test('5.4.2 UI hardening: F04 unknown counts, DNS query meta, F02 REALITY/Vision
   assert(E('ss_state4').innerHTML.includes('UDP包') && !E('ss_state4').innerHTML.includes('>0<'));
   assert(E('ss_state4').innerHTML.includes('—') && !E('ss_state4').innerHTML.includes('ss-metric-warn'));
   assert(E('ss_state5').title.includes('复测 12:34:56'));
-  // F02: ws + reality, tcp(http) + reality, bad REALITY publicKey/shortId, and non-numeric port/concurrency are rejected.
+  // F02: ws + reality, tcp(http) + reality, bad REALITY publicKey/shortId, and non-numeric port/active-Mux concurrency are rejected.
   for (const bad of [
     {v2ray_network: 'ws', v2ray_network_security: 'reality', v2ray_headtype_tcp: 'none', xray_publicKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', xray_shortId: ''},
     {v2ray_network: 'tcp', v2ray_network_security: 'reality', v2ray_headtype_tcp: 'http', xray_publicKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', xray_shortId: ''},
     {v2ray_network: 'tcp', v2ray_network_security: 'reality', v2ray_headtype_tcp: 'none', xray_publicKey: '', xray_shortId: ''},
     {v2ray_network: 'tcp', v2ray_network_security: 'reality', v2ray_headtype_tcp: 'none', xray_publicKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', xray_shortId: 'abc'},
     {v2ray_network: 'tcp', v2ray_network_security: 'tls', v2ray_headtype_tcp: 'none', port: '99999'},
-    {v2ray_network: 'tcp', v2ray_network_security: 'tls', v2ray_headtype_tcp: 'none', v2ray_mux_concurrency: 'bad'},
+    {v2ray_network: 'tcp', v2ray_network_security: 'tls', v2ray_headtype_tcp: 'none', v2ray_network_flow: '', v2ray_mux_enable: true, v2ray_mux_concurrency: 'bad'},
   ]) {
     c.posts.length = 0; c.alerts.length = 0;
     E('ss_basic_port').value = '443';
+    E('ss_basic_v2ray_mux_enable').checked = false;
     E('ss_basic_v2ray_mux_concurrency').value = '';
-    for (const [k, v] of Object.entries(bad)) E('ss_basic_' + k).value = v;
+    for (const [k, v] of Object.entries(bad)) {
+      if (typeof v === 'boolean') E('ss_basic_' + k).checked = v;
+      else E('ss_basic_' + k).value = v;
+    }
     c.save();
     assert.equal(c.posts.length, 0, JSON.stringify(bad));
     assert(c.alerts.length > 0, JSON.stringify(bad));
   }
+  E('ss_basic_v2ray_mux_enable').checked = false;
   // F02: Ghost Vision hidden on gRPC + REALITY and explicitly cleared on save; VLESS hides VMess-only v2ray_security row.
   c.db_ss.ss_basic_v2ray_network_flow = 'xtls-rprx-vision';
   c.db_ss.ssconf_basic_v2ray_network_flow_1 = 'xtls-rprx-vision';
@@ -1316,6 +1323,126 @@ test('5.4.2 UI hardening: F04 unknown counts, DNS query meta, F02 REALITY/Vision
   assert.equal(E('v2ray_network_flow_basic_tr').style.display, '');
   c.save();
   assert.equal(c.posts.pop().ss_basic_v2ray_network_flow, 'xtls-rprx-vision');
+});
+
+test('5.4.3 UI regressions: R3 active_node, R4 hidden mux, R5 raw password, R6 stale UDP token, 43-char REALITY key and Vision chip', () => {
+  // R3: precheck failure leaves old node 1 running while saved candidate is node 2.
+  const {context:c, E} = fixture('VLESS');
+  c.browser_compatibility1 = () => {};
+  installVlessPair(c);
+  c.db_ss.ss_basic_enable = '1';
+  c.db_ss.ssconf_basic_node = '2';
+  c.db_ss.ss_runtime_active_node = '1';
+  const html = c.refresh_html();
+  assert(html.includes('id="apply_ss_node_1"') && html.includes('data-state="running" value="运行中"'));
+  assert(html.includes('id="td_node_1"') && html.includes('disabled="disabled" title="请先切换节点或关闭代理"'));
+  assert(html.includes('未生效（旧节点仍运行）'));
+  assert(html.includes('id="apply_ss_node_2"') && html.includes('value="重试应用"'));
+
+  // R4: hidden mux_concurrency 0 / -1 must NOT block valid Vision node when Mux is unchecked, and clears legacy bad DBus value.
+  c.db_ss.ssconf_basic_node = '1';
+  E('ssconf_basic_node').value = '1';
+  c.ss_node_sel();
+  for (const legacyConc of ['0', '-1']) {
+    c.posts.length = 0; c.alerts.length = 0;
+    c.db_ss.ss_basic_v2ray_mux_concurrency = legacyConc;
+    c.db_ss.ssconf_basic_v2ray_mux_concurrency_1 = legacyConc;
+    E('ss_basic_server').value = 'node.example.com';
+    E('ss_basic_port').value = '443';
+    E('ss_basic_v2ray_uuid').value = 'arbitrary-uuidv5-string';
+    E('ss_basic_v2ray_protocol').value = 'vless';
+    E('ss_basic_v2ray_network').value = 'tcp';
+    E('ss_basic_v2ray_headtype_tcp').value = 'none';
+    E('ss_basic_v2ray_network_security').value = 'reality';
+    E('ss_basic_xray_publicKey').value = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+    E('ss_basic_xray_shortId').value = '1a2b';
+    E('ss_basic_v2ray_network_flow').value = 'xtls-rprx-vision';
+    E('ss_basic_v2ray_mux_enable').checked = false;
+    E('ss_basic_v2ray_mux_concurrency').value = legacyConc;
+    c.save();
+    assert.equal(c.posts.length, 1, 'hidden mux_concurrency=' + legacyConc + ' blocked save: ' + c.alerts.join('; '));
+    const savedR4 = c.posts.pop();
+    assert.equal(savedR4.ss_basic_v2ray_mux_concurrency, '');
+    assert.equal(savedR4.ssconf_basic_v2ray_mux_concurrency_1, '');
+  }
+
+  // Strict 43-char Base64URL REALITY publicKey + empty server/uuid checks + reality option disabled on ws.
+  for (const bad of [
+    {server: '   '},
+    {v2ray_uuid: '   '},
+    {xray_publicKey: 'AAAAAAAAAAAAAAAA'},
+    {xray_publicKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='},
+    {xray_publicKey: '+//AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'},
+  ]) {
+    c.posts.length = 0; c.alerts.length = 0;
+    E('ss_basic_server').value = 'node.example.com';
+    E('ss_basic_port').value = '443';
+    E('ss_basic_v2ray_uuid').value = '11111111-1111-4111-8111-111111111111';
+    E('ss_basic_v2ray_network').value = 'tcp';
+    E('ss_basic_v2ray_network_security').value = 'reality';
+    E('ss_basic_xray_publicKey').value = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+    for (const [k, v] of Object.entries(bad)) E('ss_basic_' + k).value = v;
+    c.save();
+    assert.equal(c.posts.length, 0, JSON.stringify(bad));
+    assert(c.alerts.length > 0, JSON.stringify(bad));
+  }
+  E('ss_basic_v2ray_network_security').options = [
+    {value: 'none', disabled: false}, {value: 'tls', disabled: false}, {value: 'reality', disabled: false}
+  ];
+  E('ss_basic_v2ray_protocol').value = 'vless';
+  E('ss_basic_v2ray_network').value = 'ws';
+  E('ss_basic_v2ray_network_security').value = 'tls';
+  c.updateXrayCapabilities('ss_basic_');
+  const realityOpt = Array.from(E('ss_basic_v2ray_network_security').options).find(o => o.value === 'reality');
+  assert.equal(realityOpt.disabled, true);
+  E('ss_basic_v2ray_network').value = 'tcp';
+  E('ss_basic_v2ray_headtype_tcp').value = 'http';
+  c.updateXrayCapabilities('ss_basic_');
+  assert.equal(realityOpt.disabled, true);
+  E('ss_basic_v2ray_headtype_tcp').value = 'none';
+  c.updateXrayCapabilities('ss_basic_');
+  assert.equal(realityOpt.disabled, false);
+
+  // R5: password with leading/trailing spaces is preserved verbatim on save(), edit_ss_node_conf() & add_ss_node_conf().
+  const rawPw = ' secret with spaces ';
+  const {context:cPw, E:EPw} = fixture('SS');
+  cPw.db_ss.ssconf_basic_password_1 = encode(rawPw);
+  EPw('ss_basic_password').value = rawPw;
+  cPw.posts.length = 0;
+  cPw.save();
+  assert.equal(cPw.posts.pop().ss_basic_password, encode(rawPw));
+  cPw.myid = '1';
+  cPw.nodeEditorSession = 1;
+  EPw('ss_node_table_name').value = 'Renamed SS';
+  EPw('ss_node_table_server').value = 'ss.example.com';
+  EPw('ss_node_table_port').value = '8388';
+  EPw('ss_node_table_method').value = 'aes-256-gcm';
+  EPw('ss_node_table_password').value = rawPw;
+  cPw.requests.length = 0;
+  cPw.edit_ss_node_conf('shadowsocks');
+  assert.equal(lastNodePost(cPw).ssconf_basic_password_1, encode(rawPw));
+  cPw.requests[0].success('ok');
+  cPw.requests.length = 0;
+  cPw.add_ss_node_conf('shadowsocks');
+  assert.equal(lastNodePost(cPw)['ssconf_basic_password_' + cPw.node_global_max], encode(rawPw));
+
+  // R6: rebuilding token or mismatched probe_token hides stale probe text/packet counts; Vision skip chip renders.
+  c.udp_runtime = {
+    ss_runtime_udp_state: 'quic_game', ss_runtime_udp_token: 'active-200-2-1',
+    ss_runtime_udp_probe_token: 'active-100-1-1', ss_runtime_udp_probe: 'flow',
+    ss_runtime_udp_probe_text: 'UDP链路就绪；插件TPROXY累计命中42包；Game端口入口累计12包',
+    ss_runtime_udp_pkts: '', ss_runtime_udp_game_pkts: ''
+  };
+  c.update_udp_indicator();
+  assert(E('ss_state4').innerHTML.includes('等待检测'));
+  assert(!E('ss_state4').innerHTML.includes('>42<') && !E('ss_state4').innerHTML.includes('>12<'));
+  c.udp_runtime = {
+    ss_runtime_udp_state: 'degraded_node', ss_runtime_udp_token: 'active-300-3-1',
+    ss_runtime_udp_probe_token: 'active-300-3-1', ss_runtime_udp_probe: 'unsupported',
+    ss_runtime_udp_text: '已跳过 QUIC TPROXY：当前节点使用普通 xtls-rprx-vision'
+  };
+  c.update_udp_indicator();
+  assert(E('ss_state4').innerHTML.includes('普通 Vision 跳过 QUIC'));
 });
 
 console.log(JSON.stringify({ completeSaveRegressions: passed }));

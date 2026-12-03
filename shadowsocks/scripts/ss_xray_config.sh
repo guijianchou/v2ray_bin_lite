@@ -37,12 +37,26 @@ ss_xray_extract_outbounds(){
 	' "$1" 2>/dev/null
 }
 
+# Returns 0 when the effective primary (non-fragment) outbound uses ordinary
+# xtls-rprx-vision (which Xray unconditionally rejects for UDP/443 QUIC traffic).
+ss_xray_is_plain_vision_stdin(){
+	jq -e '
+		((.outbounds // (if .outbound then [.outbound] else [] end))
+		 | map(select((.tag // "") != "fragment")) | .[0] // {}) as $o
+		| ($o.protocol == "vless") and (($o.settings.vnext[0].users[0].flow // "") == "xtls-rprx-vision")
+	' >/dev/null 2>&1
+}
+
+ss_xray_is_plain_vision_config(){
+	[ -r "$1" ] && ss_xray_is_plain_vision_stdin < "$1"
+}
+
 # Shared by runtime and webtest. Generate JSON with jq arguments, never by
 # interpolating credentials/headers into JSON text. Uses firmware jq 1.5.
 ss_xray_outbounds(){
 	local protocol="$1" network="${ss_basic_v2ray_network:-tcp}"
 	local security="${ss_basic_v2ray_network_security:-none}"
-	local host_first server port sni flow concurrency alterid uuid publickey shortid tcpheader
+	local host_first server port sni flow concurrency alterid uuid publickey shortid tcpheader mux_enabled
 	server=$(ss_xray_trim "$ss_basic_server")
 	port=$(ss_xray_trim "$ss_basic_port")
 	uuid=$(ss_xray_trim "$ss_basic_v2ray_uuid")
@@ -55,8 +69,6 @@ ss_xray_outbounds(){
 	[ -n "$tcpheader" ] || tcpheader="none"
 	publickey=$(ss_xray_trim "$ss_basic_xray_publicKey")
 	shortid=$(ss_xray_trim "$ss_basic_xray_shortId")
-	concurrency=$(ss_xray_trim "${ss_basic_v2ray_mux_concurrency:-8}")
-	[ -n "$concurrency" ] || concurrency="8"
 	if [ -z "$server" ]; then
 		echo_date "节点服务器地址不能为空。" >&2; return 1
 	fi
@@ -66,14 +78,11 @@ ss_xray_outbounds(){
 	if [ "${#port}" -gt 5 ] || [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
 		echo_date "节点端口无效（必须为 1-65535 整数）：$port" >&2; return 1
 	fi
-	case "$concurrency" in
-		''|0*|*[!0-9]*) echo_date "Mux 并发数无效（必须为正整数）：$concurrency" >&2; return 1 ;;
-	esac
-	if [ "${#concurrency}" -gt 4 ] || [ "$concurrency" -lt 1 ] || [ "$concurrency" -gt 1024 ]; then
-		echo_date "Mux 并发数无效（范围 1-1024）：$concurrency" >&2; return 1
-	fi
 	case "$protocol" in
 	vmess|vless)
+		if [ -z "$uuid" ]; then
+			echo_date "节点用户 ID（UUID）不能为空。" >&2; return 1
+		fi
 		if [ "$protocol" = "vmess" ]; then
 			case "$alterid" in
 				''|*[!0-9]*) echo_date "VMess alterId 无效（必须为非负整数）：$alterid" >&2; return 1 ;;
@@ -95,8 +104,11 @@ ss_xray_outbounds(){
 				echo_date "REALITY不支持TCP HTTP伪装头。" >&2; return 1
 			fi
 			case "$publickey" in
-				''|*[!A-Za-z0-9+/_=-]*) echo_date "REALITY 缺少有效的 publicKey。" >&2; return 1 ;;
+				''|*[!A-Za-z0-9_-]*) echo_date "REALITY publicKey 必须为 43 位无填充 Base64URL 字符串。" >&2; return 1 ;;
 			esac
+			if [ "${#publickey}" -ne 43 ]; then
+				echo_date "REALITY publicKey 必须为 43 位无填充 Base64URL 字符串。" >&2; return 1
+			fi
 			if [ -n "$shortid" ]; then
 				case "$shortid" in
 					*[!0-9a-fA-F]*) echo_date "REALITY shortId 必须为偶数位十六进制字符串（最多16位）。" >&2; return 1 ;;
@@ -129,10 +141,26 @@ ss_xray_outbounds(){
 	if [ "$ss_basic_fragment" = "1" ] && { [ "$security" != "tls" ] || [ "$protocol" = "trojan-go" ] || [ "$protocol" = "shadowsocks" ]; }; then
 		echo_date "Fragment仅支持VMess/VLESS/Trojan的TLS传输。" >&2; return 1
 	fi
-	local mux_enabled="${ss_basic_v2ray_mux_enable:-0}"
+	mux_enabled="${ss_basic_v2ray_mux_enable:-0}"
+	case "$protocol" in
+		vmess|vless|trojan-go) ;;
+		*) mux_enabled="0" ;;
+	esac
 	if [ -n "$flow" ] && [ "$mux_enabled" = "1" ]; then
 		echo_date "提示：VLESS 流控（$flow）与 Mux 多路复用不兼容，已自动关闭 Mux。" >&2
 		mux_enabled="0"
+	fi
+	if [ "$mux_enabled" = "1" ]; then
+		concurrency=$(ss_xray_trim "${ss_basic_v2ray_mux_concurrency:-8}")
+		[ -n "$concurrency" ] || concurrency="8"
+		case "$concurrency" in
+			''|0*|*[!0-9]*) echo_date "Mux 并发数无效（必须为正整数）：$concurrency" >&2; return 1 ;;
+		esac
+		if [ "${#concurrency}" -gt 4 ] || [ "$concurrency" -lt 1 ] || [ "$concurrency" -gt 1024 ]; then
+			echo_date "Mux 并发数无效（范围 1-1024）：$concurrency" >&2; return 1
+		fi
+	else
+		concurrency="8"
 	fi
 	jq -n \
 		--arg protocol "$protocol" --arg server "$server" --arg port "$port" \

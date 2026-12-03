@@ -464,7 +464,7 @@ check_ip
             ("empty_pubkey", {"ss_basic_xray_publicKey": ""}),
             ("odd_shortid", {"ss_basic_xray_shortId": "abc"}),
             ("bad_port", {"ss_basic_port": "70000"}),
-            ("bad_concurrency", {"ss_basic_v2ray_mux_concurrency": "abc"}),
+            ("bad_concurrency", {"ss_basic_v2ray_network_security": "tls", "ss_basic_v2ray_network_flow": "", "ss_basic_v2ray_mux_enable": "1", "ss_basic_v2ray_mux_concurrency": "abc"}),
             ("bad_alterid", {"ss_basic_v2ray_network_security": "tls", "ss_basic_v2ray_alterid": "xyz"}),
         ):
             proto = "vmess" if label == "bad_alterid" else "vless"

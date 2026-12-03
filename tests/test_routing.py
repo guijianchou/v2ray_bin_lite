@@ -83,7 +83,8 @@ def run_shell(body, *, db=None, values=None):
         assignments += "\n" + "\n".join(f"DB[{shlex.quote(k)}]={shlex.quote(str(v))}" for k, v in (db or {}).items())
         body = body.replace("/koolshare/scripts/ss_udp_", str(ROOT / "shadowsocks/scripts/ss_udp_"))
         body = body.replace("/koolshare/scripts/ss_socket.sh", str(ROOT / "shadowsocks/scripts/ss_socket.sh"))
-        script = FUNCTIONS + "\n" + MOCKS + "\n" + assignments + "\n" + body
+        xray_helper = f". {shlex.quote(str(ROOT / 'shadowsocks/scripts/ss_xray_config.sh'))}\n"
+        script = xray_helper + FUNCTIONS + "\n" + MOCKS + "\n" + assignments + "\n" + body
         result = subprocess.run(["bash"], input=script, text=True, capture_output=True, timeout=10)
         if result.returncode:
             raise AssertionError(f"shell exit {result.returncode}: {result.stderr}\n{result.stdout}")
@@ -210,9 +211,13 @@ class RoutingTests(unittest.TestCase):
         self.assertNotIn("ip route del", log)
 
     def test_aggregate_generation_removed(self):
+        xray_helper = (ROOT / "shadowsocks/scripts/ss_xray_config.sh").read_text(encoding="utf-8")
         self.assertNotRegex(SOURCE, r'["\']?observatory["\']?\s*:')
         self.assertNotRegex(SOURCE, r'["\']?balancers["\']?\s*:')
-        self.assertIn("'. + {outbounds: $outbounds}'", SOURCE)
+        self.assertNotRegex(xray_helper, r'["\']?observatory["\']?\s*:')
+        self.assertNotRegex(xray_helper, r'["\']?balancers["\']?\s*:')
+        self.assertIn("ss_xray_write_custom", SOURCE)
+        self.assertIn(". + {outbounds: $outbounds}", xray_helper)
 
     def test_hysteria_preamble_forces_saved_udp_off(self):
         preamble = SOURCE[:SOURCE.index("# SSH 跳过匹配目的 TCP 端口")]

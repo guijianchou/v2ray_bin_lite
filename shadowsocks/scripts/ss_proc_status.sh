@@ -114,7 +114,11 @@ echo_version(){
 	fi
 	##---------------------------hysteria-----------------------
 	if [ -z "$ss_basic_hysteria_version" ];then
-		ss_basic_hysteria_version_tmp=`/koolshare/bin/hysteria version | grep 'Version:' | awk -F'[[:space:]]+' '{print $2}'`
+		if [ -x /koolshare/bin/hysteria ]; then
+			ss_basic_hysteria_version_tmp=`/koolshare/bin/hysteria version 2>/dev/null | grep 'Version:' | awk -F'[[:space:]]+' '{print $2}'`
+		else
+			ss_basic_hysteria_version_tmp=""
+		fi
 		if [ -n "$ss_basic_hysteria_version_tmp" ];then
 			ss_basic_hysteria_version="$ss_basic_hysteria_version_tmp"
 			dbus set ss_basic_hysteria_version="$ss_basic_hysteria_version_tmp"
@@ -195,7 +199,6 @@ check_status(){
 	CHINADNSNG=`pidof chinadns-ng`
 	V2RAY=`pidof v2ray`
 	XRAY=`pidof xray`
-	TROJANGO=`pidof trojan-go`
 	NAIVE=`pidof naive`
 	HYSTERIA=`pidof hysteria`
 	ANYTLS=`pidof anytls`
@@ -376,6 +379,14 @@ check_status(){
 	echo "ss_runtime_dns_query_state = [$(dbus get ss_runtime_dns_query_state)]  (ready=探测成功 / degraded=上游暂不可达)"
 	echo "ss_runtime_dns_query_meta  = [source=$(dbus get ss_runtime_dns_query_source) time=$(dbus get ss_runtime_dns_query_time)]"
 	echo "ss_runtime_config_revision = [$(dbus get ss_runtime_config_revision)]"
+	local active_node saved_node
+	active_node=$(dbus get ss_runtime_active_node 2>/dev/null)
+	saved_node="${ssconf_basic_node:-$(dbus get ssconf_basic_node 2>/dev/null)}"
+	if [ -n "$active_node" ] && [ -n "$saved_node" ] && [ "$active_node" != "$saved_node" ]; then
+		echo "ss_runtime_active_node     = [$active_node]  (已保存候选 ssconf_basic_node=[$saved_node] 尚未生效，当前仍运行旧节点)"
+	elif [ -n "$active_node" ]; then
+		echo "ss_runtime_active_node     = [$active_node]  (与已保存节点一致)"
+	fi
 	DNS53_LISTEN=$(awk 'FNR>1 {n=split($2,a,":"); if(toupper(a[n])=="0035") {print "yes"; exit}}' /proc/net/udp /proc/net/udp6 2>/dev/null)
 	echo "  dnsmasq 存活情况：pid=[$(pidof dnsmasq)]  UDP/53监听=[${DNS53_LISTEN:-no}]（/proc内核记录）"
 	echo "  dnsmasq-fastlookup 挂载=[$(mount | grep " on /usr/sbin/dnsmasq " | wc -l)]  (档位 ss_basic_dnsmasq_fastlookup=[$ss_basic_dnsmasq_fastlookup])"
@@ -512,41 +523,51 @@ check_status(){
 		fi
 		echo "  Xray 进程资源（pid=$xpid）：VmRSS=[${xrss:-未知}] VmSize=[${xsize:-未知}] Threads=[${xthr:-未知}] ${xenv}"
 	fi
-	local xjq="" xcfg="${SS_V2RAY_CONFIG_FILE:-/koolshare/ss/v2ray.json}" xlog="error" xsummary=""
-	if [ -x /koolshare/bin/jq ]; then
-		xjq="/koolshare/bin/jq"
-	elif command -v jq >/dev/null 2>&1; then
-		xjq="jq"
+	local is_xray_node=0
+	if [ "$ss_basic_type" = "3" ] || [ "$ss2022_active" = "1" ] || { [ "$ss_basic_type" = "4" ] && { [ "$ss_basic_trojan_binary" = "Trojan" ] || [ "$ss_basic_trojan_binary" = "Trojan-Go" ]; }; }; then
+		is_xray_node=1
 	fi
-	if [ -r "$xcfg" ] && [ -n "$xjq" ]; then
-		xlog=$("$xjq" -r '.log.loglevel // "error"' "$xcfg" 2>/dev/null)
-		[ -n "$xlog" ] || xlog="error"
-		xsummary=$("$xjq" -r '
-			(.outbounds // [] | map(select((.tag // "") != "fragment")) | .[0] // {}) as $o
-			| (.inbounds // [] | map(select(.port == 3333)) | .[0] // {}) as $in
-			| "protocol=[" + ($o.protocol // "unknown") + "] "
-			  + "network=[" + ($o.streamSettings.network // "tcp") + "] "
-			  + (if ($o.streamSettings.tcpSettings.header.type // "") != "" then "tcpHeader=[" + $o.streamSettings.tcpSettings.header.type + "] " else "" end)
-			  + "security=[" + ($o.streamSettings.security // "none") + "] "
-			  + "flow=[" + ($o.settings.vnext[0].users[0].flow // "none") + "] "
-			  + "mux=[" + (if $o.mux.enabled == true then "on" else "off" end) + "] "
-			  + "sniffing=[" + (if $in.sniffing.enabled == true then "on" else "off" end) + "] "
-			  + "loglevel=[" + (.log.loglevel // "error") + "]"
-		' "$xcfg" 2>/dev/null)
-		[ -n "$xsummary" ] && echo "  Xray 有效出站摘要（脱敏）：$xsummary"
-	elif [ "$ss_basic_type" = "3" ] || [ "$ss2022_active" = "1" ] || { [ "$ss_basic_type" = "4" ] && { [ "$ss_basic_trojan_binary" = "Trojan" ] || [ "$ss_basic_trojan_binary" = "Trojan-Go" ]; }; }; then
-		echo "  Xray 有效出站摘要（脱敏）：配置文件不存在或 jq 不可用"
+	if [ "$is_xray_node" = "1" ] || [ -n "$XRAY" ]; then
+		local xjq="" xcfg="${SS_V2RAY_CONFIG_FILE:-/koolshare/ss/v2ray.json}" xlog="error" xsummary=""
+		if [ -x /koolshare/bin/jq ]; then
+			xjq="/koolshare/bin/jq"
+		elif command -v jq >/dev/null 2>&1; then
+			xjq="jq"
+		fi
+		if [ -r "$xcfg" ] && [ -n "$xjq" ]; then
+			xlog=$("$xjq" -r 'if (.log.loglevel // "") == "" then "error" else .log.loglevel end' "$xcfg" 2>/dev/null)
+			[ -n "$xlog" ] || xlog="error"
+			xsummary=$("$xjq" -r '
+				def non_empty($d): if (. // "") == "" then $d else . end;
+				(.outbounds // [] | map(select((.tag // "") != "fragment")) | .[0] // {}) as $o
+				| ((.inbounds // [] | map(select(.tag == "in-redir")) | .[0])
+				   // (.inbounds // [] | map(select(.port == 3333 and (.settings.network // "") == "tcp")) | .[0])
+				   // (.inbounds // [] | map(select(.port == 3333)) | .[0])
+				   // {}) as $in
+				| "protocol=[" + ($o.protocol | non_empty("unknown")) + "] "
+				  + "network=[" + ($o.streamSettings.network | non_empty("tcp")) + "] "
+				  + (if ($o.streamSettings.tcpSettings.header.type // "") != "" then "tcpHeader=[" + $o.streamSettings.tcpSettings.header.type + "] " else "" end)
+				  + "security=[" + ($o.streamSettings.security | non_empty("none")) + "] "
+				  + "flow=[" + ($o.settings.vnext[0].users[0].flow | non_empty("none")) + "] "
+				  + "mux=[" + (if $o.mux.enabled == true then "on" else "off" end) + "] "
+				  + "sniffing=[" + (if $in.sniffing.enabled == true then "on" else "off" end) + "] "
+				  + "loglevel=[" + (.log.loglevel | non_empty("error")) + "]"
+			' "$xcfg" 2>/dev/null)
+			[ -n "$xsummary" ] && echo "  Xray 有效出站摘要（脱敏，源自磁盘配置）：$xsummary"
+		else
+			echo "  Xray 有效出站摘要（脱敏，源自磁盘配置）：配置文件不存在或 jq 不可用"
+		fi
+		echo "  Xray 流量嗅探开关：ss_basic_xray_sniffing=[${ss_basic_xray_sniffing:-0}]"
+		if [ ! -e /tmp/v2ray_log.log ]; then
+			echo "  Xray 错误日志（/tmp/v2ray_log.log）：日志文件不存在"
+		elif [ -s /tmp/v2ray_log.log ]; then
+			echo "  Xray 最近错误日志（/tmp/v2ray_log.log 尾 20 行）："
+			awk '{ buf[NR % 20] = $0; n = NR } END { start = (n > 20 ? n - 20 + 1 : 1); for (i = start; i <= n; i++) print "    " buf[i % 20] }' /tmp/v2ray_log.log 2>/dev/null
+		else
+			echo "  Xray 错误日志（/tmp/v2ray_log.log）：文件为空（无 ${xlog} 级日志输出）"
+		fi
+		echo "    说明：当前 loglevel=[${xlog}] 仅记录该级别及以上日志；普通 xtls-rprx-vision 拒绝 UDP/443 属于 Info 级，默认不会写入此文件。"
 	fi
-	echo "  Xray 流量嗅探开关：ss_basic_xray_sniffing=[${ss_basic_xray_sniffing:-0}]"
-	if [ ! -e /tmp/v2ray_log.log ]; then
-		echo "  Xray 错误日志（/tmp/v2ray_log.log）：日志文件不存在"
-	elif [ -s /tmp/v2ray_log.log ]; then
-		echo "  Xray 最近错误日志（/tmp/v2ray_log.log 尾 20 行）："
-		awk '{ buf[NR % 20] = $0; n = NR } END { start = (n > 20 ? n - 20 + 1 : 1); for (i = start; i <= n; i++) print "    " buf[i % 20] }' /tmp/v2ray_log.log 2>/dev/null
-	else
-		echo "  Xray 错误日志（/tmp/v2ray_log.log）：文件为空（无 ${xlog} 级日志输出）"
-	fi
-	echo "    说明：当前 loglevel=[${xlog}] 仅记录该级别及以上日志；普通 xtls-rprx-vision 拒绝 UDP/443 属于 Info 级，默认不会写入此文件。"
 	echo -----------------------------------------------------------------------------------------------------------------------------------
 	echo
 }
@@ -561,7 +582,7 @@ diagnostic_report(){
 		return 1
 	fi
 	if [ "$ss_basic_enable" = "1" ]; then
-		for key in ss_basic_type ss_basic_mode ss_basic_method ss_basic_rss_protocol ss_basic_rss_obfs \
+		for key in ssconf_basic_node ss_basic_type ss_basic_mode ss_basic_method ss_basic_rss_protocol ss_basic_rss_obfs \
 			ss_basic_koolgame_udp ss_basic_v2ray_use_json ss_basic_trojan_binary ss_basic_udp_sync \
 			ss_basic_xray_sniffing ss_basic_dns_hijack ss_basic_dnsmasq_fastlookup ss_basic_ssh_bypass ss_basic_ssh_port \
 			ss_dns_china ss_foreign_dns ss_basic_xray_version ss_basic_hysteria_version \

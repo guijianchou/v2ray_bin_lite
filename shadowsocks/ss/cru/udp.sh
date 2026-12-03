@@ -77,6 +77,7 @@ write_out(){
 	stamp_now=$(date +%s 2>/dev/null)
 	case "$stamp_now" in ''|*[!0-9]*) ;; *) printf '%s\n' "$stamp_now" > "$STAMP_FILE" 2>/dev/null ;; esac
 	dbus set ss_runtime_udp_probe="$PROBE" >/dev/null 2>&1
+	dbus set ss_runtime_udp_probe_token="$TOKEN" >/dev/null 2>&1
 	dbus set ss_runtime_udp_probe_text="$PTEXT" >/dev/null 2>&1
 	dbus set ss_runtime_udp_probe_time="$(date '+%H:%M:%S')" >/dev/null 2>&1
 	if [ -n "$UDP_PKTS" ]; then

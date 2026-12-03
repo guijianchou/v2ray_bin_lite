@@ -832,8 +832,9 @@ function updateXrayCapabilities(prefix) {
 	var network = E(prefix + "v2ray_network").value;
 	var tcpHeader = E(prefix + "v2ray_headtype_tcp") ? E(prefix + "v2ray_headtype_tcp").value : "none";
 	var security = E(prefix + "v2ray_network_security");
+	var realityAllowed = protocol == "vless" && network != "ws" && !(network == "tcp" && tcpHeader == "http");
 	for (var i = 0; i < security.options.length; i++) {
-		if (security.options[i].value == "reality") security.options[i].disabled = protocol != "vless";
+		if (security.options[i].value == "reality") security.options[i].disabled = !realityAllowed;
 	}
 	var useJson = E(prefix + "v2ray_use_json").checked;
 	var message = useJson ? "" : xrayCapabilityError(protocol,
@@ -869,25 +870,36 @@ function readXrayForm(prefix) {
 			var publicKey = $.trim(E(prefix + "xray_publicKey").value);
 			var shortId = $.trim(E(prefix + "xray_shortId").value);
 			var rawFlow = E(prefix + "v2ray_network_flow") ? $.trim(E(prefix + "v2ray_network_flow").value) : "";
+			var effectiveFlow = xrayFlowAllowed(protocol, network, security, tcpHeader) ? rawFlow : "";
+			if (effectiveFlow == "none") effectiveFlow = "";
+			var muxChecked = E(prefix + "v2ray_mux_enable") && E(prefix + "v2ray_mux_enable").checked;
+			var muxEffective = muxChecked && !effectiveFlow;
+			if (!server) {
+				throw new Error("服务器地址不能为空。");
+			}
 			if (!/^[1-9][0-9]*$/.test(port) || Number(port) > 65535) {
 				throw new Error("端口必须是 1-65535 的正整数（不能含前导零或空格）。");
+			}
+			if (!uuid) {
+				throw new Error("用户 ID（UUID）不能为空。");
 			}
 			if (protocol == "vmess" && alterid !== "" && !/^[0-9]+$/.test(alterid)) {
 				throw new Error("VMess alterId 必须是非负整数。");
 			}
-			if (concurrency !== "" && (!/^[1-9][0-9]*$/.test(concurrency) || Number(concurrency) > 1024)) {
+			if (muxEffective && concurrency !== "" && (!/^[1-9][0-9]*$/.test(concurrency) || Number(concurrency) > 1024)) {
 				throw new Error("Mux 并发数必须是 1-1024 的正整数。");
 			}
+			if (!muxEffective && concurrency !== "" && (!/^[1-9][0-9]*$/.test(concurrency) || Number(concurrency) > 1024)) {
+				concurrency = "";
+			}
 			if (protocol == "vless" && security == "reality") {
-				if (!/^[A-Za-z0-9+/_-]{16,64}={0,2}$/.test(publicKey)) {
-					throw new Error("REALITY 必须填写有效的 publicKey（无空格的 Base64/Base64URL 字符串）。");
+				if (!/^[A-Za-z0-9_-]{43}$/.test(publicKey)) {
+					throw new Error("REALITY 必须填写有效的 43 位无填充 Base64URL 公钥（publicKey）。");
 				}
 				if (shortId !== "" && !/^(?:[0-9a-fA-F]{2}){1,8}$/.test(shortId)) {
 					throw new Error("REALITY shortId 必须为空或 2-16 位偶数长度十六进制字符串。");
 				}
 			}
-			var effectiveFlow = xrayFlowAllowed(protocol, network, security, tcpHeader) ? rawFlow : "";
-			if (effectiveFlow == "none") effectiveFlow = "";
 			return {
 				v2ray_use_json: "0", v2ray_json: "",
 				server: server, port: port,
@@ -1008,10 +1020,9 @@ function save(customTitle) {
 	var hy2_on = is_hy2_node();
 	// 提交也按当前编辑的协议检查互斥，不能依赖先前触发过 onchange。
 	apply_hy2_udp_limit();
-	//remove blank before string
+	//remove blank before string (never trim password: leading/trailing spaces can be part of auth)
 	E("ss_basic_server").value = $.trim($("#ss_basic_server").val());
 	E("ss_basic_port").value = $.trim($("#ss_basic_port").val());
-	E("ss_basic_password").value = $.trim($("#ss_basic_password").val());
 	if (E("ss_basic_trojan_sni")) E("ss_basic_trojan_sni").value = $.trim($("#ss_basic_trojan_sni").val());
 	if (hy2_on && !validateHy2GlobalJson()) {
 		return false;
@@ -1367,11 +1378,18 @@ function runtimeIndicator(id, html, detail, quiet) {
 
 function update_udp_indicator() {
 	var state = udp_rt("ss_runtime_udp_state"), probe = udp_rt("ss_runtime_udp_probe");
+	var token = udp_rt("ss_runtime_udp_token") || "", probeToken = udp_rt("ss_runtime_udp_probe_token") || "";
 	var setting = udp_rt("ss_runtime_udp_text") || "", report = udp_rt("ss_runtime_udp_probe_text") || "";
 	var time = udp_rt("ss_runtime_udp_probe_time");
+	var staleProbe = /^rebuilding-/.test(token) || (token && probeToken && probeToken !== token);
+	if (staleProbe) {
+		probe = "pass";
+		report = "";
+		time = "";
+	}
 	var modes = {off: "关闭", disabled: "未启用", quic: "QUIC", quic_game: "QUIC + Game", full: "全量 UDP", game: "游戏模式"};
 	var degraded = {
-		degraded_node: ["warn", "节点不支持透明 UDP"],
+		degraded_node: ["warn", setting.indexOf("xtls-rprx-vision") !== -1 ? "普通 Vision 跳过 QUIC" : "节点不支持透明 UDP"],
 		degraded_plugin: ["warn", "传输插件不支持 UDP"],
 		degraded_kernel: ["crit", "透明代理规则异常"]
 	};
@@ -1385,11 +1403,11 @@ function update_udp_indicator() {
 		if (state === "quic" && setting.indexOf("Game端口未配置") !== -1) html += statusChip("warn", "游戏端口未生效");
 		if (probe !== "fail" && probe !== "unsupported") {
 			var probed = probe === "ok" || probe === "flow" || probe === "warn";
-			var udpPkts = runtimePacketCount("ss_runtime_udp_pkts", report, /TPROXY累计命中(\d+)包/, probed);
+			var udpPkts = staleProbe ? "—" : runtimePacketCount("ss_runtime_udp_pkts", report, /TPROXY累计命中(\d+)包/, probed);
 			var udpKind = udpPkts === "—" ? "idle" : (Number(udpPkts) > 0 ? "active" : "zero");
 			html += statusMetric("UDP包", udpPkts, udpKind, "插件 TPROXY 累计命中 UDP 包数" + (time ? "（" + time + "）" : ""));
 			if (state === "quic_game") {
-				var gamePkts = runtimePacketCount("ss_runtime_udp_game_pkts", report, /Game端口入口累计(\d+)包/, probed);
+				var gamePkts = staleProbe ? "—" : runtimePacketCount("ss_runtime_udp_game_pkts", report, /Game端口入口累计(\d+)包/, probed);
 				var gameKind = gamePkts === "—" ? "idle" : (Number(gamePkts) > 0 ? "active" : (probe === "warn" ? "warn" : "zero"));
 				html += statusMetric("Game包", gamePkts, gameKind, "Game 端口入口累计命中包数" + (time ? "（" + time + "）" : ""));
 			}
@@ -1836,7 +1854,7 @@ function verifyFields(r) {
 			var path_on_2 = E("ss_node_table_v2ray_network").value == "ws" || E("ss_node_table_v2ray_network").value == "h2" || E("ss_node_table_v2ray_network").value == "kcp" ;
 			var tls_on_2 = E("ss_node_table_v2ray_network_security").value == "tls" ;
 			var reality_on_2 = E("ss_node_table_v2ray_protocol").value == "vless" && E("ss_node_table_v2ray_network_security").value == "reality";
-			var vision_on_2 = xrayFlowAllowed(E("ss_node_table_v2ray_protocol").value, E("ss_node_table_v2ray_network").value, E("ss_node_table_v2ray_network_security").value, E("ss_node_table_v2ray_headtype_tcp").value);	
+			var vision_on_2 = xrayFlowAllowed(E("ss_node_table_v2ray_protocol").value, E("ss_node_table_v2ray_network").value, E("ss_node_table_v2ray_network_security").value, E("ss_node_table_v2ray_headtype_tcp").value);
 
 			showhide("v2ray_headtype_tcp_tr", (E("ss_node_table_v2ray_network").value == "tcp"));
 			showhide("v2ray_headtype_kcp_tr", (E("ss_node_table_v2ray_network").value == "kcp"));
@@ -2575,7 +2593,7 @@ function tabclickhandler(_type) {
 			var serviceName_on_2 =  E("ss_node_table_v2ray_network").value == "grpc";
 			var path_on_2 = E("ss_node_table_v2ray_network").value == "ws" || E("ss_node_table_v2ray_network").value == "h2" || E("ss_node_table_v2ray_network").value == "kcp";
 			var tlshost_on_2 = E("ss_node_table_v2ray_network_security").value == "tls";
-			var visionhost_on_2 = xrayFlowAllowed(E("ss_node_table_v2ray_protocol").value, E("ss_node_table_v2ray_network").value, E("ss_node_table_v2ray_network_security").value, E("ss_node_table_v2ray_headtype_tcp").value);	
+			var visionhost_on_2 = xrayFlowAllowed(E("ss_node_table_v2ray_protocol").value, E("ss_node_table_v2ray_network").value, E("ss_node_table_v2ray_network_security").value, E("ss_node_table_v2ray_headtype_tcp").value);
 			var realityhost_on_2 = E("ss_node_table_v2ray_protocol").value == "vless" && E("ss_node_table_v2ray_network_security").value == "reality";
 			showhide("v2ray_headtype_tcp_tr", (E("ss_node_table_v2ray_network").value == "tcp"));
 			showhide("v2ray_headtype_kcp_tr", (E("ss_node_table_v2ray_network").value == "kcp"));
@@ -2715,19 +2733,19 @@ function add_ss_node_conf(flag) { //点击添加按钮动作
 		for (var i = 0; i < params1.length; i++) {
 			ns[p + "_" + params1[i] + "_" + node_global_max] = $.trim($('#ss_node_table' + "_" + params1[i]).val());
 		}
-		ns[p + "_password_" + node_global_max] = Base64.encode($.trim($("#ss_node_table_password").val()));
+		ns[p + "_password_" + node_global_max] = Base64.encode($("#ss_node_table_password").val());
 		ns[p + "_type_" + node_global_max] = "0";
 	} else if (flag == 'shadowsocksR') {
 		for (var i = 0; i < params2.length; i++) {
 			ns[p + "_" + params2[i] + "_" + node_global_max] = $.trim($('#ss_node_table' + "_" + params2[i]).val());
 		}
-		ns[p + "_password_" + node_global_max] = Base64.encode($.trim($("#ss_node_table_password").val()));
+		ns[p + "_password_" + node_global_max] = Base64.encode($("#ss_node_table_password").val());
 		ns[p + "_type_" + node_global_max] = "1";
 	} else if (flag == 'naive') {
 		for (var i = 0; i < params5.length; i++) {
 			ns[p + "_" + params5[i] + "_" + node_global_max] = $.trim($('#ss_node_table' + "_" + params5[i]).val());
 		}
-		ns[p + "_password_" + node_global_max] = Base64.encode($.trim($("#ss_node_table_password").val()));
+		ns[p + "_password_" + node_global_max] = Base64.encode($("#ss_node_table_password").val());
 		ns[p + "_type_" + node_global_max] = "5";		
 	} else if (flag == 'v2ray') {
 		//normal value
@@ -2748,7 +2766,7 @@ function add_ss_node_conf(flag) { //点击添加按钮动作
 		for (var i = 1; i < params4_2.length; i++) {
 			ns[p + "_" + params4_2[i] + "_" + node_global_max] = E(("ss_node_table_" + params4_2[i])).checked ? '1' : '0';
 		}
-        ns[p + "_password_" + node_global_max] = Base64.encode($.trim($("#ss_node_table_password").val()));
+        ns[p + "_password_" + node_global_max] = Base64.encode($("#ss_node_table_password").val());
         ns[p + "_type_" + node_global_max] = "4";
     }
 	if (hy2_on) writeHy2NodeSettings(ns, node_global_max, "ss_node_table_");
@@ -2815,21 +2833,25 @@ function refresh_html() {
 	var modes = {"1": ["gfw", "gfwlist 模式"], "2": ["chn", "大陆白名单模式"],
 		"3": ["game", "游戏模式"], "5": ["all", "全局模式"]};
 	var html = "", count = 0;
+	var runtimeActiveNode = udp_rt("ss_runtime_active_node");
+	var activeNode = runtimeActiveNode || db_ss.ssconf_basic_node;
 	for (var id in confs) {
 		var node = confs[id], retired = is_retired_koolgame_node(id);
-		var running = !retired && id == db_ss.ssconf_basic_node && db_ss.ss_basic_enable == "1";
+		var running = !retired && id == activeNode && db_ss.ss_basic_enable == "1";
+		var pendingCandidate = !retired && db_ss.ss_basic_enable == "1" && runtimeActiveNode && id == db_ss.ssconf_basic_node && id != activeNode;
 		var mode = modes[node.mode];
 		var name = tableText(node.name), server = tableText(node.server || "—");
 		var modeCell = !retired && mode ? '<img src="/res/' + mode[0] + '.png" alt="' + mode[1] + '" title="' + mode[1] + '">' : '—';
 		var score = node.webtest == "failed" ? "失败" : node.webtest == "timeout" ? "超时" : node.webtest || "—";
+		var protoText = retired ? "已退役" : nodeProtocol(node) + (pendingCandidate ? " · 未生效（旧节点仍运行）" : "");
 		html += '<tr><td>' + modeCell + '</td>';
-		html += '<td id="ss_node_name_' + id + '" title="' + name + '"><span class="ss-node-name">' + name + '</span><small class="ss-node-protocol">' + tableText(retired ? "已退役" : nodeProtocol(node)) + '</small></td>';
+		html += '<td id="ss_node_name_' + id + '" title="' + name + '"><span class="ss-node-name">' + name + '</span><small class="ss-node-protocol">' + tableText(protoText) + '</small></td>';
 		html += '<td id="ss_node_server_' + id + '" title="' + server + '">' + server + '</td>';
 		html += '<td id="ss_node_port_' + id + '">' + tableText(node.port || "—") + '</td>';
 		html += '<td id="ss_node_webtest_' + id + '">' + (retired ? "不支持" : tableText(score)) + '</td>';
 		var edit = retired ? 'disabled="disabled" title="已退役节点只能删除"' : 'onclick="edit_conf_table(this)" title="编辑节点"';
 		var remove = running ? 'disabled="disabled" title="请先切换节点或关闭代理"' : 'onclick="confirmRemoveNode(this)" title="删除节点"';
-		var apply = 'aria-label="应用 ' + name + '" onclick="apply_this_ss_node(this)" value="应用"';
+		var apply = 'aria-label="应用 ' + name + '" onclick="apply_this_ss_node(this)" value="' + (pendingCandidate ? '重试应用' : '应用') + '"' + (pendingCandidate ? ' title="新配置未通过校验，当前仍运行旧节点；修改后可重新应用"' : '');
 		if (retired) apply = 'disabled="disabled" value="已退役"';
 		if (running) apply = 'disabled="disabled" data-state="running" value="运行中"';
 		html += '<td><button id="dd_node_' + id + '" type="button" class="button_gen ss-row-action" aria-label="编辑 ' + name + '" ' + edit + '>编辑</button></td>';
@@ -3055,19 +3077,19 @@ function edit_ss_node_conf(flag) { //编辑节点功能，数据重写
 		for (var i = 0; i < params1.length; i++) {
 			ns[p + "_" + params1[i] + "_" + myid] = $.trim($('#ss_node_table' + "_" + params1[i]).val());
 		}
-		ns[p + "_password_" + myid] = Base64.encode($.trim($("#ss_node_table_password").val()));
+		ns[p + "_password_" + myid] = Base64.encode($("#ss_node_table_password").val());
 		ns[p + "_type_" + myid] = "0";
 	} else if (flag == 'shadowsocksR') {
 		for (var i = 0; i < params2.length; i++) {
 			ns[p + "_" + params2[i] + "_" + myid] = $.trim($('#ss_node_table' + "_" + params2[i]).val());
 		}
-		ns[p + "_password_" + myid] = Base64.encode($.trim($("#ss_node_table_password").val()));
+		ns[p + "_password_" + myid] = Base64.encode($("#ss_node_table_password").val());
 		ns[p + "_type_" + myid] = "1";
 	} else if (flag == 'naive') {
 		for (var i = 0; i < params5.length; i++) {
 			ns[p + "_" + params5[i] + "_" + myid] = $.trim($('#ss_node_table' + "_" + params5[i]).val());
 		}
-		ns[p + "_password_" + myid] = Base64.encode($.trim($("#ss_node_table_password").val()));
+		ns[p + "_password_" + myid] = Base64.encode($("#ss_node_table_password").val());
 		ns[p + "_type_" + myid] = "5";
 	} else if (flag == 'v2ray') {
 		//normal value
@@ -3088,7 +3110,7 @@ function edit_ss_node_conf(flag) { //编辑节点功能，数据重写
 		for (var i = 1; i < params4_2.length; i++) {
 			ns[p + "_" + params4_2[i] + "_" + myid] = E(("ss_node_table_" + params4_2[i])).checked ? '1' : '0';
 		}
-		ns[p + "_password_" + myid] = Base64.encode($.trim($("#ss_node_table_password").val()));
+		ns[p + "_password_" + myid] = Base64.encode($("#ss_node_table_password").val());
 	    ns[p + "_type_" + myid] = "4";
 	} 
 	if (hy2_on) writeHy2NodeSettings(ns, myid, "ss_node_table_");
@@ -5508,7 +5530,7 @@ bogus-nxdomain=220.250.64.18" rows="8" style="width:99%; font-family:'Lucida Con
 															<option value="1">全量UDP（高负载）</option>
 														</select>
 														<span id="ss_basic_udp_sync_hy2_note" style="display:none;color:#FC0;">Hysteria2 在本固件上不支持透明 UDP，当前强制关闭，保存时也会写入关闭。TCP 代理照常；需要 QUIC 或游戏 UDP 代理时请切换到支持的 Xray 节点。</span>
-														<span id="ss_basic_udp_sync_vision_note" style="display:none;color:#FC0;">提示：当前 VLESS 节点流控为 xtls-rprx-vision，Xray 会主动拦截经该流控的 UDP/443（QUIC）；如需透明代理 QUIC，请改为 xtls-rprx-vision-udp443，或关闭透明 UDP 由大陆白名单兜底促浏览器回退 TCP。</span>
+														<span id="ss_basic_udp_sync_vision_note" style="display:none;color:#FC0;">提示：当前 VLESS 流控为普通 xtls-rprx-vision，Xray 会主动拒绝 UDP/443（QUIC）；插件会自动跳过 UDP/443 不进 TPROXY（大陆白名单模式下由 filter 守卫直接拒绝促浏览器快速回退 TCP），【QUIC+Game/全量UDP】档仍正常代理非 443 UDP。如需真正代理 QUIC，请服务端与客户端均改为 xtls-rprx-vision-udp443。</span>
 													</td>
 												</tr>
 												<tr id="ss_basic_udp_sync_game_port_tr" style="display:none;">
