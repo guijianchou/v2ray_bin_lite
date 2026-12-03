@@ -828,6 +828,53 @@ ss_dns_verify_runtime rev1 10-1 startup
             final_db = json.loads(db_file.read_text())
             self.assertEqual(final_db["ss_runtime_dns_query_state"], "off")
 
+            # Recheck uses 5s timeout with 2-attempt low-PTR foreign domain fallback (github.com -> www.wikipedia.org),
+            # retrying only on failure (healthy attempt 1 exits after a single query).
+            recheck_log = base / "recheck_calls.log"
+            db_file.write_text(json.dumps({
+                "ss_basic_enable": "1",
+                "ss_runtime_config_revision": "rev1",
+                "ss_runtime_exit_generation": "10-1",
+                "ss_runtime_udp_token": "active-1-1-1",
+                "ss_runtime_dns_query_state": "degraded",
+            }))
+            recheck_script = f'''
+. {shlex.quote(str(SCRIPTS / "ss_compat.sh"))}
+. {shlex.quote(str(SCRIPTS / "ss_dns.sh"))}
+SS_LIFECYCLE_LOCK={shlex.quote(str(lock))}
+sleep(){{ printf 'SLEEP=%s\\n' "$1" >> {shlex.quote(str(recheck_log))}; }}
+dbus(){{
+  python3 -c '
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[1]); db = json.loads(p.read_text())
+if sys.argv[2] == "get": sys.stdout.write(str(db.get(sys.argv[3], "")))
+elif sys.argv[2] == "set":
+  k, v = sys.argv[3].split("=", 1); db[k] = v; p.write_text(json.dumps(db))
+' {shlex.quote(str(db_file))} "$@"
+}}
+calls=0
+ss_dns_query_ipv4(){{
+  calls=$((calls + 1))
+  printf 'CALL=%s:%s:%s\\n' "$calls" "$1" "$3" >> {shlex.quote(str(recheck_log))}
+  [ "$calls" = "2" ] && {{ printf '103.102.166.224\\n'; return 0; }}
+  return 1
+}}
+ss_dns_verify_runtime rev1 10-1 recheck
+'''
+            res_rc = subprocess.run(["bash"], input=recheck_script, text=True, capture_output=True, timeout=10)
+            self.assertEqual(res_rc.returncode, 0, res_rc.stderr)
+            rc_lines = recheck_log.read_text().splitlines()
+            self.assertEqual(rc_lines, ["CALL=1:github.com:5", "SLEEP=1", "CALL=2:www.wikipedia.org:5"])
+            self.assertEqual(json.loads(db_file.read_text())["ss_runtime_dns_query_state"], "ready")
+
+            # Healthy first-attempt recheck returns immediately without sleep or second probe.
+            recheck_log.write_text("")
+            fast_recheck = recheck_script.replace('[ "$calls" = "2" ]', '[ "$calls" = "1" ]')
+            res_fast = subprocess.run(["bash"], input=fast_recheck, text=True, capture_output=True, timeout=10)
+            self.assertEqual(res_fast.returncode, 0, res_fast.stderr)
+            self.assertEqual(recheck_log.read_text().splitlines(), ["CALL=1:github.com:5"])
+
     def test_proc_status_544_sections_and_lifecycle_cleanup(self):
         self.assertEqual(VERSION_TXT, "5.4.5")
         self.assertIn("ss_basic_quic_auto", INSTALL_SH)

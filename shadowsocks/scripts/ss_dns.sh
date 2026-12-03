@@ -77,7 +77,7 @@ ss_dns_now(){
 
 ss_dns_query_ipv4(){
 	local domain="$1" resolver="$2" seconds="${3:-2}" folder query guard status=1
-	case "$seconds" in 1|2|3|4|5) ;; *) seconds=2 ;; esac
+	case "$seconds" in 1|2|3|4|5|6|7|8) ;; *) seconds=2 ;; esac
 	[ "$(printf '%s\n' "$domain" | ss_dns_normalize_domains)" = "$domain" ] || return 1
 	folder=$(ss_private_dir /tmp/ss-dns-query) || return 1
 	nslookup "$domain" "$resolver" >"$folder/answer" 2>/dev/null & query=$!
@@ -240,12 +240,15 @@ ss_dns_publish_runtime_state(){
 # Called after dnsmasq and routing are applied. A remote failure is degraded,
 # unlike a missing local DNS process/listener, which aborts startup.
 # Optional revision/generation prevent an async background check from overwriting a newer apply.
+# Uses low-record foreign domains (github.com -> www.wikipedia.org, both in gfwlist and absent
+# from cdn.txt) so BusyBox 1.17 nslookup's sequential reverse-PTR pass finishes well within 5s.
 ss_dns_verify_runtime(){
 	local revision="${1:-}" generation="${2:-}" source="${3:-startup}"
-	local attempt=0 max_attempts=2 query_timeout=5 wait_53=0 require_both=0 pub_rc=0
+	local attempt=0 max_attempts=2 query_timeout=5 retry_delay=2 wait_53=0 require_both=0 pub_rc=0 probe_domain=""
 	if [ "$source" = "recheck" ]; then
-		max_attempts=1
-		query_timeout=3
+		max_attempts=2
+		query_timeout=5
+		retry_delay=1
 		require_both=1
 	else
 		source="startup"
@@ -259,13 +262,18 @@ ss_dns_verify_runtime(){
 	fi
 	while [ "$attempt" -lt "$max_attempts" ]; do
 		ss_dns_runtime_guard "$revision" "$generation" "$require_both" || return 0
-		if ss_dns_query_ipv4 www.google.com 127.0.0.1 "$query_timeout" >/dev/null; then
+		if [ "$attempt" = "0" ]; then
+			probe_domain="github.com"
+		else
+			probe_domain="www.wikipedia.org"
+		fi
+		if ss_dns_query_ipv4 "$probe_domain" 127.0.0.1 "$query_timeout" >/dev/null; then
 			pub_rc=0
 			ss_dns_publish_runtime_state ready "$source" "$revision" "$generation" "$require_both" || pub_rc=$?
 			return 0
 		fi
 		attempt=$((attempt + 1))
-		[ "$attempt" -lt "$max_attempts" ] && sleep 2
+		[ "$attempt" -lt "$max_attempts" ] && sleep "$retry_delay"
 	done
 	pub_rc=0
 	ss_dns_publish_runtime_state degraded "$source" "$revision" "$generation" "$require_both" || pub_rc=$?
