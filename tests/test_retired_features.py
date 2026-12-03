@@ -24,15 +24,20 @@ def function(name):
     return match[0]
 
 
-PREDICATE = function("is_retired_haproxy_node") + "\n" + function("is_retired_xray_aggregate_node")
-APPLY = "\n".join(function(n) for n in ("ss_stage_begin", "ss_stage_elapsed", "apply_ss"))
+PREDICATE = "\n".join(function(n) for n in ("is_retired_haproxy_node", "is_retired_xray_aggregate_node", "is_retired_node_selected"))
+APPLY = "\n".join(function(n) for n in (
+    "ss_stage_begin", "ss_stage_elapsed",
+    "ss_udp_state_lock_file", "ss_udp_next_token",
+    "ss_udp_state_mark_rebuilding", "ss_udp_state_publish_stop",
+    "apply_ss",
+))
 CLEANUP = (
     "ss_pre_stop", "kill_process", "remove_ss_trigger_job",
     "remove_ss_reboot_job", "restore_conf", "flush_nat",
     "umount_dnsmasq_now", "restart_dnsmasq", "kill_cron_job",
 )
 STARTUP = (
-    "detect", "resolv_server_ip", "load_module", "create_ipset",
+    "ss_precheck_candidate_config", "detect", "resolv_server_ip", "load_module", "create_ipset",
     "create_dnsmasq_conf", "create_ss_json", "create_v2ray_json",
     "create_ss2022_json", "create_trojan_json", "create_trojango_json",
     "create_naive_json", "create_hy2_json", "hy2_prepare_current_profile", "start_ss_redir",

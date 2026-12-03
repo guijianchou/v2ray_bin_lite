@@ -402,43 +402,51 @@ restore_conf(){
 		/tmp/smartdns.conf /tmp/ss-cdns.json
 }
 
+# 仅终止主运行代理进程，避免 killall 误杀并发 ss_webtest.sh 测速核心；
+# 同时逐 PID 发送信号，修复多 PID 带引号导致 kill -9 失效的问题。
+ss_kill_main_core(){
+	local name="$1" label="$2" pids pid cmdline targets="" alive=0
+	pids=$(pidof "$name" 2>/dev/null)
+	[ -n "$pids" ] || return 0
+	for pid in $pids; do
+		if [ -r "/proc/$pid/cmdline" ]; then
+			cmdline=$(tr '\000' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
+			case "$cmdline" in
+				*ss-webtest*|*tmp_v2ray.json*|*tmp_hysteria.json*|*tmp2_naive.json*|*127.0.0.1:23458*) continue ;;
+			esac
+		fi
+		targets="${targets:+$targets }$pid"
+	done
+	[ -n "$targets" ] || return 0
+	echo_date "关闭${label}进程..."
+	for pid in $targets; do
+		kill "$pid" >/dev/null 2>&1
+	done
+	for pid in $targets; do
+		kill -0 "$pid" >/dev/null 2>&1 && alive=1
+	done
+	if [ "$alive" = "1" ]; then
+		sleep 1
+		for pid in $targets; do
+			kill -9 "$pid" >/dev/null 2>&1
+		done
+	fi
+}
+
 kill_process(){
 	SS_DNS_SOCKS_READY=0
 	unset SS_EXIT_CORE_PID SS_EXIT_CORE_TIME SS_EXIT_SOCKS_PID SS_EXIT_SOCKS_TIME SS_EXIT_PORT
 	ss_udp_forget_core
-	xray_process=`pidof xray`
-	if [ -n "$xray_process" ];then 
-		echo_date 关闭XRay进程...
-		# 有时候killall杀不了Xray进程，所以用不同方式杀两次
-		killall xray >/dev/null 2>&1
-		kill -9 "$xray_process" >/dev/null 2>&1
-	fi
+	ss_kill_main_core xray XRay
 	ssredir=`pidof ss-redir`
 	if [ -n "$ssredir" ];then 
 		echo_date 关闭ss-redir进程...
 		killall ss-redir >/dev/null 2>&1
 	fi
 
-	naive_process=`pidof naive`
-	if [ -n "$naive_process" ];then 
-		echo_date 关闭naiveproxy进程...
-		killall naive >/dev/null 2>&1
-		kill -9 "$naive_process" >/dev/null 2>&1
-	fi
-
-	hy2_process=`pidof hysteria`
-	if [ -n "$hy2_process" ];then 
-		echo_date 关闭Hysteria2进程...
-		killall hysteria >/dev/null 2>&1
-		kill -9 "$hy2_process" >/dev/null 2>&1
-	fi
-
-	anytls_process=`pidof anytls`
-	if [ -n "$anytls_process" ];then
-		echo_date 关闭AnyTLS进程...
-		killall anytls >/dev/null 2>&1
-		kill -9 "$anytls_process" >/dev/null 2>&1
-	fi
+	ss_kill_main_core naive naiveproxy
+	ss_kill_main_core hysteria Hysteria2
+	ss_kill_main_core anytls AnyTLS
 
 	rssredir=`pidof rss-redir`
 	if [ -n "$rssredir" ];then 
@@ -531,19 +539,44 @@ is_retired_xray_aggregate_node(){
 # ================================= ss start ==============================
 
 resolv_server_ip(){
-	local original="${SS_CONFIG_SERVER_ORIGINAL:-$ss_basic_server}" resolver server_ip
+	local original="${SS_CONFIG_SERVER_ORIGINAL:-$ss_basic_server}" resolver ok=0
+	local SS_BOOTSTRAP_IP="" SS_BOOTSTRAP_IPS="" SS_BOOTSTRAP_RESOLVER=""
 	[ "$ss_basic_type" != 3 ] || [ "$ss_basic_v2ray_use_json" != 1 ] || return 0
 	resolver=$(get_server_resolver)
 	ss_basic_server_ip=""
-	if server_ip=$(ss_dns_bootstrap_ipv4 "$original" "$resolver"); then
-		ss_basic_server_ip="$server_ip"
-		ss_basic_server="$server_ip"
-		dbus set "ss_basic_server_ip=$server_ip"
+	SS_SERVER_BOOTSTRAP_IPS=""
+	SS_SERVER_BOOTSTRAP_RESOLVER=""
+	if command -v ss_dns_bootstrap_ipv4_resolve >/dev/null 2>&1; then
+		ss_dns_bootstrap_ipv4_resolve "$original" "$resolver" && ok=1
+	elif SS_BOOTSTRAP_IP=$(ss_dns_bootstrap_ipv4 "$original" "$resolver"); then
+		SS_BOOTSTRAP_IPS="$SS_BOOTSTRAP_IP"
+		SS_BOOTSTRAP_RESOLVER="$resolver"
+		ok=1
+	fi
+	if [ "$ok" = "1" ]; then
+		ss_basic_server_ip="$SS_BOOTSTRAP_IP"
+		SS_SERVER_BOOTSTRAP_IPS="$SS_BOOTSTRAP_IPS"
+		SS_SERVER_BOOTSTRAP_RESOLVER="$SS_BOOTSTRAP_RESOLVER"
+		ss_basic_server="$SS_BOOTSTRAP_IP"
+		dbus set "ss_basic_server_ip=$SS_BOOTSTRAP_IP"
 		if ! ss_dns_valid_ipv4 "$original"; then
-			printf 'server=/%s/%s#53\n' "$original" "$resolver" > /jffs/configs/dnsmasq.d/ss_server.conf
-			printf 'address=/%s/%s\n' "$original" "$server_ip" > /tmp/ss_host.conf
+			if command -v ss_dns_apply_node_record >/dev/null 2>&1; then
+				ss_dns_apply_node_record "$original" "$SS_BOOTSTRAP_IP" "$SS_BOOTSTRAP_RESOLVER" /jffs/configs/dnsmasq.d/ss_server.conf /tmp/ss_host.conf
+			else
+				if ss_dns_valid_ipv4 "$SS_BOOTSTRAP_RESOLVER"; then
+					printf 'server=/%s/%s#53\n' "$original" "$SS_BOOTSTRAP_RESOLVER" > /jffs/configs/dnsmasq.d/ss_server.conf
+				else
+					rm -f /jffs/configs/dnsmasq.d/ss_server.conf
+				fi
+				printf 'address=/%s/%s\n' "$original" "$SS_BOOTSTRAP_IP" > /tmp/ss_host.conf
+			fi
+			if [ -n "$SS_BOOTSTRAP_RESOLVER" ] && [ "$SS_BOOTSTRAP_RESOLVER" != "$resolver" ]; then
+				echo_date "节点主DNS(${resolver:-无效})不可用，已切换为实际生效的回退DNS(${SS_BOOTSTRAP_RESOLVER})。"
+			elif [ -z "$SS_BOOTSTRAP_RESOLVER" ]; then
+				echo_date "节点域名通过系统解析成功，不固定失效的专用DNS上游。"
+			fi
 		fi
-		echo_date "节点服务器 IPv4：$server_ip"
+		echo_date "节点服务器 IPv4：$SS_BOOTSTRAP_IP"
 		return 0
 	fi
 	dbus remove ss_basic_server_ip
@@ -1095,23 +1128,49 @@ get_function_switch() {
 }
 
 resolve_node_ip4json(){
-	local node_protocol node_server node_server_ip resolver
+	local node_protocol node_server resolver ok=0
+	local SS_BOOTSTRAP_IP="" SS_BOOTSTRAP_IPS="" SS_BOOTSTRAP_RESOLVER=""
 	node_protocol=$(jq -r '.outbounds[0].protocol // empty' "$V2RAY_CONFIG_FILE") || return 1
 	case "$node_protocol" in
 		vmess|vless) node_server=$(jq -r '.outbounds[0].settings.vnext[0].address // empty' "$V2RAY_CONFIG_FILE") ;;
-		socks|trojan|shadowsocks) node_server=$(jq -r '.outbounds[0].settings.servers[0].address // empty' "$V2RAY_CONFIG_FILE") ;;
+		socks|trojan|trojan-go|shadowsocks) node_server=$(jq -r '.outbounds[0].settings.servers[0].address // empty' "$V2RAY_CONFIG_FILE") ;;
 		*) echo_date "自定义出站无可自动解析的节点，请确保其出口地址已加入白名单。"; return 0 ;;
 	esac
 	resolver=$(get_server_resolver)
-	if ! node_server_ip=$(ss_dns_bootstrap_ipv4 "$node_server" "$resolver"); then
+	ss_basic_server_ip=""
+	SS_SERVER_BOOTSTRAP_IPS=""
+	SS_SERVER_BOOTSTRAP_RESOLVER=""
+	if command -v ss_dns_bootstrap_ipv4_resolve >/dev/null 2>&1; then
+		ss_dns_bootstrap_ipv4_resolve "$node_server" "$resolver" && ok=1
+	elif SS_BOOTSTRAP_IP=$(ss_dns_bootstrap_ipv4 "$node_server" "$resolver"); then
+		SS_BOOTSTRAP_IPS="$SS_BOOTSTRAP_IP"
+		SS_BOOTSTRAP_RESOLVER="$resolver"
+		ok=1
+	fi
+	if [ "$ok" != "1" ]; then
 		echo_date "自定义JSON节点解析失败（无有效IPv4），已阻止启动。"
 		return 1
 	fi
-	ss_basic_server_ip="$node_server_ip"
-	dbus set "ss_basic_server_ip=$node_server_ip"
+	ss_basic_server_ip="$SS_BOOTSTRAP_IP"
+	SS_SERVER_BOOTSTRAP_IPS="$SS_BOOTSTRAP_IPS"
+	SS_SERVER_BOOTSTRAP_RESOLVER="$SS_BOOTSTRAP_RESOLVER"
+	dbus set "ss_basic_server_ip=$SS_BOOTSTRAP_IP"
 	if ! ss_dns_valid_ipv4 "$node_server"; then
-		printf 'server=/%s/%s#53\n' "$node_server" "$resolver" > /jffs/configs/dnsmasq.d/ss_server.conf
-		printf 'address=/%s/%s\n' "$node_server" "$node_server_ip" > /tmp/ss_host.conf
+		if command -v ss_dns_apply_node_record >/dev/null 2>&1; then
+			ss_dns_apply_node_record "$node_server" "$SS_BOOTSTRAP_IP" "$SS_BOOTSTRAP_RESOLVER" /jffs/configs/dnsmasq.d/ss_server.conf /tmp/ss_host.conf
+		else
+			if ss_dns_valid_ipv4 "$SS_BOOTSTRAP_RESOLVER"; then
+				printf 'server=/%s/%s#53\n' "$node_server" "$SS_BOOTSTRAP_RESOLVER" > /jffs/configs/dnsmasq.d/ss_server.conf
+			else
+				rm -f /jffs/configs/dnsmasq.d/ss_server.conf
+			fi
+			printf 'address=/%s/%s\n' "$node_server" "$SS_BOOTSTRAP_IP" > /tmp/ss_host.conf
+		fi
+		if [ -n "$SS_BOOTSTRAP_RESOLVER" ] && [ "$SS_BOOTSTRAP_RESOLVER" != "$resolver" ]; then
+			echo_date "自定义JSON节点主DNS(${resolver:-无效})不可用，已切换为实际生效的回退DNS(${SS_BOOTSTRAP_RESOLVER})。"
+		elif [ -z "$SS_BOOTSTRAP_RESOLVER" ]; then
+			echo_date "自定义JSON节点域名通过系统解析成功，不固定失效的专用DNS上游。"
+		fi
 	fi
 	return 0
 }
@@ -1143,6 +1202,111 @@ ss_xray_memlimit(){
 	fi
 }
 
+ss_xray_assemble_custom(){
+	local raw_file="$1" out_file="$2" POLICY_JSON TEMPLATE OUTBOUNDS_ARR
+	POLICY_JSON='"policy":{"levels":{"0":{"handshake":4,"connIdle":180,"uplinkOnly":1,"downlinkOnly":2,"bufferSize":4},"1":{"handshake":4,"connIdle":180,"uplinkOnly":1,"downlinkOnly":2,"bufferSize":4}}}'
+	if [ "$ss_foreign_dns" == "7" ]; then
+		TEMPLATE="{
+							\"log\": {
+								\"access\": \"/dev/null\",
+								\"error\": \"/tmp/v2ray_log.log\",
+								\"loglevel\": \"error\"
+							},
+							$POLICY_JSON,
+							\"inbounds\": [
+								{
+									\"tag\": \"in-dns\",
+									\"listen\": \"127.0.0.1\",
+									\"protocol\": \"dokodemo-door\",
+									\"port\": $DNSF_PORT,
+									\"settings\": {
+										\"address\": \"8.8.8.8\",
+										\"port\": 53,
+										\"network\": \"udp\",
+										\"timeout\": 0,
+										\"followRedirect\": false
+									}
+								},
+								$(xray_in_redir)$( [ -n "$mangle" ] && printf ',%s' "$(xray_in_tproxy)" )
+							]
+						}"
+	else
+		TEMPLATE="{
+							\"log\": {
+								\"access\": \"/dev/null\",
+								\"error\": \"/tmp/v2ray_log.log\",
+								\"loglevel\": \"error\"
+							},
+							$POLICY_JSON,
+							\"inbounds\": [
+								{
+									\"tag\": \"in-socks\",
+									\"port\": 23456,
+									\"listen\": \"127.0.0.1\",
+									\"protocol\": \"socks\",
+									\"settings\": {
+										\"auth\": \"noauth\",
+										\"udp\": true,
+										\"ip\": \"127.0.0.1\",
+										\"clients\": null
+									},
+									\"streamSettings\": null
+								},
+								$(xray_in_redir)$( [ -n "$mangle" ] && printf ',%s' "$(xray_in_tproxy)" )
+							]
+						}"
+	fi
+	# 1) 统一 OUTBOUNDS 为非空数组（仅保留 outbounds/outbound，不继承用户顶层 routing/dns/policy/stats）
+	OUTBOUNDS_ARR=$(jq -ec '
+	if (.outbounds? | type) == "array" and (.outbounds | length) > 0 then
+		.outbounds
+	elif (.outbound? | type) == "object" then
+		[ .outbound ]
+	else
+		empty
+	end
+	' "$raw_file" 2>/dev/null) || {
+		echo_date "自定义JSON缺少有效outbounds配置。"
+		return 1
+	}
+	# 保留普通自定义出站；不再生成本地聚合的 balancer/observatory。
+	printf '%s\n' "$TEMPLATE" | jq \
+		--argjson outbounds "$OUTBOUNDS_ARR" \
+		'. + {outbounds: $outbounds}' >"$out_file" || {
+		echo_date "自定义Xray配置文件组装失败。"
+		rm -f "$out_file"
+		return 1
+	}
+	return 0
+}
+
+ss_xray_test_config(){
+	local cfg_file="$1" bin_dir="${SS_BIN_DIR:-/koolshare/bin}"
+	local test_md5_file="${SS_XRAY_TEST_MD5_FILE:-/tmp/ss_xray_tested.md5}"
+	local cfg_md5="" bin_md5="" cur_sig="" prev_sig="" test_err=""
+	[ -r "$cfg_file" ] || return 1
+	cfg_md5=$(ss_content_md5 < "$cfg_file" 2>/dev/null) || cfg_md5=""
+	if [ -r "$bin_dir/xray" ]; then
+		bin_md5=$(ss_content_md5 < "$bin_dir/xray" 2>/dev/null) || bin_md5=""
+	fi
+	[ -n "$cfg_md5" ] && [ -n "$bin_md5" ] && cur_sig="${cfg_md5}:${bin_md5}"
+	[ -r "$test_md5_file" ] && prev_sig=$(cat "$test_md5_file" 2>/dev/null)
+	if [ -n "$cur_sig" ] && [ "$cur_sig" = "$prev_sig" ]; then
+		echo_date "复用已通过校验的 Xray 配置（内容未变更）。"
+		return 0
+	fi
+	if test_err=$(cd "$bin_dir" && GOMEMLIMIT=$(ss_xray_memlimit) GOGC=50 xray run -test -config="$cfg_file" 2>&1); then
+		echo_date Xray配置文件通过测试!!!
+		if [ -n "$cur_sig" ]; then
+			(umask 077; printf '%s\n' "$cur_sig" > "$test_md5_file.$$") && mv -f "$test_md5_file.$$" "$test_md5_file" 2>/dev/null || rm -f "$test_md5_file.$$"
+		fi
+		return 0
+	fi
+	echo_date Xray配置文件没有通过测试，请检查设置!!!
+	[ -n "$test_err" ] && echo_date "Xray校验详情：$(printf '%s\n' "$test_err" | tail -n 3 | tr '\n' ' ')"
+	return 1
+}
+
 create_v2ray_json(){
 	rm -rf "$V2RAY_CONFIG_FILE_TMP"
 	rm -rf "$V2RAY_CONFIG_FILE"
@@ -1153,13 +1317,18 @@ create_v2ray_json(){
 			echo_date "提示：当前 VLESS 流控为 xtls-rprx-vision，Xray 会主动拒绝经该流控的 UDP/443（QUIC）流量；如需透明代理 QUIC，请改为 xtls-rprx-vision-udp443，或关闭【同步UDP与TCP】由大陆白名单兜底促浏览器回退 TCP。"
 		fi
 		if ! ss_xray_write_manual "$ss_basic_v2ray_protocol" "$V2RAY_CONFIG_FILE" "$socks_port" 1 "$mangle" "$dns_port"; then
-			echo_date "Xray节点配置无效；请检查协议、传输及Fragment设置。"
+			echo_date "Xray节点配置无效；请检查协议、传输、REALITY及Fragment设置。"
 			close_in_five
 			return 1
 		fi
 		echo_date "V2Ray/Xray 配置文件写入成功: $V2RAY_CONFIG_FILE"
 		if [ "${ss_basic_xray_sniffing:-0}" = "1" ]; then
 			echo_date "Xray 透明入站流量嗅探已开启（HTTP/TLS）。"
+		fi
+		if ! ss_xray_test_config "$V2RAY_CONFIG_FILE"; then
+			rm -rf "$V2RAY_CONFIG_FILE"
+			close_in_five
+			return 1
 		fi
 	elif [ "$ss_basic_v2ray_use_json" == "1" ]; then
 		echo_date 使用自定义的v2ray json配置文件...
@@ -1168,83 +1337,11 @@ create_v2ray_json(){
 			rm -rf "$V2RAY_CONFIG_FILE_TMP"
 			return 1
 		fi
-		local POLICY_JSON='"policy":{"levels":{"0":{"handshake":4,"connIdle":180,"uplinkOnly":1,"downlinkOnly":2,"bufferSize":4},"1":{"handshake":4,"connIdle":180,"uplinkOnly":1,"downlinkOnly":2,"bufferSize":4}}}'
-		if [ "$ss_foreign_dns" == "7" ]; then
-			local TEMPLATE="{
-								\"log\": {
-									\"access\": \"/dev/null\",
-									\"error\": \"/tmp/v2ray_log.log\",
-									\"loglevel\": \"error\"
-								},
-								$POLICY_JSON,
-								\"inbounds\": [
-									{
-										\"tag\": \"in-dns\",
-										\"protocol\": \"dokodemo-door\", 
-										\"port\": $DNSF_PORT,
-										\"settings\": {
-											\"address\": \"8.8.8.8\",
-											\"port\": 53,
-											\"network\": \"udp\",
-											\"timeout\": 0,
-											\"followRedirect\": false
-										}
-									},
-									$(xray_in_redir)$( [ -n "$mangle" ] && printf ',%s' "$(xray_in_tproxy)" )
-								]
-							}"
-		else
-			local TEMPLATE="{
-								\"log\": {
-									\"access\": \"/dev/null\",
-									\"error\": \"/tmp/v2ray_log.log\",
-									\"loglevel\": \"error\"
-								},
-								$POLICY_JSON,
-								\"inbounds\": [
-									{
-										\"tag\": \"in-socks\",
-										\"port\": 23456,
-										\"listen\": \"127.0.0.1\",
-										\"protocol\": \"socks\",
-										\"settings\": {
-											\"auth\": \"noauth\",
-											\"udp\": true,
-											\"ip\": \"127.0.0.1\",
-											\"clients\": null
-										},
-										\"streamSettings\": null
-									},
-									$(xray_in_redir)$( [ -n "$mangle" ] && printf ',%s' "$(xray_in_tproxy)" )
-								]
-							}"
-		fi
 		echo_date 解析V2Ray配置文件...
-
-		# 1) 统一 OUTBOUNDS 为非空数组
-		OUTBOUNDS_ARR=$(jq -ec '
-		if (.outbounds? | type) == "array" and (.outbounds | length) > 0 then
-			.outbounds
-		elif (.outbound? | type) == "object" then
-			[ .outbound ]
-		else
-			empty
-		end
-		' "$V2RAY_CONFIG_FILE_TMP" 2>/dev/null) || {
-			echo_date "自定义JSON缺少有效outbounds配置。"
-			rm -rf "$V2RAY_CONFIG_FILE_TMP"
-			return 1
-		}
-
-		# 保留普通自定义出站；不再生成本地聚合的 balancer/observatory。
-		printf '%s\n' "$TEMPLATE" | jq \
-			--argjson outbounds "$OUTBOUNDS_ARR" \
-			'. + {outbounds: $outbounds}' >"$V2RAY_CONFIG_FILE" || {
-			echo_date "自定义Xray配置文件组装失败。"
+		if ! ss_xray_assemble_custom "$V2RAY_CONFIG_FILE_TMP" "$V2RAY_CONFIG_FILE"; then
 			rm -rf "$V2RAY_CONFIG_FILE_TMP" "$V2RAY_CONFIG_FILE"
 			return 1
-		}
-
+		fi
 		echo_date "V2Ray/Xray 配置文件写入成功: $V2RAY_CONFIG_FILE"
 		if [ "${ss_basic_xray_sniffing:-0}" = "1" ]; then
 			echo_date "Xray 透明入站流量嗅探已开启（HTTP/TLS）。"
@@ -1253,28 +1350,11 @@ create_v2ray_json(){
 		# 检测用户json的服务器ip地址
 		resolve_node_ip4json || return 1
 
-		local bin_dir="${SS_BIN_DIR:-/koolshare/bin}"
-		local test_md5_file="${SS_XRAY_TEST_MD5_FILE:-/tmp/ss_xray_tested.md5}"
-		local cfg_md5="" bin_size="" cur_sig="" prev_sig=""
-		cfg_md5=$(ss_content_md5 < "$V2RAY_CONFIG_FILE" 2>/dev/null) || cfg_md5=""
-		bin_size=$(wc -c < "$bin_dir/xray" 2>/dev/null | tr -d ' \t')
-		[ -n "$cfg_md5" ] && cur_sig="${cfg_md5}:${bin_size}"
-		[ -r "$test_md5_file" ] && prev_sig=$(cat "$test_md5_file" 2>/dev/null)
-		if [ -n "$cur_sig" ] && [ "$cur_sig" = "$prev_sig" ]; then
-			echo_date "复用已通过校验的 Xray 配置（内容未变更）。"
-		else
-			cd "$bin_dir"
-			if GOMEMLIMIT=$(ss_xray_memlimit) GOGC=50 xray run -test -config="$V2RAY_CONFIG_FILE" >/dev/null 2>&1; then
-				echo_date Xray配置文件通过测试!!!
-				if [ -n "$cur_sig" ]; then
-					(umask 077; printf '%s\n' "$cur_sig" > "$test_md5_file.$$") && mv -f "$test_md5_file.$$" "$test_md5_file" 2>/dev/null || rm -f "$test_md5_file.$$"
-				fi
-			else
-				echo_date Xray配置文件没有通过测试，请检查设置!!!
-				rm -rf "$V2RAY_CONFIG_FILE_TMP"
-				rm -rf "$V2RAY_CONFIG_FILE"
-				close_in_five
-			fi
+		if ! ss_xray_test_config "$V2RAY_CONFIG_FILE"; then
+			rm -rf "$V2RAY_CONFIG_FILE_TMP"
+			rm -rf "$V2RAY_CONFIG_FILE"
+			close_in_five
+			return 1
 		fi
 	fi
 	return 0
@@ -1287,6 +1367,11 @@ create_trojan_json(){
 		close_in_five
 		return 1
 	fi
+	if ! ss_xray_test_config "$V2RAY_CONFIG_FILE"; then
+		rm -rf "$V2RAY_CONFIG_FILE"
+		close_in_five
+		return 1
+	fi
 }
 
 
@@ -1294,6 +1379,11 @@ create_trojango_json(){
 	local ss_basic_server="${SS_CONFIG_SERVER_ORIGINAL:-$ss_basic_server}"
 	if ! ss_xray_write_manual trojan-go "$V2RAY_CONFIG_FILE" 23456 1 "$mangle" ""; then
 		echo_date "trojan-go配置生成失败，请检查节点设置。"
+		close_in_five
+		return 1
+	fi
+	if ! ss_xray_test_config "$V2RAY_CONFIG_FILE"; then
+		rm -rf "$V2RAY_CONFIG_FILE"
 		close_in_five
 		return 1
 	fi
@@ -1314,6 +1404,11 @@ create_ss2022_json(){
 	local ss_basic_server="${SS_CONFIG_SERVER_ORIGINAL:-$ss_basic_server}"
 	if ! ss_xray_write_manual shadowsocks "$V2RAY_CONFIG_FILE" 23456 1 "$mangle" ""; then
 		echo_date "shadowsocks配置生成失败，请检查节点设置。"
+		close_in_five
+		return 1
+	fi
+	if ! ss_xray_test_config "$V2RAY_CONFIG_FILE"; then
+		rm -rf "$V2RAY_CONFIG_FILE"
 		close_in_five
 		return 1
 	fi
@@ -2414,7 +2509,7 @@ add_white_black_ip(){
 	white="0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/4 240.0.0.0/4 223.5.5.5 223.6.6.6 114.114.114.114 114.114.115.115 1.2.4.8 210.2.4.8 117.50.11.11 117.50.22.22 180.76.76.76 119.29.29.29"
 	[ -z "$IFIP_DNS1" ] || white="$white $ISP_DNS1"
 	[ -z "$IFIP_DNS2" ] || white="$white $ISP_DNS2"
-	white="$white $ss_basic_server_ip $(get_wan0_cidr)"
+	white="$white $ss_basic_server_ip $SS_SERVER_BOOTSTRAP_IPS $SS_SERVER_BOOTSTRAP_RESOLVER $(get_wan0_cidr)"
 	if [ -n "$ss_wan_black_ip" ]; then
 		user_black="$(printf '%s' "$ss_wan_black_ip" | base64_decode | sed '/#/d')"
 	fi
@@ -2608,13 +2703,62 @@ lan_acess_control(){
 	return 0
 }
 
+ss_udp_state_lock_file(){
+	local lock="${SS_UDP_STATE_LOCK:-/var/lock/koolss_udp_state.lock}"
+	if ! ( : >> "$lock" ) 2>/dev/null; then
+		lock="/tmp/koolss_udp_state.lock"
+	fi
+	printf '%s\n' "$lock"
+}
+
+ss_udp_next_token(){
+	local prefix="${1:-udp}" now
+	SS_UDP_TOKEN_SEQ=$(( ${SS_UDP_TOKEN_SEQ:-0} + 1 ))
+	now=$(date +%s 2>/dev/null)
+	case "$now" in ''|*[!0-9]*) now=0 ;; esac
+	printf '%s-%s-%s-%s\n' "$prefix" "$now" "$$" "$SS_UDP_TOKEN_SEQ"
+}
+
+ss_udp_state_publish_stop(){
+	local st="$1" txt="$2" probe="$3" ptext="$4" prefix="${5:-disabled}" lock locked=0 key token
+	lock=$(ss_udp_state_lock_file)
+	token=$(ss_udp_next_token "$prefix")
+	if command -v flock >/dev/null 2>&1 && ( : >> "$lock" ) 2>/dev/null; then
+		exec 6>> "$lock"
+		flock -x 6 2>/dev/null && locked=1
+	fi
+	dbus set ss_runtime_udp_token="$token" >/dev/null 2>&1
+	dbus set ss_runtime_udp_state="$st" >/dev/null 2>&1
+	dbus set ss_runtime_udp_text="$txt" >/dev/null 2>&1
+	dbus set ss_runtime_udp_probe="$probe" >/dev/null 2>&1
+	dbus set ss_runtime_udp_probe_text="$ptext" >/dev/null 2>&1
+	for key in game_prev game_prev_t tproxy_prev tproxy_prev_t; do
+		dbus remove "ss_runtime_udp_probe_$key" >/dev/null 2>&1
+	done
+	dbus remove ss_runtime_udp_pkts >/dev/null 2>&1
+	dbus remove ss_runtime_udp_game_pkts >/dev/null 2>&1
+	if [ "$locked" = "1" ]; then flock -u 6 2>/dev/null || true; exec 6>&-; fi
+}
+
+ss_udp_state_mark_rebuilding(){
+	local lock locked=0 token
+	lock=$(ss_udp_state_lock_file)
+	token=$(ss_udp_next_token rebuilding)
+	if command -v flock >/dev/null 2>&1 && ( : >> "$lock" ) 2>/dev/null; then
+		exec 6>> "$lock"
+		flock -x 6 2>/dev/null && locked=1
+	fi
+	dbus set ss_runtime_udp_token="$token" >/dev/null 2>&1
+	if [ "$locked" = "1" ]; then flock -u 6 2>/dev/null || true; exec 6>&-; fi
+}
+
 # 把"本次实际生效的UDP代理状态"回写dbus，供Web主界面状态面板显示。
 # 存在的意义：ss_basic_udp_sync 是用户的请求值，而实际生效档位会被节点核心能力(96-102)、
 # 内核TPROXY探测与fwmark/table冲突检测(load_tproxy一段)就地降级，这些降级都不写dbus。
 # 只回显 ss_basic_udp_sync 等于把这个偏差原样搬到界面上，所以这里回写的是降级后的真实状态。
 # 必须在全部降级判定与hook下发之后调用。
 write_udp_runtime_state(){
-	local st="off" txt="" req=""
+	local st="off" txt="" req="" key lock locked=0 token
 	# 降级提示里点明"你选的是哪一档"，否则用户看到"UDP全部直连"会以为是自己没开
 	case "$SS_UDP_REQ" in
 		1) req="全量UDP" ;;
@@ -2656,6 +2800,14 @@ write_udp_runtime_state(){
 			*) st="off"; txt="关闭：UDP不走代理" ;;
 		esac
 	fi
+	# 用独立短发布锁原子写入档位与新代际 token，随后立刻释放，避免与同步调用的 cru/udp.sh 死锁。
+	lock=$(ss_udp_state_lock_file)
+	token=$(ss_udp_next_token active)
+	if command -v flock >/dev/null 2>&1 && ( : >> "$lock" ) 2>/dev/null; then
+		exec 6>> "$lock"
+		flock -x 6 2>/dev/null && locked=1
+	fi
+	dbus set ss_runtime_udp_token="$token" >/dev/null 2>&1
 	dbus set ss_runtime_udp_state="$st" >/dev/null 2>&1
 	dbus set ss_runtime_udp_text="$txt" >/dev/null 2>&1
 	# 规则重建后旧累计值不可作为本次流量基线。
@@ -2664,6 +2816,7 @@ write_udp_runtime_state(){
 	done
 	dbus remove ss_runtime_udp_pkts >/dev/null 2>&1
 	dbus remove ss_runtime_udp_game_pkts >/dev/null 2>&1
+	if [ "$locked" = "1" ]; then flock -u 6 2>/dev/null || true; exec 6>&-; fi
 	# 紧接着跑一次运行层实测，把 ss_runtime_udp_probe* 一起刷新，界面不必等到下一次 cron。
 	# 探测逻辑只有 cru/udp.sh 一份实现（本函数管"配置层档位"，它管"此刻立起来了没有"），
 	# 不在这里复制一遍，避免两处判据漂移。
@@ -3303,31 +3456,77 @@ disable_ss(){
 	umount_dnsmasq_now
 	restart_dnsmasq
 	kill_cron_job
-	dbus set ss_runtime_udp_state="disabled" >/dev/null 2>&1
-	dbus set ss_runtime_udp_text="插件未启用" >/dev/null 2>&1
-	dbus set ss_runtime_udp_probe="off" >/dev/null 2>&1
-	dbus set ss_runtime_udp_probe_text="插件未启用" >/dev/null 2>&1
-	dbus remove ss_runtime_udp_pkts >/dev/null 2>&1
-	dbus remove ss_runtime_udp_game_pkts >/dev/null 2>&1
+	ss_udp_state_publish_stop "disabled" "插件未启用" "off" "插件未启用" "disabled"
 	dbus set ss_runtime_dns_state="off" >/dev/null 2>&1
 	dbus set ss_runtime_dns_text="插件未启用" >/dev/null 2>&1
 	dbus set ss_runtime_dns_query_state="off" >/dev/null 2>&1
+	dbus remove ss_runtime_dns_query_time >/dev/null 2>&1
+	dbus remove ss_runtime_dns_query_source >/dev/null 2>&1
+	rm -f "${SS_DNS_RECHECK_STAMP:-/tmp/ss_dns_recheck.last}" >/dev/null 2>&1
 	# fastlookup 状态也要复位：上面已经卸载，界面不能继续显示已挂载。
 	dbus set ss_runtime_dns_fastlookup="off" >/dev/null 2>&1
 	ss_stage_elapsed "恢复 DNS 与停止任务"
 	echo_date ------------------------ 【科学上网】已关闭 ----------------------------
 }
 
+is_retired_node_selected(){
+	[ "$ss_basic_type" == "2" ] || is_retired_haproxy_node || is_retired_xray_aggregate_node
+}
+
+# 无副作用前置预检：在停掉现有核心与撤销防火墙前校验新 Xray 候选配置，
+# 坏配置直接中止切换并保持当前在线代理不中断；通过时复用同一 MD5 缓存。
+ss_precheck_candidate_config(){
+	local cand_dir="" cand_raw="" cand_cfg="" socks_port=23456 dns_port=""
+	local ss_basic_server="${SS_CONFIG_SERVER_ORIGINAL:-$ss_basic_server}" rc=0
+	case "$ss_basic_type:$ss_basic_trojan_binary:$SS2022:$ss_basic_v2ray_use_json" in
+		3:*:Y:*|3:*:*:0|3:*:*:1|4:Trojan:*:*|4:Trojan-Go:*:*) ;;
+		*) return 0 ;;
+	esac
+	cand_dir=$(ss_private_dir /tmp/ss-precheck) || return 0
+	cand_raw="$cand_dir/raw.json"
+	cand_cfg="$cand_dir/v2ray.json"
+	if [ "$ss_basic_type" = "3" ] && [ "$SS2022" = "Y" ]; then
+		ss_xray_write_manual shadowsocks "$cand_cfg" 23456 1 "$mangle" "" && ss_xray_test_config "$cand_cfg" || rc=1
+	elif [ "$ss_basic_type" = "3" ] && [ "$ss_basic_v2ray_use_json" = "0" ]; then
+		if [ "$ss_foreign_dns" = "7" ]; then socks_port=""; dns_port="$DNSF_PORT"; fi
+		ss_xray_write_manual "$ss_basic_v2ray_protocol" "$cand_cfg" "$socks_port" 1 "$mangle" "$dns_port" && ss_xray_test_config "$cand_cfg" || rc=1
+	elif [ "$ss_basic_type" = "3" ] && [ "$ss_basic_v2ray_use_json" = "1" ]; then
+		if printf '%s' "$ss_basic_v2ray_json" | base64_decode > "$cand_raw" && ss_xray_assemble_custom "$cand_raw" "$cand_cfg"; then
+			ss_xray_test_config "$cand_cfg" || rc=1
+		else
+			rc=1
+		fi
+	elif [ "$ss_basic_type" = "4" ] && [ "$ss_basic_trojan_binary" = "Trojan" ]; then
+		ss_xray_write_manual trojan "$cand_cfg" 23456 1 "$mangle" "" && ss_xray_test_config "$cand_cfg" || rc=1
+	elif [ "$ss_basic_type" = "4" ] && [ "$ss_basic_trojan_binary" = "Trojan-Go" ]; then
+		ss_xray_write_manual trojan-go "$cand_cfg" 23456 1 "$mangle" "" && ss_xray_test_config "$cand_cfg" || rc=1
+	fi
+	rm -rf "$cand_dir"
+	if [ "$rc" != "0" ]; then
+		echo_date "！！！新配置前置预检未通过，已保留当前运行中的代理与防火墙规则，未执行切换。"
+		return 1
+	fi
+	return 0
+}
+
 apply_ss(){
 	HY2_APPLY_PROFILE=""
 	SS_DNS_SOCKS_READY=0
-	dbus remove ss_runtime_exit_generation >/dev/null 2>&1
-	dbus remove ss_runtime_exit_report >/dev/null 2>&1
 	[ -n "$SS_STAGE_START" ] || ss_stage_begin
 	# now stop first
 	echo_date ======================= 梅林固件 - 【科学上网】 ========================
 	echo_date
 	echo_date ------------------------- 启动【科学上网】 -----------------------------
+	if ! is_retired_node_selected; then
+		if ! ss_precheck_candidate_config; then
+			SS_START_ABORTED=1
+			echo_date ------------------------ 【科学上网】 未切换 ------------------------
+			return 1
+		fi
+	fi
+	dbus remove ss_runtime_exit_generation >/dev/null 2>&1
+	dbus remove ss_runtime_exit_report >/dev/null 2>&1
+	ss_udp_state_mark_rebuilding
 	ss_pre_stop
 	if [ "$(nvram get ss_mode)" != 0 ]; then nvram set ss_mode=0 && nvram commit; fi
 	dbus set dns2socks=0
@@ -3353,14 +3552,12 @@ apply_ss(){
 		restart_dnsmasq
 		kill_cron_job
 		echo_date "！！！已清理插件规则并恢复DNS配置，本次未启用代理。"
-		dbus set ss_runtime_udp_state="disabled" >/dev/null 2>&1
-		dbus set ss_runtime_udp_text="插件未启动：$retired_node_reason" >/dev/null 2>&1
-		dbus set ss_runtime_udp_probe="fail" >/dev/null 2>&1
-		dbus set ss_runtime_udp_probe_text="插件未启动：$retired_node_reason，请改选普通节点" >/dev/null 2>&1
-		dbus remove ss_runtime_udp_pkts >/dev/null 2>&1
-		dbus remove ss_runtime_udp_game_pkts >/dev/null 2>&1
+		ss_udp_state_publish_stop "disabled" "插件未启动：$retired_node_reason" "fail" "插件未启动：$retired_node_reason，请改选普通节点" "retired"
 		dbus set ss_runtime_dns_state="off" >/dev/null 2>&1
 		dbus set ss_runtime_dns_text="插件未启动：$retired_node_reason" >/dev/null 2>&1
+		dbus set ss_runtime_dns_query_state="off" >/dev/null 2>&1
+		dbus remove ss_runtime_dns_query_time >/dev/null 2>&1
+		dbus remove ss_runtime_dns_query_source >/dev/null 2>&1
 		SS_START_ABORTED=1
 		echo_date ------------------------ 【科学上网】 未启动 ------------------------
 		return 1
@@ -3427,6 +3624,9 @@ apply_ss(){
 	#===load nat end===
 	dbus set "ss_runtime_config_revision=$SS_CONFIG_REVISION" >/dev/null 2>&1
 	dbus remove ss_runtime_dns_query_state >/dev/null 2>&1
+	dbus remove ss_runtime_dns_query_time >/dev/null 2>&1
+	dbus remove ss_runtime_dns_query_source >/dev/null 2>&1
+	rm -f "${SS_DNS_RECHECK_STAMP:-/tmp/ss_dns_recheck.last}" >/dev/null 2>&1
 	auto_start
 	write_cron_job
 	set_ss_reboot_job

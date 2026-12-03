@@ -4,6 +4,7 @@
 # by sadog (sadoneli@gmail.com) from koolshare.cn
 
 . "$(dirname "$0")/ss_compat.sh"
+[ -r "$(dirname "$0")/ss_dns.sh" ] && . "$(dirname "$0")/ss_dns.sh"
 
 get_mode_name() {
 	case "$1" in
@@ -136,18 +137,18 @@ echo_version(){
 	echo ① 程序版本（插件版本：$SOFVERSION）：
 	echo -----------------------------------------------------------
 	echo "程序			版本		备注"
-	echo "ss-redir		3.3.6		Source ARM/uClibc 构建"
-	echo "ss-tunnel		3.3.6		Source ARM/uClibc 构建"
-	echo "ss-local		3.3.6		Source ARM/uClibc 构建"
-	echo "v2ray-plugin		4.45.0		2022年4月30日编译"
-	echo "ssrr-redir		3.5.3 		2018年11月25日编译"
-	echo "ssrr-tunnel		3.5.3 		2018年11月25日编译"
-	echo "ssrr-local		3.5.3 		2018年11月25日编译"
-	echo "dns2socks		V2.0"
-	echo "cdns			1.0 		2017年12月09日编译"
-	echo "chinadns1		1.3.2 		2017年12月09日编译"
-	echo "chinadns2		2.0.0 		2017年12月09日编译"
-	echo "ChinaDNS-NG		1.0-beta.25 	2019年08月31日编译"
+	[ -x /koolshare/bin/ss-redir ] && echo "ss-redir		3.3.6		Source ARM/uClibc 构建"
+	[ -x /koolshare/bin/ss-tunnel ] && echo "ss-tunnel		3.3.6		Source ARM/uClibc 构建"
+	[ -x /koolshare/bin/ss-local ] && echo "ss-local		3.3.6		Source ARM/uClibc 构建"
+	[ -x /koolshare/bin/obfs-local ] && echo "obfs-local		已安装		simple-obfs 传输插件"
+	[ -x /koolshare/bin/rss-redir ] && echo "ssrr-redir		3.5.3 		2018年11月25日编译"
+	[ -x /koolshare/bin/rss-local ] && echo "ssrr-local		3.5.3 		2018年11月25日编译"
+	[ -x /koolshare/bin/dns2socks ] && echo "dns2socks		V2.0"
+	[ -x /koolshare/bin/cdns ] && echo "cdns			1.0 		2017年12月09日编译"
+	[ -x /koolshare/bin/chinadns1 ] && echo "chinadns1		1.3.2 		2017年12月09日编译"
+	[ -x /koolshare/bin/chinadns ] && echo "chinadns2		2.0.0 		2017年12月09日编译"
+	[ -x /koolshare/bin/chinadns-ng ] && echo "ChinaDNS-NG		1.0-beta.25 	2019年08月31日编译"
+	[ -x /koolshare/bin/trojan-go ] && echo "trojan-go		已安装"
 	echo "xray			$ss_basic_xray_version	"
 	echo "naive		$ss_basic_naive_version	"
 	echo "hysteria		$ss_basic_hysteria_version	"
@@ -194,6 +195,7 @@ check_status(){
 	CHINADNSNG=`pidof chinadns-ng`
 	V2RAY=`pidof v2ray`
 	XRAY=`pidof xray`
+	TROJANGO=`pidof trojan-go`
 	NAIVE=`pidof naive`
 	HYSTERIA=`pidof hysteria`
 	ANYTLS=`pidof anytls`
@@ -216,8 +218,12 @@ check_status(){
 		echo -----------------------------------------------------------
 		echo "程序		状态	PID"
 		[ -n "$SS_REDIR" ] && echo "ss-redir	工作中	pid：$SS_REDIR" || echo "ss-redir	未运行"
-		[ -n "$V2RAY_PLUGIN" ] && echo "v2ray-plugin	工作中	pid：$V2RAY_PLUGIN" || echo "v2ray-plugin	未运行"
-		[ -n "$OBFS_PLUGIN" ] && echo "simple-obfs	工作中	pid：$OBFS_PLUGIN" || echo "simple-obfs	未运行"
+		if [ -n "$V2RAY_PLUGIN" ] || [ -x /koolshare/bin/v2ray-plugin ]; then
+			[ -n "$V2RAY_PLUGIN" ] && echo "v2ray-plugin	工作中	pid：$V2RAY_PLUGIN" || echo "v2ray-plugin	未运行"
+		fi
+		if [ -n "$OBFS_PLUGIN" ] || [ -x /koolshare/bin/obfs-local ]; then
+			[ -n "$OBFS_PLUGIN" ] && echo "simple-obfs	工作中	pid：$OBFS_PLUGIN" || echo "simple-obfs	未运行"
+		fi
 	elif [ "$ss_basic_type" == "1" ];then
 		echo_version
 		echo
@@ -236,27 +242,37 @@ check_status(){
 	elif [ "$ss_basic_type" == "3" ];then
 		echo_version
 		echo
-		echo ② 检测当前相关进程工作状态：（你正在使用V2Ray,选择的模式是$(get_mode_name $ss_basic_mode),国外DNS解析方案是：$(get_dns_name $ss_foreign_dns)）
+		echo ② 检测当前相关进程工作状态：（你正在使用Xray,选择的模式是$(get_mode_name $ss_basic_mode),国外DNS解析方案是：$(get_dns_name $ss_foreign_dns)）
 		echo -----------------------------------------------------------
 		echo "程序		状态	PID"
-		[ -n "$V2RAY" ] && echo "v2ray		工作中	pid：$V2RAY" || echo "v2ray	未运行"
+		if [ -n "$V2RAY" ] || [ -x /koolshare/bin/v2ray ]; then
+			[ -n "$V2RAY" ] && echo "v2ray		工作中	pid：$V2RAY" || echo "v2ray	未运行"
+		fi
 		[ -n "$XRAY" ] && echo "xray		工作中	pid：$XRAY" || echo "xray	未运行"
 	elif [ "$ss_basic_type" == "4" ];then
 		echo_version
 		echo
-		echo ② 检测当前相关进程工作状态：（你正在使用Trojan,选择的模式是$(get_mode_name $ss_basic_mode),国外DNS解析方案是：$(get_dns_name $ss_foreign_dns)）
+		echo ② 检测当前相关进程工作状态：（你正在使用${ss_basic_trojan_binary:-Trojan},选择的模式是$(get_mode_name $ss_basic_mode),国外DNS解析方案是：$(get_dns_name $ss_foreign_dns)）
 		echo -----------------------------------------------------------
 		echo "程序		状态	PID"
-		[ -n "$XRAY" ] && echo "xray		工作中	pid：$XRAY" || echo "xray	未运行"	
-		[ -n "$HYSTERIA" ] && echo "Hysteria2		工作中	pid：$HYSTERIA" || echo "Hysteria2	未运行"	
-		[ -n "$ANYTLS" ] && echo "AnyTLS		工作中	pid：$ANYTLS" || echo "AnyTLS	未运行"
+		case "$ss_basic_trojan_binary" in
+			Hysteria2)
+				[ -n "$HYSTERIA" ] && echo "Hysteria2		工作中	pid：$HYSTERIA" || echo "Hysteria2	未运行"
+				;;
+			AnyTLS)
+				[ -n "$ANYTLS" ] && echo "AnyTLS		工作中	pid：$ANYTLS" || echo "AnyTLS	未运行"
+				;;
+			*)
+				[ -n "$XRAY" ] && echo "xray		工作中	pid：$XRAY" || echo "xray	未运行"
+				;;
+		esac
 	elif [ "$ss_basic_type" == "5" ];then
 		echo_version
 		echo
 		echo ② 检测当前相关进程工作状态：（你正在使用NaiveProxy,选择的模式是$(get_mode_name $ss_basic_mode),国外DNS解析方案是：$(get_dns_name $ss_foreign_dns)）
 		echo -----------------------------------------------------------
 		echo "程序		状态	PID"
-		[ -n "$NAIVE" ] && echo "naiveproxy		工作中	pid：$NAIVE" || echo "naiveproxy	未运行"		
+		[ -n "$NAIVE" ] && echo "naiveproxy		工作中	pid：$NAIVE" || echo "naiveproxy	未运行"
 	fi
 
 	case "$ss_basic_type" in
@@ -351,10 +367,14 @@ check_status(){
 	fi
 	# DNS劫持链路：当前只保留默认 UDP/53 模式。
 	echo ------------------------------------------------------ DNS劫持档位与链路 -------------------------------------------------------
+	if command -v ss_dns_recheck_runtime >/dev/null 2>&1 && command -v nslookup >/dev/null 2>&1; then
+		ss_dns_recheck_runtime 0 >/dev/null 2>&1 || true
+	fi
 	echo "ss_basic_dns_hijack = [$ss_basic_dns_hijack]  (0=关闭 / 1=默认仅UDP53)  <- 用户请求值"
 	echo "ss_runtime_dns_state = [$(dbus get ss_runtime_dns_state)]  <- 实际生效值"
 	echo "ss_runtime_dns_text  = [$(dbus get ss_runtime_dns_text)]"
 	echo "ss_runtime_dns_query_state = [$(dbus get ss_runtime_dns_query_state)]  (ready=探测成功 / degraded=上游暂不可达)"
+	echo "ss_runtime_dns_query_meta  = [source=$(dbus get ss_runtime_dns_query_source) time=$(dbus get ss_runtime_dns_query_time)]"
 	echo "ss_runtime_config_revision = [$(dbus get ss_runtime_config_revision)]"
 	DNS53_LISTEN=$(awk 'FNR>1 {n=split($2,a,":"); if(toupper(a[n])=="0035") {print "yes"; exit}}' /proc/net/udp /proc/net/udp6 2>/dev/null)
 	echo "  dnsmasq 存活情况：pid=[$(pidof dnsmasq)]  UDP/53监听=[${DNS53_LISTEN:-no}]（/proc内核记录）"
@@ -478,6 +498,7 @@ check_status(){
 		ctf_loaded="yes"
 	fi
 	echo "  Broadcom CTF/FA：ctf_disable=[${ctf_dis:-未设}] ctf_disable_force=[${ctf_force:-未设}] 内核模块已加载=[$ctf_loaded]"
+	echo "    说明：模块已加载仅表示内核存在 ctf/fa，不代表已证实特定流量被加速绕过。"
 	if [ -n "$XRAY" ]; then
 		local xpid xrss="" xsize="" xthr="" xenv=""
 		xpid=$(printf '%s\n' "$XRAY" | awk '{print $1}')
@@ -487,17 +508,45 @@ check_status(){
 			xthr=$(awk '/^Threads:/ {print $2; exit}' "/proc/$xpid/status" 2>/dev/null)
 		fi
 		if command -v tr >/dev/null 2>&1 && [ -r "/proc/$xpid/environ" ]; then
-			xenv=$(tr '\0' '\n' < "/proc/$xpid/environ" 2>/dev/null | grep -E '^(GOMEMLIMIT|GOGC)=' | tr '\n' ' ')
+			xenv=$(tr '\000' '\n' < "/proc/$xpid/environ" 2>/dev/null | grep -E '^(GOMEMLIMIT|GOGC)=' | tr '\n' ' ')
 		fi
 		echo "  Xray 进程资源（pid=$xpid）：VmRSS=[${xrss:-未知}] VmSize=[${xsize:-未知}] Threads=[${xthr:-未知}] ${xenv}"
 	fi
+	local xjq="" xcfg="${SS_V2RAY_CONFIG_FILE:-/koolshare/ss/v2ray.json}" xlog="error" xsummary=""
+	if [ -x /koolshare/bin/jq ]; then
+		xjq="/koolshare/bin/jq"
+	elif command -v jq >/dev/null 2>&1; then
+		xjq="jq"
+	fi
+	if [ -r "$xcfg" ] && [ -n "$xjq" ]; then
+		xlog=$("$xjq" -r '.log.loglevel // "error"' "$xcfg" 2>/dev/null)
+		[ -n "$xlog" ] || xlog="error"
+		xsummary=$("$xjq" -r '
+			(.outbounds // [] | map(select((.tag // "") != "fragment")) | .[0] // {}) as $o
+			| (.inbounds // [] | map(select(.port == 3333)) | .[0] // {}) as $in
+			| "protocol=[" + ($o.protocol // "unknown") + "] "
+			  + "network=[" + ($o.streamSettings.network // "tcp") + "] "
+			  + (if ($o.streamSettings.tcpSettings.header.type // "") != "" then "tcpHeader=[" + $o.streamSettings.tcpSettings.header.type + "] " else "" end)
+			  + "security=[" + ($o.streamSettings.security // "none") + "] "
+			  + "flow=[" + ($o.settings.vnext[0].users[0].flow // "none") + "] "
+			  + "mux=[" + (if $o.mux.enabled == true then "on" else "off" end) + "] "
+			  + "sniffing=[" + (if $in.sniffing.enabled == true then "on" else "off" end) + "] "
+			  + "loglevel=[" + (.log.loglevel // "error") + "]"
+		' "$xcfg" 2>/dev/null)
+		[ -n "$xsummary" ] && echo "  Xray 有效出站摘要（脱敏）：$xsummary"
+	elif [ "$ss_basic_type" = "3" ] || [ "$ss2022_active" = "1" ] || { [ "$ss_basic_type" = "4" ] && { [ "$ss_basic_trojan_binary" = "Trojan" ] || [ "$ss_basic_trojan_binary" = "Trojan-Go" ]; }; }; then
+		echo "  Xray 有效出站摘要（脱敏）：配置文件不存在或 jq 不可用"
+	fi
 	echo "  Xray 流量嗅探开关：ss_basic_xray_sniffing=[${ss_basic_xray_sniffing:-0}]"
-	if [ -s /tmp/v2ray_log.log ]; then
+	if [ ! -e /tmp/v2ray_log.log ]; then
+		echo "  Xray 错误日志（/tmp/v2ray_log.log）：日志文件不存在"
+	elif [ -s /tmp/v2ray_log.log ]; then
 		echo "  Xray 最近错误日志（/tmp/v2ray_log.log 尾 20 行）："
 		awk '{ buf[NR % 20] = $0; n = NR } END { start = (n > 20 ? n - 20 + 1 : 1); for (i = start; i <= n; i++) print "    " buf[i % 20] }' /tmp/v2ray_log.log 2>/dev/null
 	else
-		echo "  Xray 错误日志（/tmp/v2ray_log.log）：无错误输出"
+		echo "  Xray 错误日志（/tmp/v2ray_log.log）：文件为空（无 ${xlog} 级日志输出）"
 	fi
+	echo "    说明：当前 loglevel=[${xlog}] 仅记录该级别及以上日志；普通 xtls-rprx-vision 拒绝 UDP/443 属于 Info 级，默认不会写入此文件。"
 	echo -----------------------------------------------------------------------------------------------------------------------------------
 	echo
 }

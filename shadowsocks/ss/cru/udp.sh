@@ -32,15 +32,48 @@ if [ "$MIN_INTERVAL" -gt 0 ] && [ -r "$STAMP_FILE" ]; then
 	[ "$LAST_RUN" -gt 0 ] && [ "$NOW_PRE" -ge "$LAST_RUN" ] && [ $((NOW_PRE - LAST_RUN)) -lt "$MIN_INTERVAL" ] && exit 0
 fi
 
-STATE=$(dbus get ss_runtime_udp_state 2>/dev/null)
-STATE_TEXT=$(dbus get ss_runtime_udp_text 2>/dev/null)
-ENABLE=$(dbus get ss_basic_enable 2>/dev/null)
+STATE_LOCK_FILE="${SS_UDP_STATE_LOCK:-/var/lock/koolss_udp_state.lock}"
+if ! ( : >> "$STATE_LOCK_FILE" ) 2>/dev/null; then
+	STATE_LOCK_FILE="/tmp/koolss_udp_state.lock"
+fi
+if command -v flock >/dev/null 2>&1 && ( : >> "$STATE_LOCK_FILE" ) 2>/dev/null; then
+	exec 6>> "$STATE_LOCK_FILE"
+	flock -x 6 2>/dev/null || true
+	STATE=$(dbus get ss_runtime_udp_state 2>/dev/null)
+	STATE_TEXT=$(dbus get ss_runtime_udp_text 2>/dev/null)
+	ENABLE=$(dbus get ss_basic_enable 2>/dev/null)
+	TOKEN=$(dbus get ss_runtime_udp_token 2>/dev/null)
+	flock -u 6 2>/dev/null || true
+	exec 6>&-
+else
+	STATE=$(dbus get ss_runtime_udp_state 2>/dev/null)
+	STATE_TEXT=$(dbus get ss_runtime_udp_text 2>/dev/null)
+	ENABLE=$(dbus get ss_basic_enable 2>/dev/null)
+	TOKEN=$(dbus get ss_runtime_udp_token 2>/dev/null)
+fi
+case "$TOKEN" in
+	rebuilding-*) exit 0 ;;
+esac
 PROBE=off
 PTEXT=""
 UDP_PKTS=""
 GAME_PKTS=""
+NEW_TP_PREV=""
+NEW_TP_PREV_T=""
+NEW_GAME_PREV=""
+NEW_GAME_PREV_T=""
 write_out(){
-	local stamp_now
+	local stamp_now cur_enable cur_state cur_token locked=0 dns_script compat_script
+	if command -v flock >/dev/null 2>&1 && ( : >> "$STATE_LOCK_FILE" ) 2>/dev/null; then
+		exec 6>> "$STATE_LOCK_FILE"
+		flock -x 6 2>/dev/null && locked=1
+	fi
+	cur_enable=$(dbus get ss_basic_enable 2>/dev/null)
+	cur_state=$(dbus get ss_runtime_udp_state 2>/dev/null)
+	cur_token=$(dbus get ss_runtime_udp_token 2>/dev/null)
+	if [ "$cur_enable" != "$ENABLE" ] || [ "$cur_state" != "$STATE" ] || [ "$cur_token" != "$TOKEN" ]; then
+		if [ "$locked" = "1" ]; then flock -u 6 2>/dev/null || true; exec 6>&-; fi; exit 0
+	fi
 	stamp_now=$(date +%s 2>/dev/null)
 	case "$stamp_now" in ''|*[!0-9]*) ;; *) printf '%s\n' "$stamp_now" > "$STAMP_FILE" 2>/dev/null ;; esac
 	dbus set ss_runtime_udp_probe="$PROBE" >/dev/null 2>&1
@@ -55,6 +88,25 @@ write_out(){
 		dbus set ss_runtime_udp_game_pkts="$GAME_PKTS" >/dev/null 2>&1
 	else
 		dbus remove ss_runtime_udp_game_pkts >/dev/null 2>&1
+	fi
+	if [ -n "$NEW_TP_PREV" ]; then
+		dbus set ss_runtime_udp_probe_tproxy_prev="$NEW_TP_PREV" >/dev/null 2>&1
+		dbus set ss_runtime_udp_probe_tproxy_prev_t="$NEW_TP_PREV_T" >/dev/null 2>&1
+	fi
+	if [ -n "$NEW_GAME_PREV" ]; then
+		dbus set ss_runtime_udp_probe_game_prev="$NEW_GAME_PREV" >/dev/null 2>&1
+		dbus set ss_runtime_udp_probe_game_prev_t="$NEW_GAME_PREV_T" >/dev/null 2>&1
+	fi
+	if [ "$locked" = "1" ]; then flock -u 6 2>/dev/null || true; exec 6>&-; fi
+	# If startup DNS verification left a transient degraded state, run a rate-limited guarded recheck.
+	dns_script="${SS_DNS_SCRIPT:-/koolshare/scripts/ss_dns.sh}"
+	compat_script="${SS_COMPAT_SCRIPT:-/koolshare/scripts/ss_compat.sh}"
+	if [ "$ENABLE" = "1" ] && [ -r "$dns_script" ] && command -v nslookup >/dev/null 2>&1; then
+		if [ "$(dbus get ss_runtime_dns_query_state 2>/dev/null)" = "degraded" ]; then
+			command -v ss_private_dir >/dev/null 2>&1 || { [ -r "$compat_script" ] && . "$compat_script"; }
+			. "$dns_script"
+			ss_dns_recheck_runtime 60 >/dev/null 2>&1 || true
+		fi
 	fi
 	exit 0
 }
@@ -130,6 +182,12 @@ clean_uint(){
 		*) printf '%s' "$1" ;;
 	esac
 }
+valid_uint(){
+	case "$1" in
+		''|*[!0-9]*) return 1 ;;
+		*) return 0 ;;
+	esac
+}
 sum_pkts(){
 	awk 'function num(v) {
 		if (v ~ /[Kk]$/) return substr(v,1,length(v)-1)*1000
@@ -138,16 +196,39 @@ sum_pkts(){
 		return v+0
 	} {s+=num($1)} END {printf "%.0f",s+0}'
 }
-TP_PKTS=$(
+read_tproxy_pkts(){
+	local chain out part nums=""
 	for chain in SHADOWSOCKS_GFW SHADOWSOCKS_CHN SHADOWSOCKS_GAM SHADOWSOCKS_GLO SHADOWSOCKS_HOM; do
-		iptables -t mangle -nvxL "$chain" 2>/dev/null | awk '$3=="TPROXY" {print $1}'
-	done | sum_pkts
-)
-TP_PKTS=$(clean_uint "$TP_PKTS")
-UDP_PKTS="$TP_PKTS"
+		out=$(iptables -t mangle -nvxL "$chain" 2>/dev/null) || return 1
+		part=$(printf '%s\n' "$out" | awk '$3=="TPROXY" {print $1}')
+		if [ -n "$part" ]; then
+			nums="${nums}${part}
+"
+		fi
+	done
+	printf '%s' "$nums" | sum_pkts
+}
+read_game_pkts(){
+	local out
+	out=$(iptables -t mangle -nvxL PREROUTING 2>/dev/null) || return 1
+	printf '%s\n' "$out" | awk '$3=="SHADOWSOCKS" && /multiport/ {print $1}' | sum_pkts
+}
+read_fwd_tail_pkts(){
+	local chain out part nums=""
+	for chain in SHADOWSOCKS_FWD_GFW SHADOWSOCKS_FWD_CHN SHADOWSOCKS_FWD_GAM SHADOWSOCKS_FWD_GLO SHADOWSOCKS_FWD_HOM; do
+		out=$(iptables -t filter -nvxL "$chain" 2>/dev/null) || return 1
+		part=$(printf '%s\n' "$out" | awk '$3=="RETURN" && $4=="udp" && $6=="*" && $7=="*" && $8=="0.0.0.0/0" && $9=="0.0.0.0/0" && NF==9 {print $1}')
+		if [ -n "$part" ]; then
+			nums="${nums}${part}
+"
+		fi
+	done
+	printf '%s' "$nums" | sum_pkts
+}
 NOW_T=$(date +%s 2>/dev/null)
 case "$NOW_T" in ''|*[!0-9]*) NOW_T=0 ;; esac
 # 规则重建时 ssconfig 清空基线；这里还处理计数器回绕及损坏的历史值。
+# 基线写入延迟到 write_out 短锁内提交，防止过期探针覆盖新代际基线。
 measure_delta(){
 	local key="$1" current prev previous_time
 	current=$(clean_uint "$2")
@@ -161,36 +242,49 @@ measure_delta(){
 	DELTA=$(awk -v now="$current" -v old="$prev" 'BEGIN { n = now + 0; o = old + 0; if (n >= o) d = n - o; else d = n; printf "%.0f", d }' </dev/null)
 	DELTA=$(clean_uint "$DELTA")
 	if [ "$ELAPSED" -ge 60 ] || [ "$previous_time" = "$NOW_T" ] || awk -v now="$current" -v old="$prev" 'BEGIN { n = now + 0; o = old + 0; if (n < o) exit 0; exit 1 }' </dev/null; then
-		dbus set "ss_runtime_udp_probe_${key}_prev=$current" >/dev/null 2>&1
-		dbus set "ss_runtime_udp_probe_${key}_prev_t=$NOW_T" >/dev/null 2>&1
+		if [ "$key" = "tproxy" ]; then
+			NEW_TP_PREV="$current"
+			NEW_TP_PREV_T="$NOW_T"
+		elif [ "$key" = "game" ]; then
+			NEW_GAME_PREV="$current"
+			NEW_GAME_PREV_T="$NOW_T"
+		fi
 	fi
 }
-measure_delta tproxy "$TP_PKTS"
 PROBE=ok
-PTEXT="UDP链路就绪；插件TPROXY累计命中${TP_PKTS}包"
-if awk -v d="$DELTA" 'BEGIN { if ((d + 0) > 0) exit 0; exit 1 }' </dev/null; then
-	PROBE=flow
-	PTEXT="$PTEXT，最近${ELAPSED}秒新增${DELTA}包"
+if TP_PKTS=$(read_tproxy_pkts) && valid_uint "$TP_PKTS"; then
+	UDP_PKTS="$TP_PKTS"
+	measure_delta tproxy "$TP_PKTS"
+	PTEXT="UDP链路就绪；插件TPROXY累计命中${TP_PKTS}包"
+	if awk -v d="$DELTA" 'BEGIN { if ((d + 0) > 0) exit 0; exit 1 }' </dev/null; then
+		PROBE=flow
+		PTEXT="$PTEXT，最近${ELAPSED}秒新增${DELTA}包"
+	else
+		PTEXT="$PTEXT，本次采样尚无新增命中"
+	fi
 else
-	PTEXT="$PTEXT，本次采样尚无新增命中"
+	UDP_PKTS="unknown"
+	PTEXT="UDP链路就绪；插件TPROXY计数本次读取失败（保留上次基线，未计入增量）"
 fi
 if [ "$STATE" = "quic_game" ]; then
-	GAME_PKTS=$(iptables -t mangle -nvxL PREROUTING 2>/dev/null | awk '$3=="SHADOWSOCKS" && /multiport/ {print $1}' | sum_pkts)
-	GAME_PKTS=$(clean_uint "$GAME_PKTS")
-	measure_delta game "$GAME_PKTS"
-	PTEXT="$PTEXT；Game端口入口累计${GAME_PKTS}包（按ACL/黑白名单分流，入口命中不代表游戏已代理）"
-	# 只有整次应用后仍未命中Game端口且代理目标范围内存在未接管UDP时才提示检查；
-	# 无法确认这些包属于游戏，不能把端口错误或只出不回当成确定结论。
-	# 父链未匹配 ACL 的流量及模式链中的地区直连 RETURN 都不能计入。
-	FWD_TAIL=$(
-		for chain in SHADOWSOCKS_FWD_GFW SHADOWSOCKS_FWD_CHN SHADOWSOCKS_FWD_GAM SHADOWSOCKS_FWD_GLO SHADOWSOCKS_FWD_HOM; do
-			iptables -t filter -nvxL "$chain" 2>/dev/null | awk '$3=="RETURN" && $4=="udp" && $6=="*" && $7=="*" && $8=="0.0.0.0/0" && $9=="0.0.0.0/0" && NF==9 {print $1}'
-		done | sum_pkts
-	)
-	FWD_TAIL=$(clean_uint "$FWD_TAIL")
-	if [ "$GAME_PKTS" = "0" ] && awk -v n="$FWD_TAIL" 'BEGIN { if ((n + 0) > 200) exit 0; exit 1 }' </dev/null; then
-		PROBE=warn
-		PTEXT="$PTEXT；Game端口尚未命中，代理目标范围内未接管UDP累计${FWD_TAIL}包。若游戏正在运行，请核对真实目的端口；这些流量也可能来自其它应用。"
+	if GAME_PKTS_VAL=$(read_game_pkts) && valid_uint "$GAME_PKTS_VAL"; then
+		GAME_PKTS="$GAME_PKTS_VAL"
+		measure_delta game "$GAME_PKTS"
+		PTEXT="$PTEXT；Game端口入口累计${GAME_PKTS}包（按ACL/黑白名单分流，入口命中不代表游戏已代理）"
+		# 只有整次应用后仍未命中Game端口且代理目标范围内存在未接管UDP时才提示检查；
+		# 无法确认这些包属于游戏，不能把端口错误或只出不回当成确定结论。
+		# 父链未匹配 ACL 的流量及模式链中的地区直连 RETURN 都不能计入。
+		if FWD_TAIL=$(read_fwd_tail_pkts) && valid_uint "$FWD_TAIL"; then
+			if [ "$GAME_PKTS" = "0" ] && awk -v n="$FWD_TAIL" 'BEGIN { if ((n + 0) > 200) exit 0; exit 1 }' </dev/null; then
+				PROBE=warn
+				PTEXT="$PTEXT；Game端口尚未命中，代理目标范围内未接管UDP累计${FWD_TAIL}包。若游戏正在运行，请核对真实目的端口；这些流量也可能来自其它应用。"
+			fi
+		else
+			PTEXT="$PTEXT；未接管UDP计数本次读取失败，跳过Game未命中告警"
+		fi
+	else
+		GAME_PKTS="unknown"
+		PTEXT="$PTEXT；Game端口入口计数本次读取失败（保留上次基线，跳过未命中告警）"
 	fi
 fi
 PTEXT="$PTEXT。此检查不验证远端UDP应答。"

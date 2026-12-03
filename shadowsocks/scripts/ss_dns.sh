@@ -103,15 +103,49 @@ ss_dns_valid_ipv4(){
 
 # At most two seconds per stage (primary, independent fallback, system resolver).
 # Empty/invalid answers are failures even when nslookup exits successfully.
-ss_dns_bootstrap_ipv4(){
-	local host="$1" resolver="$2" answer folder query guard status
-	if ss_dns_valid_ipv4 "$host"; then printf '%s\n' "$host"; return 0; fi
+# Populates caller-scoped SS_BOOTSTRAP_IP (first IPv4), SS_BOOTSTRAP_IPS (all valid IPv4s),
+# and SS_BOOTSTRAP_RESOLVER (the validated IPv4 resolver that actually succeeded, or empty
+# when the host was already an IPv4 or only system resolveip succeeded).
+ss_dns_bootstrap_ipv4_resolve(){
+	local host="$1" resolver="$2" answer line ips="" first="" folder query guard status
+	SS_BOOTSTRAP_IP=""
+	SS_BOOTSTRAP_IPS=""
+	SS_BOOTSTRAP_RESOLVER=""
+	if ss_dns_valid_ipv4 "$host"; then
+		SS_BOOTSTRAP_IP="$host"
+		SS_BOOTSTRAP_IPS="$host"
+		return 0
+	fi
 	host=$(printf '%s\n' "$host" | ss_dns_normalize_domains)
 	[ -n "$host" ] || return 1
 	ss_dns_valid_ipv4 "$resolver" || resolver=114.114.114.114
-	answer=$(ss_dns_query_ipv4 "$host" "$resolver" 2) && { printf '%s\n' "$answer" | sed -n '1p'; return 0; }
-	if [ "$resolver" != 223.5.5.5 ]; then
-		answer=$(ss_dns_query_ipv4 "$host" 223.5.5.5 2) && { printf '%s\n' "$answer" | sed -n '1p'; return 0; }
+	if answer=$(ss_dns_query_ipv4 "$host" "$resolver" 2); then
+		for line in $answer; do
+			if ss_dns_valid_ipv4 "$line"; then
+				[ -n "$first" ] || first="$line"
+				case " $ips " in *" $line "*) ;; *) ips="${ips:+$ips }$line" ;; esac
+			fi
+		done
+		if [ -n "$first" ]; then
+			SS_BOOTSTRAP_IP="$first"
+			SS_BOOTSTRAP_IPS="$ips"
+			SS_BOOTSTRAP_RESOLVER="$resolver"
+			return 0
+		fi
+	fi
+	if [ "$resolver" != 223.5.5.5 ] && answer=$(ss_dns_query_ipv4 "$host" 223.5.5.5 2); then
+		for line in $answer; do
+			if ss_dns_valid_ipv4 "$line"; then
+				[ -n "$first" ] || first="$line"
+				case " $ips " in *" $line "*) ;; *) ips="${ips:+$ips }$line" ;; esac
+			fi
+		done
+		if [ -n "$first" ]; then
+			SS_BOOTSTRAP_IP="$first"
+			SS_BOOTSTRAP_IPS="$ips"
+			SS_BOOTSTRAP_RESOLVER="223.5.5.5"
+			return 0
+		fi
 	fi
 	folder=$(ss_private_dir /tmp/ss-bootstrap) || return 1
 	resolveip -4 -t 2 "$host" >"$folder/answer" 2>/dev/null & query=$!
@@ -119,46 +153,119 @@ ss_dns_bootstrap_ipv4(){
 	status=1; wait "$query" 2>/dev/null && status=0
 	kill "$guard" 2>/dev/null; wait "$guard" 2>/dev/null
 	if [ "$status" = 0 ]; then
-		status=1
 		while IFS= read -r answer || [ -n "$answer" ]; do
-			if ss_dns_valid_ipv4 "$answer"; then printf '%s\n' "$answer"; status=0; break; fi
+			if ss_dns_valid_ipv4 "$answer"; then
+				[ -n "$first" ] || first="$answer"
+				case " $ips " in *" $answer "*) ;; *) ips="${ips:+$ips }$answer" ;; esac
+			fi
 		done <"$folder/answer"
 	fi
 	rm -rf "$folder"
-	return "$status"
+	if [ -n "$first" ]; then
+		SS_BOOTSTRAP_IP="$first"
+		SS_BOOTSTRAP_IPS="$ips"
+		SS_BOOTSTRAP_RESOLVER=""
+		return 0
+	fi
+	return 1
+}
+
+ss_dns_bootstrap_ipv4(){
+	local SS_BOOTSTRAP_IP="" SS_BOOTSTRAP_IPS="" SS_BOOTSTRAP_RESOLVER=""
+	ss_dns_bootstrap_ipv4_resolve "$1" "$2" || return 1
+	printf '%s\n' "$SS_BOOTSTRAP_IP"
+}
+
+# Persist normalized node resolver pinning (only when an explicit IPv4 resolver succeeded)
+# and record the resolved IPv4 in /tmp/ss_host.conf without symlinking it into dnsmasq.d.
+ss_dns_apply_node_record(){
+	local original="$1" server_ip="$2" effective_resolver="$3"
+	local server_conf="${4:-/jffs/configs/dnsmasq.d/ss_server.conf}"
+	local host_conf="${5:-/tmp/ss_host.conf}"
+	local normalized
+	normalized=$(printf '%s\n' "$original" | ss_dns_normalize_domains)
+	[ -n "$normalized" ] || return 0
+	if ss_dns_valid_ipv4 "$effective_resolver"; then
+		printf 'server=/%s/%s#53\n' "$normalized" "$effective_resolver" > "$server_conf"
+	else
+		rm -f "$server_conf"
+	fi
+	printf 'address=/%s/%s\n' "$normalized" "$server_ip" > "$host_conf"
+}
+
+ss_dns_local_53_ready(){
+	awk 'FNR>1 {n=split($2,a,":"); if(toupper(a[n])=="0035") {found=1; exit}} END {exit !found}' /proc/net/udp /proc/net/udp6 2>/dev/null
+}
+
+ss_dns_runtime_guard(){
+	local revision="$1" generation="$2"
+	[ -n "$revision$generation" ] || return 0
+	[ "$(dbus get ss_basic_enable 2>/dev/null)" = "1" ] || return 1
+	[ -z "$revision" ] || [ "$(dbus get ss_runtime_config_revision 2>/dev/null)" = "$revision" ] || return 1
+	[ -z "$generation" ] || [ "$(dbus get ss_runtime_exit_generation 2>/dev/null)" = "$generation" ] || return 1
+	return 0
 }
 
 # Called after dnsmasq and routing are applied. A remote failure is degraded,
 # unlike a missing local DNS process/listener, which aborts startup.
 # Optional revision/generation prevent an async background check from overwriting a newer apply.
 ss_dns_verify_runtime(){
-	local revision="${1:-}" generation="${2:-}" attempt=0
-	while [ "$attempt" -lt 2 ]; do
-		if [ -n "$revision$generation" ]; then
-			[ "$(dbus get ss_basic_enable 2>/dev/null)" = "1" ] || return 0
-			[ -z "$revision" ] || [ "$(dbus get ss_runtime_config_revision 2>/dev/null)" = "$revision" ] || return 0
-			[ -z "$generation" ] || [ "$(dbus get ss_runtime_exit_generation 2>/dev/null)" = "$generation" ] || return 0
-		fi
-		if ss_dns_query_ipv4 www.google.com 127.0.0.1 5 >/dev/null; then
-			if [ -n "$revision$generation" ]; then
-				[ "$(dbus get ss_basic_enable 2>/dev/null)" = "1" ] || return 0
-				[ -z "$revision" ] || [ "$(dbus get ss_runtime_config_revision 2>/dev/null)" = "$revision" ] || return 0
-				[ -z "$generation" ] || [ "$(dbus get ss_runtime_exit_generation 2>/dev/null)" = "$generation" ] || return 0
-			fi
+	local revision="${1:-}" generation="${2:-}" source="${3:-startup}"
+	local attempt=0 max_attempts=2 query_timeout=5 wait_53=0 now_time=""
+	if [ "$source" = "recheck" ]; then
+		max_attempts=1
+		query_timeout=3
+	else
+		source="startup"
+		# service restart_dnsmasq on Merlin 380 may finish asynchronously; wait boundedly for UDP/53.
+		while [ "$wait_53" -lt 3 ]; do
+			ss_dns_runtime_guard "$revision" "$generation" || return 0
+			ss_dns_local_53_ready && break
+			wait_53=$((wait_53 + 1))
+			sleep 1
+		done
+	fi
+	while [ "$attempt" -lt "$max_attempts" ]; do
+		ss_dns_runtime_guard "$revision" "$generation" || return 0
+		if ss_dns_query_ipv4 www.google.com 127.0.0.1 "$query_timeout" >/dev/null; then
+			ss_dns_runtime_guard "$revision" "$generation" || return 0
+			now_time=$(date '+%H:%M:%S' 2>/dev/null)
 			dbus set ss_runtime_dns_query_state=ready >/dev/null 2>&1
+			dbus set ss_runtime_dns_query_source="$source" >/dev/null 2>&1
+			[ -n "$now_time" ] && dbus set ss_runtime_dns_query_time="$now_time" >/dev/null 2>&1
 			return 0
 		fi
 		attempt=$((attempt + 1))
-		[ "$attempt" -lt 2 ] && sleep 2
+		[ "$attempt" -lt "$max_attempts" ] && sleep 2
 	done
-	if [ -n "$revision$generation" ]; then
-		[ "$(dbus get ss_basic_enable 2>/dev/null)" = "1" ] || return 0
-		[ -z "$revision" ] || [ "$(dbus get ss_runtime_config_revision 2>/dev/null)" = "$revision" ] || return 0
-		[ -z "$generation" ] || [ "$(dbus get ss_runtime_exit_generation 2>/dev/null)" = "$generation" ] || return 0
-	fi
+	ss_dns_runtime_guard "$revision" "$generation" || return 0
+	now_time=$(date '+%H:%M:%S' 2>/dev/null)
 	dbus set ss_runtime_dns_query_state=degraded >/dev/null 2>&1
-	echo_date "DNS实际查询未成功：本地服务已启动，但上游或网络暂不可达；代理继续运行。"
+	dbus set ss_runtime_dns_query_source="$source" >/dev/null 2>&1
+	[ -n "$now_time" ] && dbus set ss_runtime_dns_query_time="$now_time" >/dev/null 2>&1
+	[ "$source" = "startup" ] && echo_date "DNS实际查询未成功：本地服务已启动，但上游或网络暂不可达；代理继续运行。"
 	return 1
+}
+
+# Controlled live recheck guarded by active revision/generation.
+ss_dns_recheck_runtime(){
+	local min_interval="${1:-0}" stamp="${SS_DNS_RECHECK_STAMP:-/tmp/ss_dns_recheck.last}"
+	local rev gen last_run now_s
+	[ "$(dbus get ss_basic_enable 2>/dev/null)" = "1" ] || return 0
+	rev=$(dbus get ss_runtime_config_revision 2>/dev/null)
+	gen=$(dbus get ss_runtime_exit_generation 2>/dev/null)
+	[ -n "$rev$gen" ] || return 0
+	case "$min_interval" in ''|*[!0-9]*) min_interval=0 ;; esac
+	if [ "$min_interval" -gt 0 ] && [ -r "$stamp" ]; then
+		last_run=$(cat "$stamp" 2>/dev/null)
+		now_s=$(date +%s 2>/dev/null)
+		case "$last_run" in ''|*[!0-9]*) last_run=0 ;; esac
+		case "$now_s" in ''|*[!0-9]*) now_s=0 ;; esac
+		[ "$last_run" -gt 0 ] && [ "$now_s" -ge "$last_run" ] && [ $((now_s - last_run)) -lt "$min_interval" ] && return 0
+	fi
+	now_s=$(date +%s 2>/dev/null)
+	case "$now_s" in ''|*[!0-9]*) ;; *) printf '%s\n' "$now_s" > "$stamp" 2>/dev/null ;; esac
+	ss_dns_verify_runtime "$rev" "$gen" recheck
 }
 
 ss_dns_warm_lists(){

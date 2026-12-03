@@ -1,11 +1,17 @@
 # Shadowsocks for koolshare Merlin 380 ARM
 
-当前版本：**5.4.1** · 目标：网件 R7000 / 梅林 380 / Linux 2.6.36.4。
+当前版本：**5.4.2** · 目标：网件 R7000 / 梅林 380 / Linux 2.6.36.4。
 
-本次修复表单模式 Xray 启动误触发自动关闭的问题，优化主界面运行状态栏（出口 IP 语义徽章、关闭态防折行、移除 UDP/DNS 详情折叠按钮并新增按档位联动的 `UDP包`/`Game包` 计数）、实时日志操作标题与 `.apply_gen` 按钮栏配色。范围限于 IPv4，暂不新增 IPv6 支持。
+本次聚焦 Xray 运行正确性、可观测性与启停稳定性：补齐 DNS 查询状态的时间/来源与受保护复测自愈、修复诊断页实机准确性与 UDP 探针采集失败/并发晚写问题（F04/F05）、贯通节点域名 DNS 回退解析器与白名单（F01）、统一前后端 Xray 协议组合校验与手动配置前置预检（F02）、收敛自定义 JSON 运行/测速契约（F03）与核心缓存/重打包/进程清理精度（F06/H02）。范围限于 IPv4，暂不新增 IPv6 支持。
 实现位于 `shadowsocks/`，上游参照及二进制来源位于 `Source/v2ray_bin-main/`。
 
 ## 本版变化
+
+- 5.4.2 补齐 DNS 状态自愈与诊断准确性：启动 `ss_dns_verify_runtime` 增加有界 UDP/53 就绪等待，记录采样时间与来源（`startup`/`recheck`），并在诊断页与 `cru/udp.sh`（节流 60 秒且仅 `degraded` 时）提供受 `revision+generation` 保护的复测恢复；修复 `ss_proc_status.sh` 的 `tr '\000' '\n'`（正确显示 `GOMEMLIMIT`/`GOGC`）、按实际安装组件与运行核心展示版本/进程、新增脱敏后的当前有效 Xray 出站摘要并明确区分 `/tmp/v2ray_log.log` 不存在/为空及 `loglevel=error` 过滤说明。
+- 5.4.2 加固 UDP 观测与 socket 检查性能（F04/F05）：分离 `iptables -nvxL` 读取失败与有效 `0`，读取失败标记为 `unknown`（前端显示 `—`）且保留上次基线、不误报新增流量或 Game 端口告警；引入独立 `ss_runtime_udp_token` 与短发布锁 `fd 6`，在不与生命周期锁 `fd 8` 死锁的前提下防止过期探针晚写污染 DBus；优化 `ss_socket.sh` 为先查 `/proc/net/{tcp,udp}{,6}` 目标 inode、缓存 `fd+inode` 快路径并命中早停。
+- 5.4.2 贯通节点 DNS 解析契约（F01）：保留 Xray 节点原域名与独立 Reality `serverName`，`ss_server.conf` 仅写入经验证且实际成功的 IPv4 解析器（仅系统 `resolveip` 成功时不固定失效上游），将全部有效 IPv4 加入 `white_list`；对齐 `ss_reboot_job.sh` 选项 1 解析器映射、接入回退查询并在仅重载 dnsmasq 策略下同步更新 `white_list` 与 `ss_basic_server_ip`。
+- 5.4.2 统一 Xray 协议组合校验与前置预检（F02）：前后端统一禁止 `WS + REALITY` 与 `TCP(HTTP) + REALITY`，仅 `VLESS + TCP(none) + (TLS|REALITY)` 显示并输出 `flow`（修正 `vision_on || reality_on` 并在生成器层屏蔽不适用组合的残留 `flow`），补齐 Reality `publicKey`/`shortId` 及端口/整数校验与表单 `trim`，VLESS 表单隐藏无效加密下拉；为手动 Xray/Trojan/SS2022 补齐 `xray run -test` 并前置候选预检到 `kill_process` 之前，坏配置不误停在线代理。
+- 5.4.2 收敛自定义 JSON 契约、缓存身份、进程隔离与打包（F03/F06/H02）：主运行与 `ss_webtest.sh` 统一为“仅提取 `outbounds`/`outbound`”契约，测速启动 Xray 增加保守 `GOMEMLIMIT`/`GOGC=50`；预检缓存签名升级为 `cfg_md5:bin_md5` 并在更新/回滚/安装时失效；`ss_pack.sh` 补齐 `ss-tables.css`；`kill_process` 精准排除并发测速核心并修复多 PID 带引号问题；DNS7 `in-dns` 绑定 `127.0.0.1`、`resolve_node_ip4json` 补充 `trojan-go`。
 
 - 5.4.1 修复手动表单填写 Xray 节点（非自定义 JSON）在「Xray 流量嗅探」关闭时，`create_v2ray_json` 末尾条件语句返回退出码 `1` 误触发 5 秒自动关闭的问题；同时修复 `ss_xray_outbounds` 在 VLESS 流控与 Mux 冲突提示时向 stdout 输出日志导致 JSON 解析失败的问题。
 - 5.4.1 优化主界面「运行状态」UI/UX：国内/国外出口 IP 升级为带语义色阶区分的等宽徽章，修复关闭状态下「代理已关闭」在 68px 固定列内折行的问题；移除 `▸ UDP 详情` 与 `▸ DNS 详情` 折叠按钮（保留「DNS 劫持」行与悬停提示），在「UDP 代理」行新增结构化 `UDP包` / `Game包` 实时计数徽章并按「同步UDP与TCP」档位联动显示；统一 `.apply_gen` 底部「保存并应用」按钮栏背景色。
@@ -85,12 +91,12 @@ node tests/test_ui.cjs
 node tests/test_ui_save.cjs
 node tests/test_ui_socks5.cjs
 python3 tools/build_package.py verify
-python3 tools/build_package.py build --output dist/shadowsocks-5.4.1.tar.gz
+python3 tools/build_package.py build --output dist/shadowsocks-5.4.2.tar.gz
 ```
 
 `build` 只同步 `shadowsocks/ss/binaries.list` 中的二进制，优先使用 Source 的版本目录；AnyTLS 使用固定源码构建的证书验证补丁并校验构建锁。检查来源校验和、ARM ELF、Shell LF/无 BOM，再构建 `shadowsocks/` 顶层离线包，校验每个成员的内容并输出 `.sha256` 与 `.binaries.json`。包内有清单以外的文件时会拒绝打包。不下载或改写 Source。
 
-安装入口：软件中心的离线安装，选择 `dist/shadowsocks-5.4.1.tar.gz`。升级后强刷页面，再保存应用。
+安装入口：软件中心的离线安装，选择 `dist/shadowsocks-5.4.2.tar.gz`。升级后强刷页面，再保存应用。
 
 **验证边界：**本地规则回归、JavaScript、布局预览、ARM QEMU 版本命令和归档检查不代替 R7000 真机测试。尤其 shadowsocks-libev v3.3.6 使用固件 uClibc 动态库，需要在设备上确认启动；Hysteria2 v2.14.0 的新 Go 运行时也需要旧内核启动验证。安装前保留原包和配置备份。
 

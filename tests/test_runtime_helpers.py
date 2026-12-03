@@ -56,30 +56,47 @@ class SocketChecks(unittest.TestCase):
 
 
 class WebtestJson(unittest.TestCase):
-    def test_custom_outbounds_and_routing_are_preserved(self):
+    def test_custom_outbounds_match_runtime_contract_and_drop_top_level_overrides(self):
         source = (ROOT / "shadowsocks/scripts/ss_webtest.sh").read_text()
         function = re.search(r"^create_v2ray_json\(\)\{.*?^\}", source, re.M | re.S)[0]
-        custom = {
-            "outbounds": [{"tag": "proxy", "protocol": "freedom"}],
-            "routing": {"rules": [{"type": "field", "network": "tcp", "outboundTag": "proxy"}]},
-        }
-        with tempfile.TemporaryDirectory() as temporary:
-            encoded = base64.b64encode(json.dumps(custom).encode()).decode()
-            script = (
-                f'. {shlex.quote(str(ROOT / "shadowsocks/scripts/ss_xray_config.sh"))};\n'
-                'echo_date(){ :; }; base64_decode(){ base64 -d; };\n'
-                'ss_config_get(){ eval \'printf %s "${\'"$1"\'-}"\'; };\n'
-                f'SS_WEBTEST_DIR={shlex.quote(temporary)}; nu=1; ssconf_basic_v2ray_use_json_1=1;\n'
-                f'ssconf_basic_v2ray_json_1={shlex.quote(encoded)};\n'
-                + function + '\ncreate_v2ray_json\n'
-            )
-            result = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            output = json.loads((Path(temporary) / "tmp_v2ray.json").read_text())
-        self.assertEqual(output["outbounds"], custom["outbounds"])
-        self.assertEqual(output["routing"], custom["routing"])
-        self.assertEqual(output["inbounds"][0]["port"], 23458)
-        self.assertNotIn("observatory", output)
+        for label, custom, expected_outbounds in (
+            (
+                "outbounds_array",
+                {
+                    "outbounds": [{"tag": "proxy", "protocol": "freedom"}],
+                    "routing": {"rules": [{"type": "field", "network": "tcp", "outboundTag": "proxy"}]},
+                    "dns": {"servers": ["8.8.8.8"]},
+                },
+                [{"tag": "proxy", "protocol": "freedom"}],
+            ),
+            (
+                "legacy_single_outbound",
+                {
+                    "outbound": {"tag": "legacy", "protocol": "freedom"},
+                    "routing": {"domainStrategy": "AsIs"},
+                },
+                [{"tag": "legacy", "protocol": "freedom"}],
+            ),
+        ):
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as temporary:
+                encoded = base64.b64encode(json.dumps(custom).encode()).decode()
+                script = (
+                    f'. {shlex.quote(str(ROOT / "shadowsocks/scripts/ss_xray_config.sh"))};\n'
+                    'echo_date(){ :; }; base64_decode(){ base64 -d; };\n'
+                    'ss_config_get(){ eval \'printf %s "${\'"$1"\'-}"\'; };\n'
+                    f'SS_WEBTEST_DIR={shlex.quote(temporary)}; nu=1; ssconf_basic_v2ray_use_json_1=1;\n'
+                    f'ssconf_basic_v2ray_json_1={shlex.quote(encoded)};\n'
+                    + function + '\ncreate_v2ray_json\n'
+                )
+                result = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                output = json.loads((Path(temporary) / "tmp_v2ray.json").read_text())
+                self.assertEqual(output["outbounds"], expected_outbounds)
+                self.assertEqual(output["inbounds"][0]["port"], 23458)
+                self.assertEqual(output["inbounds"][0]["listen"], "127.0.0.1")
+                self.assertNotIn("routing", output)
+                self.assertNotIn("dns", output)
+                self.assertNotIn("observatory", output)
 
 
 if __name__ == "__main__":

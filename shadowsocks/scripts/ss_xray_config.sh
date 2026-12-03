@@ -18,40 +18,114 @@ ss_xray_is_retired_aggregate(){
 	' >/dev/null 2>&1
 }
 
+ss_xray_trim(){
+	printf '%s' "$1" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
+}
+
+# Extract non-empty outbounds array from a decoded custom Xray JSON file.
+# Both runtime and webtest enforce the same outbounds-only contract (dropping
+# arbitrary top-level routing/dns/policy/stats/observatory fields).
+ss_xray_extract_outbounds(){
+	jq -ec '
+	if (.outbounds? | type) == "array" and (.outbounds | length) > 0 then
+		.outbounds
+	elif (.outbound? | type) == "object" then
+		[ .outbound ]
+	else
+		empty
+	end
+	' "$1" 2>/dev/null
+}
+
 # Shared by runtime and webtest. Generate JSON with jq arguments, never by
 # interpolating credentials/headers into JSON text. Uses firmware jq 1.5.
 ss_xray_outbounds(){
 	local protocol="$1" network="${ss_basic_v2ray_network:-tcp}"
 	local security="${ss_basic_v2ray_network_security:-none}"
-	local host_first server sni flow="${ss_basic_v2ray_network_flow:-}" concurrency
-	server="${ss_basic_server}"
+	local host_first server port sni flow concurrency alterid uuid publickey shortid tcpheader
+	server=$(ss_xray_trim "$ss_basic_server")
+	port=$(ss_xray_trim "$ss_basic_port")
+	uuid=$(ss_xray_trim "$ss_basic_v2ray_uuid")
+	alterid=$(ss_xray_trim "${ss_basic_v2ray_alterid:-0}")
+	[ -n "$alterid" ] || alterid="0"
 	host_first=$(printf '%s' "$ss_basic_v2ray_network_host" | sed 's/,.*//;s/^[[:space:]]*//;s/[[:space:]]*$//')
-	sni="$ss_basic_v2ray_network_tlshost"
-	concurrency="${ss_basic_v2ray_mux_concurrency:-8}"
+	sni=$(ss_xray_trim "$ss_basic_v2ray_network_tlshost")
+	flow=$(ss_xray_trim "${ss_basic_v2ray_network_flow:-}")
+	tcpheader=$(ss_xray_trim "${ss_basic_v2ray_headtype_tcp:-none}")
+	[ -n "$tcpheader" ] || tcpheader="none"
+	publickey=$(ss_xray_trim "$ss_basic_xray_publicKey")
+	shortid=$(ss_xray_trim "$ss_basic_xray_shortId")
+	concurrency=$(ss_xray_trim "${ss_basic_v2ray_mux_concurrency:-8}")
+	[ -n "$concurrency" ] || concurrency="8"
+	if [ -z "$server" ]; then
+		echo_date "节点服务器地址不能为空。" >&2; return 1
+	fi
+	case "$port" in
+		''|0*|*[!0-9]*) echo_date "节点端口无效（必须为 1-65535 整数）：$port" >&2; return 1 ;;
+	esac
+	if [ "${#port}" -gt 5 ] || [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
+		echo_date "节点端口无效（必须为 1-65535 整数）：$port" >&2; return 1
+	fi
+	case "$concurrency" in
+		''|0*|*[!0-9]*) echo_date "Mux 并发数无效（必须为正整数）：$concurrency" >&2; return 1 ;;
+	esac
+	if [ "${#concurrency}" -gt 4 ] || [ "$concurrency" -lt 1 ] || [ "$concurrency" -gt 1024 ]; then
+		echo_date "Mux 并发数无效（范围 1-1024）：$concurrency" >&2; return 1
+	fi
 	case "$protocol" in
 	vmess|vless)
+		if [ "$protocol" = "vmess" ]; then
+			case "$alterid" in
+				''|*[!0-9]*) echo_date "VMess alterId 无效（必须为非负整数）：$alterid" >&2; return 1 ;;
+			esac
+		fi
 		case "$network" in
 			h2|kcp) echo_date "当前Xray不支持旧 $network 模板；请使用服务器支持的TCP/WS/gRPC或自定义JSON。" >&2; return 1 ;;
 			tcp|ws|grpc) ;;
 			*) echo_date "不支持的传输协议：$network" >&2; return 1 ;;
 		esac
-		if [ "$security" = "reality" ] && [ "$protocol" != "vless" ]; then
-			echo_date "REALITY仅支持VLESS节点。" >&2; return 1
+		if [ "$security" = "reality" ]; then
+			if [ "$protocol" != "vless" ]; then
+				echo_date "REALITY仅支持VLESS节点。" >&2; return 1
+			fi
+			if [ "$network" = "ws" ]; then
+				echo_date "REALITY仅支持TCP或gRPC传输，不支持WebSocket。" >&2; return 1
+			fi
+			if [ "$network" = "tcp" ] && [ "$tcpheader" = "http" ]; then
+				echo_date "REALITY不支持TCP HTTP伪装头。" >&2; return 1
+			fi
+			case "$publickey" in
+				''|*[!A-Za-z0-9+/_=-]*) echo_date "REALITY 缺少有效的 publicKey。" >&2; return 1 ;;
+			esac
+			if [ -n "$shortid" ]; then
+				case "$shortid" in
+					*[!0-9a-fA-F]*) echo_date "REALITY shortId 必须为偶数位十六进制字符串（最多16位）。" >&2; return 1 ;;
+				esac
+				if [ "${#shortid}" -gt 16 ] || [ $(( ${#shortid} % 2 )) -ne 0 ]; then
+					echo_date "REALITY shortId 必须为偶数位十六进制字符串（最多16位）。" >&2; return 1
+				fi
+			fi
 		fi
 		[ -z "$sni" ] && [ "$network" = "ws" ] && sni="$host_first"
 		;;
 	trojan|trojan-go)
-		security=tls; network=tcp; sni="$ss_basic_trojan_sni"
+		security=tls; network=tcp; sni=$(ss_xray_trim "$ss_basic_trojan_sni"); flow=""
 		if [ "$protocol" = "trojan-go" ]; then
 			[ "$ss_basic_trojan_network" = "1" ] && network=ws
 			[ -z "$sni" ] && sni="$host_first"
 		fi
 		;;
-	shadowsocks) security=none; network=tcp ;;
+	shadowsocks) security=none; network=tcp; flow="" ;;
 	*) return 1 ;;
 	esac
 	[ "$security" = "none" ] && security=""
 	[ "$flow" = "none" ] && flow=""
+	if [ -n "$flow" ]; then
+		if [ "$protocol" != "vless" ] || [ "$network" != "tcp" ] || [ "$tcpheader" = "http" ] || { [ "$security" != "tls" ] && [ "$security" != "reality" ]; }; then
+			echo_date "提示：当前传输/安全组合不支持流控（$flow），已自动忽略残留流控字段。" >&2
+			flow=""
+		fi
+	fi
 	if [ "$ss_basic_fragment" = "1" ] && { [ "$security" != "tls" ] || [ "$protocol" = "trojan-go" ] || [ "$protocol" = "shadowsocks" ]; }; then
 		echo_date "Fragment仅支持VMess/VLESS/Trojan的TLS传输。" >&2; return 1
 	fi
@@ -61,15 +135,15 @@ ss_xray_outbounds(){
 		mux_enabled="0"
 	fi
 	jq -n \
-		--arg protocol "$protocol" --arg server "$server" --arg port "$ss_basic_port" \
+		--arg protocol "$protocol" --arg server "$server" --arg port "$port" \
 		--arg password "$ss_basic_password" --arg method "$ss_basic_method" \
-		--arg uuid "$ss_basic_v2ray_uuid" --arg alterid "${ss_basic_v2ray_alterid:-0}" \
+		--arg uuid "$uuid" --arg alterid "$alterid" \
 		--arg cipher "${ss_basic_v2ray_security:-auto}" --arg network "$network" --arg security "$security" \
 		--arg host "$host_first" --arg hosts "$ss_basic_v2ray_network_host" --arg path "$ss_basic_v2ray_network_path" \
 		--arg service "$ss_basic_v2ray_serviceName" --arg sni "$sni" --arg flow "$flow" \
 		--arg fingerprint "$ss_basic_fingerprint" --arg insecure "$ss_basic_allowinsecure" \
-		--arg publickey "$ss_basic_xray_publicKey" --arg shortid "$ss_basic_xray_shortId" \
-		--arg tcpheader "$ss_basic_v2ray_headtype_tcp" --arg mux "$mux_enabled" \
+		--arg publickey "$publickey" --arg shortid "$shortid" \
+		--arg tcpheader "$tcpheader" --arg mux "$mux_enabled" \
 		--arg concurrency "$concurrency" --arg fragment "$ss_basic_fragment" '
 		def enabled($v): $v == "1";
 		def tls: {allowInsecure:enabled($insecure),serverName:$sni}
@@ -113,8 +187,29 @@ ss_xray_write_manual(){
 			 ((if $socks != "" then [{tag:"in-socks",listen:"127.0.0.1",port:($socks|tonumber),protocol:"socks",settings:{auth:"noauth",udp:($redir == "1"),ip:"127.0.0.1"}}] else [] end)
 			 + (if $redir == "1" then [{tag:"in-redir",listen:"0.0.0.0",port:3333,protocol:"dokodemo-door",settings:{network:"tcp",followRedirect:true},streamSettings:{sockopt:{tproxy:"redirect"}}} + sniff_cfg] else [] end)
 			 + (if $udp == "1" then [{tag:"in-tproxy",listen:"0.0.0.0",port:3333,protocol:"dokodemo-door",settings:{network:"udp",followRedirect:true},streamSettings:{sockopt:{tproxy:"tproxy"}}}] else [] end)
-			 + (if $dns != "" then [{tag:"in-dns",port:($dns|tonumber),protocol:"dokodemo-door",settings:{address:"8.8.8.8",port:53,network:"udp"}}] else [] end))
+			 + (if $dns != "" then [{tag:"in-dns",listen:"127.0.0.1",port:($dns|tonumber),protocol:"dokodemo-door",settings:{address:"8.8.8.8",port:53,network:"udp"}}] else [] end))
 		}
+	' > "$output.tmp" || { rm -f "$output.tmp"; return 1; }
+	mv -f "$output.tmp" "$output"
+}
+
+ss_xray_write_custom(){
+	local raw_file="$1" output="$2" socks_port="$3" redir="$4" udp="$5" dns_port="$6" sniffing="${ss_basic_xray_sniffing:-0}" outbounds
+	outbounds=$(ss_xray_extract_outbounds "$raw_file") || return 1
+	jq -n --argjson outbounds "$outbounds" --arg socks "$socks_port" --arg redir "$redir" --arg udp "$udp" --arg dns "$dns_port" --arg sniff "$sniffing" '
+		def sniff_cfg: if $sniff == "1" then {sniffing:{enabled:true,destOverride:["http","tls"],routeOnly:false}} else {} end;
+		{
+			log:{access:"/dev/null",error:"/tmp/v2ray_log.log",loglevel:"error"},
+			policy:{levels:{
+				"0":{handshake:4,connIdle:180,uplinkOnly:1,downlinkOnly:2,bufferSize:4},
+				"1":{handshake:4,connIdle:180,uplinkOnly:1,downlinkOnly:2,bufferSize:4}
+			}},
+			inbounds:
+			 ((if $socks != "" then [{tag:"in-socks",listen:"127.0.0.1",port:($socks|tonumber),protocol:"socks",settings:{auth:"noauth",udp:($redir == "1"),ip:"127.0.0.1"}}] else [] end)
+			 + (if $redir == "1" then [{tag:"in-redir",listen:"0.0.0.0",port:3333,protocol:"dokodemo-door",settings:{network:"tcp",followRedirect:true},streamSettings:{sockopt:{tproxy:"redirect"}}} + sniff_cfg] else [] end)
+			 + (if $udp == "1" then [{tag:"in-tproxy",listen:"0.0.0.0",port:3333,protocol:"dokodemo-door",settings:{network:"udp",followRedirect:true},streamSettings:{sockopt:{tproxy:"tproxy"}}}] else [] end)
+			 + (if $dns != "" then [{tag:"in-dns",listen:"127.0.0.1",port:($dns|tonumber),protocol:"dokodemo-door",settings:{address:"8.8.8.8",port:53,network:"udp"}}] else [] end))
+		} | . + {outbounds: $outbounds}
 	' > "$output.tmp" || { rm -f "$output.tmp"; return 1; }
 	mv -f "$output.tmp" "$output"
 }

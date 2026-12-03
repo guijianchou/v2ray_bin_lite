@@ -122,7 +122,7 @@ rm -rf /koolshare/res/all.png
 rm -rf /koolshare/res/gfwlist.png
 rm -rf /koolshare/res/chn.png
 rm -rf /koolshare/res/game.png
-rm -rf /koolshare/res/shadowsocks.css
+rm -rf /koolshare/res/ss-tables.css
 rm -rf /koolshare/res/gameV2.png
 rm -rf /koolshare/res/ss_proc_status.htm
 
@@ -139,6 +139,7 @@ done
 for core in xray naive hysteria anytls; do
 	dbus remove "ss_basic_${core}_version" >/dev/null 2>&1
 done
+rm -f /tmp/ss_xray_tested.md5 >/dev/null 2>&1
 
 echo_date 复制相关的脚本文件！
 cp -rf /tmp/shadowsocks/ss/* /koolshare/ss/

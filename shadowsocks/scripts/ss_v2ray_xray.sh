@@ -43,9 +43,11 @@ rollback_binary(){
 	if [ "$update_had_binary" = 1 ]; then
 		cp -p "$update_backup" "$update_stage" || return 1
 		mv -f "$update_stage" "/koolshare/bin/${core_bin}" || return 1
+		[ "$core_bin" = "xray" ] && rm -f "${SS_XRAY_TEST_MD5_FILE:-/tmp/ss_xray_tested.md5}"
 		refresh_bin_version || return 1
 	else
 		rm -f "/koolshare/bin/${core_bin}" || return 1
+		[ "$core_bin" = "xray" ] && rm -f "${SS_XRAY_TEST_MD5_FILE:-/tmp/ss_xray_tested.md5}"
 		dbus remove "ss_basic_${core_bin}_version" || return 1
 	fi
 	update_changed=0
@@ -145,6 +147,7 @@ move_binary(){
 	cp "$update_work/${core_bin}" "$update_stage" || return 1
 	chmod +x "$update_stage" || return 1
 	mv -f "$update_stage" "/koolshare/bin/${core_bin}" || return 1
+	[ "$core_bin" = "xray" ] && rm -f "${SS_XRAY_TEST_MD5_FILE:-/tmp/ss_xray_tested.md5}"
 	refresh_bin_version || return 1
 }
 

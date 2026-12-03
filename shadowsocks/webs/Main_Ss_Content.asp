@@ -816,22 +816,29 @@ function updateHy2GlobalForm(prefix) {
 }
 
 // Single-node JSON/VMess compatibility input; parse before changing either form or DBus.
-function xrayCapabilityError(protocol, network, security, fragment) {
+function xrayFlowAllowed(protocol, network, security, tcpHeader) {
+	return protocol == "vless" && network == "tcp" && tcpHeader != "http" && (security == "tls" || security == "reality");
+}
+function xrayCapabilityError(protocol, network, security, fragment, tcpHeader) {
 	if (network == "h2" || network == "kcp") return "当前 Xray 不支持此旧版 " + network + " 表单配置。请使用服务端支持的其他传输，或提供与当前核心兼容的自定义 JSON。";
 	if (protocol == "vmess" && security == "reality") return "VMess 不支持 REALITY，请选择 TLS/关闭，或使用 VLESS。";
+	if (security == "reality" && network == "ws") return "REALITY 仅支持 TCP 或 gRPC 传输，不支持 WebSocket。";
+	if (security == "reality" && network == "tcp" && tcpHeader == "http") return "REALITY 不支持 TCP HTTP 伪装头，请将伪装类型改为 none。";
 	if (fragment && security != "tls") return "片段功能仅支持 TLS 连接，请先关闭片段或选择 TLS。";
 	return "";
 }
 function updateXrayCapabilities(prefix) {
 	var protocol = E(prefix + "v2ray_protocol").value;
+	var network = E(prefix + "v2ray_network").value;
+	var tcpHeader = E(prefix + "v2ray_headtype_tcp") ? E(prefix + "v2ray_headtype_tcp").value : "none";
 	var security = E(prefix + "v2ray_network_security");
 	for (var i = 0; i < security.options.length; i++) {
 		if (security.options[i].value == "reality") security.options[i].disabled = protocol != "vless";
 	}
 	var useJson = E(prefix + "v2ray_use_json").checked;
 	var message = useJson ? "" : xrayCapabilityError(protocol,
-		E(prefix + "v2ray_network").value, security.value, E(prefix + "fragment").checked);
-	if (!message && !useJson && protocol == "vless") {
+		network, security.value, E(prefix + "fragment").checked, tcpHeader);
+	if (!message && !useJson && xrayFlowAllowed(protocol, network, security.value, tcpHeader)) {
 		var flowEl = E(prefix + "v2ray_network_flow"), muxEl = E(prefix + "v2ray_mux_enable");
 		var flowVal = flowEl ? flowEl.value : "";
 		if (flowVal && flowVal != "none" && muxEl && muxEl.checked) {
@@ -844,10 +851,56 @@ function updateXrayCapabilities(prefix) {
 function readXrayForm(prefix) {
 	try {
 		if (!E(prefix + "v2ray_use_json").checked) {
-			var message = xrayCapabilityError(E(prefix + "v2ray_protocol").value,
-				E(prefix + "v2ray_network").value, E(prefix + "v2ray_network_security").value, E(prefix + "fragment").checked);
+			var protocol = $.trim(E(prefix + "v2ray_protocol").value);
+			var network = $.trim(E(prefix + "v2ray_network").value);
+			var security = $.trim(E(prefix + "v2ray_network_security").value);
+			var tcpHeader = E(prefix + "v2ray_headtype_tcp") ? $.trim(E(prefix + "v2ray_headtype_tcp").value) : "none";
+			var message = xrayCapabilityError(protocol, network, security, E(prefix + "fragment").checked, tcpHeader);
 			if (message) throw new Error(message);
-			return {v2ray_use_json: "0", v2ray_json: ""};
+			var server = $.trim(E(prefix + "server").value);
+			var port = $.trim(E(prefix + "port").value);
+			var uuid = $.trim(E(prefix + "v2ray_uuid").value);
+			var alterid = $.trim(E(prefix + "v2ray_alterid").value);
+			var concurrency = $.trim(E(prefix + "v2ray_mux_concurrency").value);
+			var tlshost = $.trim(E(prefix + "v2ray_network_tlshost").value);
+			var host = $.trim(E(prefix + "v2ray_network_host").value);
+			var path = $.trim(E(prefix + "v2ray_network_path").value);
+			var serviceName = $.trim(E(prefix + "v2ray_serviceName").value);
+			var publicKey = $.trim(E(prefix + "xray_publicKey").value);
+			var shortId = $.trim(E(prefix + "xray_shortId").value);
+			var rawFlow = E(prefix + "v2ray_network_flow") ? $.trim(E(prefix + "v2ray_network_flow").value) : "";
+			if (!/^[1-9][0-9]*$/.test(port) || Number(port) > 65535) {
+				throw new Error("端口必须是 1-65535 的正整数（不能含前导零或空格）。");
+			}
+			if (protocol == "vmess" && alterid !== "" && !/^[0-9]+$/.test(alterid)) {
+				throw new Error("VMess alterId 必须是非负整数。");
+			}
+			if (concurrency !== "" && (!/^[1-9][0-9]*$/.test(concurrency) || Number(concurrency) > 1024)) {
+				throw new Error("Mux 并发数必须是 1-1024 的正整数。");
+			}
+			if (protocol == "vless" && security == "reality") {
+				if (!/^[A-Za-z0-9+/_-]{16,64}={0,2}$/.test(publicKey)) {
+					throw new Error("REALITY 必须填写有效的 publicKey（无空格的 Base64/Base64URL 字符串）。");
+				}
+				if (shortId !== "" && !/^(?:[0-9a-fA-F]{2}){1,8}$/.test(shortId)) {
+					throw new Error("REALITY shortId 必须为空或 2-16 位偶数长度十六进制字符串。");
+				}
+			}
+			var effectiveFlow = xrayFlowAllowed(protocol, network, security, tcpHeader) ? rawFlow : "";
+			if (effectiveFlow == "none") effectiveFlow = "";
+			return {
+				v2ray_use_json: "0", v2ray_json: "",
+				server: server, port: port,
+				v2ray_uuid: uuid, v2ray_alterid: alterid,
+				v2ray_mux_concurrency: concurrency,
+				v2ray_network_tlshost: tlshost,
+				v2ray_network_host: host,
+				v2ray_network_path: path,
+				v2ray_serviceName: serviceName,
+				v2ray_network_flow: effectiveFlow,
+				xray_publicKey: publicKey,
+				xray_shortId: shortId
+			};
 		}
 		var text = $.trim(E(prefix + "v2ray_json").value);
 		if (/^vmess:\/\//i.test(text)) {
@@ -870,7 +923,7 @@ function readXrayForm(prefix) {
 			if (!/^(tcp|ws|grpc|h2|kcp)$/.test(network)) throw new Error("VMess 传输类型不受此表单支持。");
 			if (!/^(none|tls|reality)$/.test(security)) throw new Error("VMess 传输安全类型不受此表单支持。");
 			if (!/^[0-9]+$/.test(alterid)) throw new Error("VMess alterId 格式错误。");
-			var message = xrayCapabilityError("vmess", network, security, E(prefix + "fragment").checked);
+			var message = xrayCapabilityError("vmess", network, security, E(prefix + "fragment").checked, network == "tcp" ? field("type", "none") : "none");
 			if (message) throw new Error(message);
 			return {server: server, port: String(Number(port)), v2ray_uuid: uuid, v2ray_alterid: alterid,
 				v2ray_protocol: "vmess", v2ray_security: field("scy", "auto"), v2ray_network: network,
@@ -889,7 +942,7 @@ function readXrayForm(prefix) {
 		return {v2ray_use_json: "1", v2ray_json: Base64.encode(JSON.stringify(config))};
 	} catch (error) {
 		alert("V2Ray 配置未保存：" + error.message);
-		E(prefix + "v2ray_json").focus();
+		if (E(prefix + "v2ray_use_json").checked) E(prefix + "v2ray_json").focus();
 		return null;
 	}
 }
@@ -959,6 +1012,7 @@ function save(customTitle) {
 	E("ss_basic_server").value = $.trim($("#ss_basic_server").val());
 	E("ss_basic_port").value = $.trim($("#ss_basic_port").val());
 	E("ss_basic_password").value = $.trim($("#ss_basic_password").val());
+	if (E("ss_basic_trojan_sni")) E("ss_basic_trojan_sni").value = $.trim($("#ss_basic_trojan_sni").val());
 	if (hy2_on && !validateHy2GlobalJson()) {
 		return false;
 	}
@@ -1293,12 +1347,15 @@ function statusMetric(label, value, kind, title) {
 
 function runtimePacketCount(directKey, text, pattern, ready) {
 	var raw = udp_rt(directKey);
-	if (raw != null && /^\d+$/.test(String(raw))) return String(raw);
+	if (raw != null && String(raw) !== "") {
+		if (/^\d+$/.test(String(raw))) return String(raw);
+		if (String(raw) === "unknown") return "—";
+	}
 	if (text && pattern) {
 		var m = pattern.exec(text);
 		if (m) return m[1];
 	}
-	return ready ? "0" : "—";
+	return "—";
 }
 
 function runtimeIndicator(id, html, detail, quiet) {
@@ -1348,6 +1405,9 @@ function update_udp_indicator() {
 function update_dns_indicator() {
 	var state = udp_rt("ss_runtime_dns_state"), detail = udp_rt("ss_runtime_dns_text") || "";
 	var fast = udp_rt("ss_runtime_dns_fastlookup"), query = udp_rt("ss_runtime_dns_query_state");
+	var queryTime = udp_rt("ss_runtime_dns_query_time"), querySource = udp_rt("ss_runtime_dns_query_source");
+	var sourceLabel = querySource === "recheck" ? "复测" : (querySource === "startup" ? "启动检测" : "");
+	var metaText = (sourceLabel && queryTime) ? (sourceLabel + " " + queryTime) : (sourceLabel || queryTime || "");
 	var states = {off: ["idle", "关闭"], default: ["ok", "接管 UDP/53"], fail: ["crit", "规则异常"]};
 	var value = states[state] || ["idle", "未知"];
 	var html = statusChip(value[0], value[1]);
@@ -1359,7 +1419,9 @@ function update_dns_indicator() {
 	}
 	if (query === "degraded") {
 		html += statusChip("warn", "DNS 查询超时或失败");
-		detail += "\n本地 DNS 服务已启动，启动时的实际解析超时或失败。";
+		detail += "\n本地 DNS 服务已启动，" + (sourceLabel ? sourceLabel + "时的" : "最近") + "实际解析超时或失败" + (queryTime ? "（" + queryTime + "）" : "") + "。";
+	} else if (query === "ready" && metaText) {
+		detail += "\n实际 DNS 解析正常（" + metaText + "）。";
 	}
 	runtimeIndicator("ss_state5", html, detail, state === "off" && fast !== "want_but_off" && fast !== "on" && query !== "degraded");
 }
@@ -1525,10 +1587,12 @@ function apply_hy2_udp_limit() {
 	if (E("ss_basic_udp_sync_vision_note")) {
 		var nodeEl = E("ssconf_basic_node"), useJsonEl = E("ss_basic_v2ray_use_json");
 		var protoEl = E("ss_basic_v2ray_protocol"), flowEl = E("ss_basic_v2ray_network_flow");
+		var netEl = E("ss_basic_v2ray_network"), secEl = E("ss_basic_v2ray_network_security"), headEl = E("ss_basic_v2ray_headtype_tcp");
 		var nodeSel = nodeEl ? nodeEl.value : "";
 		var isV2ray = typeof(db_ss["ssconf_basic_v2ray_use_json_" + nodeSel]) != "undefined";
+		var visionAllowed = xrayFlowAllowed(protoEl ? protoEl.value : "", netEl ? netEl.value : "", secEl ? secEl.value : "", headEl ? headEl.value : "");
 		var visionConflict = !hy2 && isV2ray && useJsonEl && !useJsonEl.checked &&
-			protoEl && protoEl.value == "vless" &&
+			visionAllowed &&
 			flowEl && flowEl.value == "xtls-rprx-vision" && sel.value != "0";
 		showhide("ss_basic_udp_sync_vision_note", visionConflict);
 	}
@@ -1634,7 +1698,7 @@ function verifyFields(r) {
 	var hy2_on = trojan_binary_on == "Hysteria2";
 	var tls_on =  E("ss_basic_v2ray_network_security").value == "tls";
 	var reality_on = E("ss_basic_v2ray_protocol").value == "vless" && E("ss_basic_v2ray_network_security").value == "reality";
-	var vision_on = E("ss_basic_v2ray_protocol").value == "vless" && E("ss_basic_v2ray_network").value == "tcp" &&  (E("ss_basic_v2ray_network_security").value == "tls" || E("ss_basic_v2ray_network_security").value == "reality");
+	var vision_on = xrayFlowAllowed(E("ss_basic_v2ray_protocol").value, E("ss_basic_v2ray_network").value, E("ss_basic_v2ray_network_security").value, E("ss_basic_v2ray_headtype_tcp").value);
 		
 	showhide("pass_tr", (!v2ray_on));
 	showhide("method_tr", (!v2ray_on) && (!trojan_on) && (!naive_on));
@@ -1644,7 +1708,7 @@ function verifyFields(r) {
 	showhide("v2ray_uuid_basic_tr", (v2ray_on && json_off));
 	showhide("v2ray_alterid_basic_tr", (v2ray_on && json_off && E("ss_basic_v2ray_protocol").value == "vmess"));
 	showhide("v2ray_protocol_basic_tr", (v2ray_on && json_off));
-	showhide("v2ray_security_basic_tr", (v2ray_on && json_off));
+	showhide("v2ray_security_basic_tr", (v2ray_on && json_off && E("ss_basic_v2ray_protocol").value == "vmess"));
 	showhide("xray_publicKey_basic_tr", (v2ray_on && json_off && reality_on));
 	showhide("xray_shortId_basic_tr", (v2ray_on && json_off && reality_on));
 	showhide("v2ray_network_basic_tr", (v2ray_on && json_off));
@@ -1654,8 +1718,8 @@ function verifyFields(r) {
 	showhide("v2ray_network_host_basic_tr", ((v2ray_on && json_off && host_on) || (trojan_on && trojango_on && host_on)));
 	showhide("v2ray_network_path_basic_tr", ((v2ray_on && json_off && path_on) || (trojan_on && trojango_on && path_on)));
 	showhide("v2ray_network_tlshost_basic_tr", (v2ray_on && json_off && (tls_on || reality_on)));
-	showhide("v2ray_network_flow_basic_tr", (v2ray_on && json_off && (vision_on || reality_on)));
-	showhide("vision_flow_opt_basic" , (v2ray_on && json_off && (vision_on || reality_on)));
+	showhide("v2ray_network_flow_basic_tr", (v2ray_on && json_off && vision_on));
+	showhide("vision_flow_opt_basic" , (v2ray_on && json_off && vision_on));
 	
 	showhide("v2ray_network_security_basic_tr", (v2ray_on && json_off));
 	showhide("v2ray_mux_enable_basic_tr", ((trojan_on && trojango_on)|| (v2ray_on && json_off)));
@@ -1772,7 +1836,7 @@ function verifyFields(r) {
 			var path_on_2 = E("ss_node_table_v2ray_network").value == "ws" || E("ss_node_table_v2ray_network").value == "h2" || E("ss_node_table_v2ray_network").value == "kcp" ;
 			var tls_on_2 = E("ss_node_table_v2ray_network_security").value == "tls" ;
 			var reality_on_2 = E("ss_node_table_v2ray_protocol").value == "vless" && E("ss_node_table_v2ray_network_security").value == "reality";
-			var vision_on_2 = E("ss_node_table_v2ray_protocol").value == "vless" && E("ss_node_table_v2ray_network").value == "tcp" && (E("ss_node_table_v2ray_network_security").value == "tls" || E("ss_node_table_v2ray_network_security").value == "reality");	
+			var vision_on_2 = xrayFlowAllowed(E("ss_node_table_v2ray_protocol").value, E("ss_node_table_v2ray_network").value, E("ss_node_table_v2ray_network_security").value, E("ss_node_table_v2ray_headtype_tcp").value);	
 
 			showhide("v2ray_headtype_tcp_tr", (E("ss_node_table_v2ray_network").value == "tcp"));
 			showhide("v2ray_headtype_kcp_tr", (E("ss_node_table_v2ray_network").value == "kcp"));
@@ -1781,12 +1845,13 @@ function verifyFields(r) {
 			showhide("v2ray_network_tlshost_tr", tls_on_2 || reality_on_2);
 			showhide("allowinsecure_tr", tls_on_2);
 			showhide("fragment_tr", tls_on_2 || E("ss_node_table_fragment").checked);
-			showhide("v2ray_network_flow_tr", vision_on_2 || reality_on_2);
-			showhide("vision_flow_opt" , vision_on_2 || reality_on_2);
+			showhide("v2ray_network_flow_tr", vision_on_2);
+			showhide("vision_flow_opt" , vision_on_2);
 			showhide("v2ray_network_path_tr", path_on_2);
 			showhide("v2ray_mux_concurrency_tr", (E("ss_node_table_v2ray_mux_enable").checked));
 			showhide("v2ray_json_tr", (E("ss_node_table_v2ray_use_json").checked));
 			showhide("v2ray_alterid_tr", (E("ss_node_table_v2ray_protocol").value == "vmess"));
+			showhide("v2ray_security_tr", (E("ss_node_table_v2ray_protocol").value == "vmess"));
 			showhide("fingerprint_tr", true);
 			showhide("xray_publicKey_tr", reality_on_2);
 			showhide("xray_shortId_tr", reality_on_2);
@@ -2510,7 +2575,7 @@ function tabclickhandler(_type) {
 			var serviceName_on_2 =  E("ss_node_table_v2ray_network").value == "grpc";
 			var path_on_2 = E("ss_node_table_v2ray_network").value == "ws" || E("ss_node_table_v2ray_network").value == "h2" || E("ss_node_table_v2ray_network").value == "kcp";
 			var tlshost_on_2 = E("ss_node_table_v2ray_network_security").value == "tls";
-			var visionhost_on_2 = E("ss_node_table_v2ray_protocol").value == "vless" && E("ss_node_table_v2ray_network").value == "tcp" && (E("ss_node_table_v2ray_network_security").value == "tls" || E("ss_node_table_v2ray_network_security").value == "reality");	
+			var visionhost_on_2 = xrayFlowAllowed(E("ss_node_table_v2ray_protocol").value, E("ss_node_table_v2ray_network").value, E("ss_node_table_v2ray_network_security").value, E("ss_node_table_v2ray_headtype_tcp").value);	
 			var realityhost_on_2 = E("ss_node_table_v2ray_protocol").value == "vless" && E("ss_node_table_v2ray_network_security").value == "reality";
 			showhide("v2ray_headtype_tcp_tr", (E("ss_node_table_v2ray_network").value == "tcp"));
 			showhide("v2ray_headtype_kcp_tr", (E("ss_node_table_v2ray_network").value == "kcp"));
@@ -2520,13 +2585,14 @@ function tabclickhandler(_type) {
 			showhide("v2ray_network_tlshost_tr", tlshost_on_2 || realityhost_on_2);
 			showhide("xray_publicKey_tr", realityhost_on_2);
 			showhide("xray_shortId_tr", realityhost_on_2);
-			showhide("v2ray_network_flow_tr", visionhost_on_2 || realityhost_on_2);
-			showhide("vision_flow_opt", visionhost_on_2 || realityhost_on_2);
+			showhide("v2ray_network_flow_tr", visionhost_on_2);
+			showhide("vision_flow_opt", visionhost_on_2);
 			showhide("allowinsecure_tr", tlshost_on_2 );
 			showhide("fragment_tr", E("ss_node_table_v2ray_network_security").value == "tls" || E("ss_node_table_fragment").checked);
 			showhide("v2ray_mux_concurrency_tr", (E("ss_node_table_v2ray_mux_enable").checked));
 			showhide("v2ray_json_tr", (E("ss_node_table_v2ray_use_json").checked));
 			showhide("v2ray_alterid_tr", (E("ss_node_table_v2ray_protocol").value == "vmess"));
+			showhide("v2ray_security_tr", (E("ss_node_table_v2ray_protocol").value == "vmess"));
 			showhide("fingerprint_tr", true);
 		}
 	}else if (_type == 4) {
@@ -2676,13 +2742,13 @@ function add_ss_node_conf(flag) { //点击添加按钮动作
 		ns[p + "_type_" + node_global_max] = "3";
 	}else if(flag == 'trojan') {
         for (var i = 0; i < paramsTrojan.length; i++) {
-            ns[p + "_" + paramsTrojan[i] + "_" + node_global_max] = $('#ss_node_table' + "_" + paramsTrojan[i]).val();
+            ns[p + "_" + paramsTrojan[i] + "_" + node_global_max] = $.trim($('#ss_node_table' + "_" + paramsTrojan[i]).val());
         }
 		//checkbox value
 		for (var i = 1; i < params4_2.length; i++) {
 			ns[p + "_" + params4_2[i] + "_" + node_global_max] = E(("ss_node_table_" + params4_2[i])).checked ? '1' : '0';
 		}
-        ns[p + "_password_" + node_global_max] = Base64.encode($("#ss_node_table_password").val());
+        ns[p + "_password_" + node_global_max] = Base64.encode($.trim($("#ss_node_table_password").val()));
         ns[p + "_type_" + node_global_max] = "4";
     }
 	if (hy2_on) writeHy2NodeSettings(ns, node_global_max, "ss_node_table_");
@@ -2987,26 +3053,26 @@ function edit_ss_node_conf(flag) { //编辑节点功能，数据重写
 	var params5 = ["name", "server", "mode", "port", "naive_protocol", "naive_user"]; //for naive
 	if (flag == 'shadowsocks') {
 		for (var i = 0; i < params1.length; i++) {
-			ns[p + "_" + params1[i] + "_" + myid] = $('#ss_node_table' + "_" + params1[i]).val();
+			ns[p + "_" + params1[i] + "_" + myid] = $.trim($('#ss_node_table' + "_" + params1[i]).val());
 		}
-		ns[p + "_password_" + myid] = Base64.encode($("#ss_node_table_password").val());
+		ns[p + "_password_" + myid] = Base64.encode($.trim($("#ss_node_table_password").val()));
 		ns[p + "_type_" + myid] = "0";
 	} else if (flag == 'shadowsocksR') {
 		for (var i = 0; i < params2.length; i++) {
-			ns[p + "_" + params2[i] + "_" + myid] = $('#ss_node_table' + "_" + params2[i]).val();
+			ns[p + "_" + params2[i] + "_" + myid] = $.trim($('#ss_node_table' + "_" + params2[i]).val());
 		}
-		ns[p + "_password_" + myid] = Base64.encode($("#ss_node_table_password").val());
+		ns[p + "_password_" + myid] = Base64.encode($.trim($("#ss_node_table_password").val()));
 		ns[p + "_type_" + myid] = "1";
 	} else if (flag == 'naive') {
 		for (var i = 0; i < params5.length; i++) {
-			ns[p + "_" + params5[i] + "_" + myid] = $('#ss_node_table' + "_" + params5[i]).val();
+			ns[p + "_" + params5[i] + "_" + myid] = $.trim($('#ss_node_table' + "_" + params5[i]).val());
 		}
-		ns[p + "_password_" + myid] = Base64.encode($("#ss_node_table_password").val());
+		ns[p + "_password_" + myid] = Base64.encode($.trim($("#ss_node_table_password").val()));
 		ns[p + "_type_" + myid] = "5";
 	} else if (flag == 'v2ray') {
 		//normal value
 		for (var i = 0; i < params4_1.length; i++) {
-			ns[p + "_" + params4_1[i] + "_" + myid] = $('#ss_node_table' + "_" + params4_1[i]).val();
+			ns[p + "_" + params4_1[i] + "_" + myid] = $.trim($('#ss_node_table' + "_" + params4_1[i]).val());
 		}
 		//checkbox value
 		for (var i = 0; i < params4_2.length; i++) {
@@ -3016,13 +3082,13 @@ function edit_ss_node_conf(flag) { //编辑节点功能，数据重写
 		ns[p + "_type_" + myid] = "3";
 	}else if (flag == 'trojan') {
 		for (var i = 0; i < paramsTrojan.length; i++) {
-			ns[p + "_" + paramsTrojan[i] + "_" + myid] = $('#ss_node_table' + "_" + paramsTrojan[i]).val();
+			ns[p + "_" + paramsTrojan[i] + "_" + myid] = $.trim($('#ss_node_table' + "_" + paramsTrojan[i]).val());
 		}
 		//checkbox value
 		for (var i = 1; i < params4_2.length; i++) {
 			ns[p + "_" + params4_2[i] + "_" + myid] = E(("ss_node_table_" + params4_2[i])).checked ? '1' : '0';
 		}
-		ns[p + "_password_" + myid] = Base64.encode($("#ss_node_table_password").val());
+		ns[p + "_password_" + myid] = Base64.encode($.trim($("#ss_node_table_password").val()));
 	    ns[p + "_type_" + myid] = "4";
 	} 
 	if (hy2_on) writeHy2NodeSettings(ns, myid, "ss_node_table_");
@@ -4742,10 +4808,10 @@ function set_cron(action) {
 															<tr id="v2ray_json_tr" style="display: none;">
 																<th width="35%">v2ray json</th>
 																<td>
-																	<textarea placeholder="# 此处填入v2ray json，内容可以是标准的也可以是压缩的
-																	# 请保证你json内的outbound配置正确！！！
+																	<textarea placeholder="# 此处填入 Xray/V2Ray 自定义 JSON（仅提取 outbounds 或旧版 outbound）
+																	# 主运行与测速统一由插件接管 inbounds/log/policy，不保留顶层 routing/dns/stats
 																	# ------------------------------------
-																	# 同样支持vmess://链接填入，格式如下：
+																	# 同样支持 vmess:// 链接填入，格式如下：
 																	vmess://ew0KICAidiI6ICIyIiwNCiAgInBzIjogIjIzMyIsDQogICJhZGQiOiAiMjMzLjIzMy4yMzMuMjMzIiwNCiAgInBvcnQiOiAiMjMzIiwNCiAgImlkIjogImFlY2EzYzViLTc0NzktNDFjMy1hMWUzLTAyMjkzYzg2Y2EzOCIsDQogICJhaWQiOiAiMjMzIiwNCiAgIm5ldCI6ICJ3cyIsDQogICJ0eXBlIjogIm5vbmUiLA0KICAiaG9zdCI6ICJ3d3cuMjMzLmNvbSIsDQogICJwYXRoIjogIi8yMzMiLA0KICAidGxzIjogInRscyINCn0=" rows="12" style="width:99%; font-family:'Lucida Console'; font-size:12px;background:#475A5F;color:#FFFFFF;" id="ss_node_table_v2ray_json" name="ss_node_table_v2ray_json" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" title=""></textarea>
 																</td>
 															</tr>
@@ -5256,7 +5322,7 @@ function set_cron(action) {
 												<tr id="v2ray_json_basic_tr" style="display: none;">
 													<th width="35%"><label for="ss_basic_v2ray_json">自定义 JSON</label></th>
 													<td>
-														<textarea placeholder="粘贴包含 outbound 的 JSON 配置，或 vmess:// 链接。" rows="12" style="width:99%; font-family:'Lucida Console'; font-size:12px;background:#475A5F;color:#FFFFFF;" id="ss_basic_v2ray_json" name="ss_basic_v2ray_json" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" title=""></textarea>
+														<textarea placeholder="粘贴包含 outbounds/outbound 的 JSON 配置（主运行与测速均只提取出站，不保留顶层 routing/dns/policy/stats），或 vmess:// 链接。" rows="12" style="width:99%; font-family:'Lucida Console'; font-size:12px;background:#475A5F;color:#FFFFFF;" id="ss_basic_v2ray_json" name="ss_basic_v2ray_json" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" title=""></textarea>
 													</td>
 												</tr>
 												<tr id="v2ray_binary_update_tr" style="display: none;">

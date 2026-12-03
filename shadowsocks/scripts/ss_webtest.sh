@@ -247,26 +247,9 @@ create_v2ray_json(){
 			return 1
 		fi
 
-		echo_date "webtest: 普通 JSON 节点，原样使用 + 追加 23458 socks inbound ..."
+		echo_date "webtest: 普通自定义 JSON 节点，按主运行统一契约仅提取 outbounds + 23458 socks inbound ..."
 
-		if ! jq '
-			.inbounds = (
-				[
-					{
-						"tag": "webtest-socks",
-						"port": 23458,
-						"listen": "127.0.0.1",
-						"protocol": "socks",
-						"settings": {
-							"auth": "noauth",
-							"udp": false,
-							"ip": "127.0.0.1",
-							"clients": null
-						}
-					}
-				]
-			)
-		' "${SS_WEBTEST_DIR:-/tmp}/tmp_user.json" > "${SS_WEBTEST_DIR:-/tmp}/tmp_v2ray.json"; then
+		if ! ss_xray_write_custom "${SS_WEBTEST_DIR:-/tmp}/tmp_user.json" "${SS_WEBTEST_DIR:-/tmp}/tmp_v2ray.json" 23458 0 "" ""; then
 			rm -f "${SS_WEBTEST_DIR:-/tmp}/tmp_user.json" "${SS_WEBTEST_DIR:-/tmp}/tmp_v2ray.json"
 			return 1
 		fi
@@ -734,11 +717,21 @@ start_webtest(){
 			;;
 		3:*)
 			if [ "$SS2022_webtest" = Y ]; then create_ss2022_json; else create_v2ray_json; fi || { ss_webtest_publish failed; return 1; }
-			ss_webtest_launch xray run "-config=$SS_WEBTEST_DIR/tmp_v2ray.json" || { ss_webtest_publish failed; return 1; }
+			local wt_mem_kb wt_memlimit="48MiB"
+			wt_mem_kb=$(awk '/^MemTotal:/ {print $2; exit}' "${SS_MEMINFO_FILE:-/proc/meminfo}" 2>/dev/null)
+			case "$wt_mem_kb" in ''|*[!0-9]*) wt_mem_kb=0 ;; esac
+			if [ "$wt_mem_kb" -gt 600000 ]; then wt_memlimit="128MiB"
+			elif [ "$wt_mem_kb" -gt 300000 ]; then wt_memlimit="96MiB"; fi
+			GOMEMLIMIT="$wt_memlimit" GOGC=50 ss_webtest_launch xray run "-config=$SS_WEBTEST_DIR/tmp_v2ray.json" || { ss_webtest_publish failed; return 1; }
 			;;
 		4:Trojan|4:Trojan-Go)
 			if [ "$array14" = Trojan ]; then create_trojan_json; else create_trojango_json; fi || { ss_webtest_publish failed; return 1; }
-			ss_webtest_launch xray run "-config=$SS_WEBTEST_DIR/tmp_v2ray.json" || { ss_webtest_publish failed; return 1; }
+			local wt_mem_kb wt_memlimit="48MiB"
+			wt_mem_kb=$(awk '/^MemTotal:/ {print $2; exit}' "${SS_MEMINFO_FILE:-/proc/meminfo}" 2>/dev/null)
+			case "$wt_mem_kb" in ''|*[!0-9]*) wt_mem_kb=0 ;; esac
+			if [ "$wt_mem_kb" -gt 600000 ]; then wt_memlimit="128MiB"
+			elif [ "$wt_mem_kb" -gt 300000 ]; then wt_memlimit="96MiB"; fi
+			GOMEMLIMIT="$wt_memlimit" GOGC=50 ss_webtest_launch xray run "-config=$SS_WEBTEST_DIR/tmp_v2ray.json" || { ss_webtest_publish failed; return 1; }
 			;;
 		4:Hysteria2)
 			create_hy2_json || { ss_webtest_publish failed; return 1; }

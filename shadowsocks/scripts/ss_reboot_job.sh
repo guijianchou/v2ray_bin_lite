@@ -74,7 +74,17 @@ set_ss_trigger_job(){
 }
 
 get_server_resolver(){
-	[ "$ss_basic_server_resolver" == "1" ] && RESOLVER="114.114.114.114"
+	local RESOLVER="" isp_dns1=""
+	if [ "$ss_basic_server_resolver" == "1" ]; then
+		if command -v nvram >/dev/null 2>&1; then
+			isp_dns1=$(nvram get wan0_dns 2>/dev/null | sed 's/ /\n/g' | grep -v 0.0.0.0 | grep -v 127.0.0.1 | sed -n 1p)
+		fi
+		if ss_dns_valid_ipv4 "$isp_dns1"; then
+			RESOLVER="$isp_dns1"
+		else
+			RESOLVER="114.114.114.114"
+		fi
+	fi
 	[ "$ss_basic_server_resolver" == "2" ] && RESOLVER="223.5.5.5"
 	[ "$ss_basic_server_resolver" == "3" ] && RESOLVER="223.6.6.6"
 	[ "$ss_basic_server_resolver" == "4" ] && RESOLVER="114.114.114.114"
@@ -87,9 +97,14 @@ get_server_resolver(){
 	[ "$ss_basic_server_resolver" == "11" ] && RESOLVER="119.29.29.29"
 	[ "$ss_basic_server_resolver" == "13" ] && RESOLVER="8.8.8.8"
 	[ "$ss_basic_server_resolver" == "12" ] && {
-		[ -n "$ss_basic_server_resolver_user" ] && RESOLVER="$ss_basic_server_resolver_user" || RESOLVER="114.114.114.114"
+		if ss_dns_valid_ipv4 "$ss_basic_server_resolver_user"; then
+			RESOLVER="$ss_basic_server_resolver_user"
+		else
+			RESOLVER="114.114.114.114"
+		fi
 	}
-	echo $RESOLVER
+	ss_dns_valid_ipv4 "$RESOLVER" || RESOLVER="114.114.114.114"
+	echo "$RESOLVER"
 }
 
 check_ip_identity(){
@@ -102,8 +117,9 @@ check_ip_identity(){
 
 check_ip(){
 	(
-	local record snapshot host old_ip new_ip current_server policy lock=/var/lock/koolss.lock
+	local record snapshot host old_ip new_ip ip current_server policy lock=/var/lock/koolss.lock
 	local ss_basic_server_resolver ss_basic_server_resolver_user
+	local SS_BOOTSTRAP_IP="" SS_BOOTSTRAP_IPS="" SS_BOOTSTRAP_RESOLVER=""
 	[ "$(dbus get ss_basic_enable)" = 1 ] || exit 0
 	[ "$(dbus get ss_basic_tri_reboot_time)" != 0 ] || exit 0
 	record=$(cat /tmp/ss_host.conf 2>/dev/null) || exit 0
@@ -120,14 +136,13 @@ check_ip(){
 	[ "$(printf '%s\n' "$current_server" | ss_dns_normalize_domains)" = "$host" ] || exit 0
 	ss_basic_server_resolver=$(dbus get ss_basic_server_resolver)
 	ss_basic_server_resolver_user=$(dbus get ss_basic_server_resolver_user)
-	new_ip=$(ss_dns_query_ipv4 "$host" "$(get_server_resolver)" 2)
-	if [ -z "$new_ip" ]; then
+	if ! ss_dns_bootstrap_ipv4_resolve "$host" "$(get_server_resolver)"; then
 		logger "【科学上网插件触发重启功能】：节点IPv4解析失败或超时，保留旧地址，不触发重启。"
 		exit 1
 	fi
 	# DNS rotation is not a change while the currently used address remains valid.
-	printf '%s\n' "$new_ip" | grep -Fxq "$old_ip" && exit 0
-	new_ip=$(printf '%s\n' "$new_ip" | sed -n 1p)
+	printf '%s\n' $SS_BOOTSTRAP_IPS | grep -Fxq "$old_ip" && exit 0
+	new_ip="$SS_BOOTSTRAP_IP"
 	# DNS runs outside the apply lock. A stop/restart in progress wins immediately.
 	# Never unlink this shared lock: ssconfig owns its lifecycle. Its unlock removes
 	# the path, so also reject a detached inode after a concurrent apply finishes.
@@ -149,7 +164,20 @@ check_ip(){
 		logger "【科学上网插件触发重启功能】：服务器IP由${old_ip}变为${new_ip}，重新应用当前启用节点。"
 		sh /koolshare/ss/ssconfig.sh start
 	else
-		logger "【科学上网插件触发重启功能】：服务器IP由${old_ip}变为${new_ip}，重启dnsmasq。"
+		logger "【科学上网插件触发重启功能】：服务器IP由${old_ip}变为${new_ip}，更新白名单并重启dnsmasq。"
+		dbus set "ss_basic_server_ip=$new_ip" >/dev/null 2>&1
+		if command -v ipset >/dev/null 2>&1; then
+			for ip in $SS_BOOTSTRAP_IPS; do
+				ipset -! add white_list "$ip" </dev/null >/dev/null 2>&1
+			done
+		fi
+		if [ -d /jffs/configs/dnsmasq.d ]; then
+			if ss_dns_valid_ipv4 "$SS_BOOTSTRAP_RESOLVER"; then
+				printf 'server=/%s/%s#53\n' "$host" "$SS_BOOTSTRAP_RESOLVER" > /jffs/configs/dnsmasq.d/ss_server.conf 2>/dev/null
+			else
+				rm -f /jffs/configs/dnsmasq.d/ss_server.conf 2>/dev/null
+			fi
+		fi
 		[ -L "/jffs/configs/dnsmasq.d/ss_host.conf" ] && rm -f /jffs/configs/dnsmasq.d/ss_host.conf
 		service restart_dnsmasq >/dev/null 2>&1
 	fi

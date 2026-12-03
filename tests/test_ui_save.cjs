@@ -1253,4 +1253,69 @@ test('Xray sniffing checkbox saves cleanly and VLESS Vision warns on QUIC UDP an
   assert.equal(E('ss_basic_xray_capability_note').style.display, 'none');
 });
 
+test('5.4.2 UI hardening: F04 unknown counts, DNS query meta, F02 REALITY/Vision matrix, ghost flow clear and trim', () => {
+  const {context:c, E} = fixture('VLESS');
+  installVlessPair(c);
+  c.ss_node_sel();
+  // F04: unknown or missing packet count renders — (never fabricated 0 or warn).
+  c.udp_runtime = {ss_runtime_udp_state: 'quic_game', ss_runtime_udp_probe: 'ok',
+    ss_runtime_udp_pkts: 'unknown', ss_runtime_udp_game_pkts: 'unknown',
+    ss_runtime_udp_probe_text: 'UDP链路就绪；TPROXY计数本次读取失败',
+    ss_runtime_dns_state: 'default', ss_runtime_dns_query_state: 'ready',
+    ss_runtime_dns_query_source: 'recheck', ss_runtime_dns_query_time: '12:34:56'};
+  c.update_udp_indicator(); c.update_dns_indicator();
+  assert(E('ss_state4').innerHTML.includes('UDP包') && !E('ss_state4').innerHTML.includes('>0<'));
+  assert(E('ss_state4').innerHTML.includes('—') && !E('ss_state4').innerHTML.includes('ss-metric-warn'));
+  assert(E('ss_state5').title.includes('复测 12:34:56'));
+  // F02: ws + reality, tcp(http) + reality, bad REALITY publicKey/shortId, and non-numeric port/concurrency are rejected.
+  for (const bad of [
+    {v2ray_network: 'ws', v2ray_network_security: 'reality', v2ray_headtype_tcp: 'none', xray_publicKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', xray_shortId: ''},
+    {v2ray_network: 'tcp', v2ray_network_security: 'reality', v2ray_headtype_tcp: 'http', xray_publicKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', xray_shortId: ''},
+    {v2ray_network: 'tcp', v2ray_network_security: 'reality', v2ray_headtype_tcp: 'none', xray_publicKey: '', xray_shortId: ''},
+    {v2ray_network: 'tcp', v2ray_network_security: 'reality', v2ray_headtype_tcp: 'none', xray_publicKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', xray_shortId: 'abc'},
+    {v2ray_network: 'tcp', v2ray_network_security: 'tls', v2ray_headtype_tcp: 'none', port: '99999'},
+    {v2ray_network: 'tcp', v2ray_network_security: 'tls', v2ray_headtype_tcp: 'none', v2ray_mux_concurrency: 'bad'},
+  ]) {
+    c.posts.length = 0; c.alerts.length = 0;
+    E('ss_basic_port').value = '443';
+    E('ss_basic_v2ray_mux_concurrency').value = '';
+    for (const [k, v] of Object.entries(bad)) E('ss_basic_' + k).value = v;
+    c.save();
+    assert.equal(c.posts.length, 0, JSON.stringify(bad));
+    assert(c.alerts.length > 0, JSON.stringify(bad));
+  }
+  // F02: Ghost Vision hidden on gRPC + REALITY and explicitly cleared on save; VLESS hides VMess-only v2ray_security row.
+  c.db_ss.ss_basic_v2ray_network_flow = 'xtls-rprx-vision';
+  c.db_ss.ssconf_basic_v2ray_network_flow_1 = 'xtls-rprx-vision';
+  E('ss_basic_port').value = ' 443 ';
+  E('ss_basic_v2ray_mux_concurrency').value = ' 8 ';
+  E('ss_basic_v2ray_protocol').value = 'vless';
+  E('ss_basic_v2ray_network').value = 'grpc';
+  E('ss_basic_v2ray_headtype_tcp').value = 'none';
+  E('ss_basic_v2ray_network_security').value = 'reality';
+  E('ss_basic_xray_publicKey').value = ' AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA ';
+  E('ss_basic_xray_shortId').value = ' a1b2 ';
+  E('ss_basic_v2ray_network_flow').value = 'xtls-rprx-vision';
+  c.verifyFields();
+  assert.equal(E('v2ray_network_flow_basic_tr').style.display, 'none');
+  assert.equal(E('v2ray_security_basic_tr').style.display, 'none');
+  c.posts.length = 0; c.alerts.length = 0;
+  c.save();
+  assert.equal(c.posts.length, 1, c.alerts.join('; '));
+  const saved = c.posts.pop();
+  assert.equal(saved.ss_basic_v2ray_network_flow, '');
+  assert.equal(saved.ssconf_basic_v2ray_network_flow_1, '');
+  assert.equal(saved.ss_basic_xray_publicKey, 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA');
+  assert.equal(saved.ss_basic_xray_shortId, 'a1b2');
+  // Valid VLESS + TCP + REALITY + Vision preserves flow and shows row.
+  c.db_ss.ss_basic_v2ray_network_flow = '';
+  c.db_ss.ssconf_basic_v2ray_network_flow_1 = '';
+  E('ss_basic_v2ray_network').value = 'tcp';
+  E('ss_basic_v2ray_network_flow').value = 'xtls-rprx-vision';
+  c.verifyFields();
+  assert.equal(E('v2ray_network_flow_basic_tr').style.display, '');
+  c.save();
+  assert.equal(c.posts.pop().ss_basic_v2ray_network_flow, 'xtls-rprx-vision');
+});
+
 console.log(JSON.stringify({ completeSaveRegressions: passed }));
