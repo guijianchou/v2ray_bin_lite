@@ -23,7 +23,7 @@ select_curl(){
 		[ -n "${SS_CA_BUNDLE:-}" ] && [ -r "$SS_CA_BUNDLE" ] && CURL_CA_FILE="$SS_CA_BUNDLE"
 		return 0
 	fi
-	cand=$(command -v ss-curl 2>/dev/null)
+	cand=$(ss_find_bin ss-curl 2>/dev/null)
 	if [ -n "$cand" ] && [ -x "$cand" ] && "$cand" --version >/dev/null 2>&1; then
 		CURL_BIN="$cand"
 		CURL_TOOL="ss-curl"
@@ -230,6 +230,7 @@ while valid_generation "$generation"; do
 		# remote probe failures; clear immediately on local SOCKS/owner failure or an
 		# explicit mismatch verdict, and clear on the 3rd consecutive failure. Never
 		# carry IPs across generation changes.
+		buffered=0
 		if ss_dns_valid_ipv4 "$foreign"; then
 			fg_fail=0
 		elif [ "$prev_gen" = "$generation" ] && ss_dns_valid_ipv4 "$prev_fg"; then
@@ -242,6 +243,7 @@ while valid_generation "$generation"; do
 					if [ "$fg_fail" -lt 3 ]; then
 						foreign="$prev_fg"
 						fg_reason="cached(${fg_reason})"
+						buffered=1
 					fi
 					;;
 			esac
@@ -249,15 +251,23 @@ while valid_generation "$generation"; do
 			fg_fail=0
 		fi
 
-		report="$generation $domestic $foreign"
 		now_time=$(date '+%H:%M:%S' 2>/dev/null || echo '--:--:--')
 		meta="gen=$generation time=$now_time tool=$CURL_TOOL cn=$cn_reason fg=$fg_reason fg_fail=$fg_fail"
 		result=0
+		# Persist meta before report; if buffering depends on advancing fg_fail and
+		# meta write fails, fail closed by clearing the cached foreign IP so the
+		# 3-failure ceiling can never be bypassed.
+		if [ "$prev_meta" != "$meta" ]; then
+			if ! dbus set "ss_runtime_exit_meta=$meta" >/dev/null 2>&1; then
+				result=1
+				if [ "$buffered" = "1" ]; then
+					foreign=-
+				fi
+			fi
+		fi
+		report="$generation $domestic $foreign"
 		if [ "$prev_report" != "$report" ]; then
 			dbus set "ss_runtime_exit_report=$report" || result=$?
-		fi
-		if [ "$prev_meta" != "$meta" ]; then
-			dbus set "ss_runtime_exit_meta=$meta" >/dev/null 2>&1 || :
 		fi
 		# Allow the next apply to launch its probe when it acquires the lifecycle lock.
 		exec 7>&-

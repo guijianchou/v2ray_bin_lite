@@ -235,6 +235,7 @@ fi
 #     filter/SHADOWSOCKS_QUIC_GUARD 直接拒绝应代理的 UDP/443 促回退 TCP。
 #   - 档位 3（含有效 Game 端口）或档位 1（全量 UDP）：保留非 443 UDP/Game 透明代理，仅在 mangle 跳过 UDP/443。
 SS_VISION_NO_UDP443=0
+SS_VISION_ORIG_PLAIN=0
 SS_QUIC_AUTO_ACTIVE=0
 SS_QUIC_AUTO_REASON=""
 SS_QUIC_PROBE_PORT1=23461
@@ -244,6 +245,7 @@ if [ "$ss_basic_type" = "3" ] && [ "$SS2022" != "Y" ]; then
 	if [ "$ss_basic_v2ray_use_json" = "1" ]; then
 		if [ -n "$ss_basic_v2ray_json" ] && printf '%s' "$ss_basic_v2ray_json" | base64_decode 2>/dev/null | ss_xray_is_plain_vision_stdin; then
 			SS_VISION_NO_UDP443=1
+			SS_VISION_ORIG_PLAIN=1
 		fi
 	elif [ "$ss_basic_v2ray_use_json" = "0" ] && [ "$ss_basic_v2ray_protocol" = "vless" ]; then
 		local _vnet="${ss_basic_v2ray_network:-tcp}" _vsec="${ss_basic_v2ray_network_security:-none}"
@@ -253,45 +255,54 @@ if [ "$ss_basic_type" = "3" ] && [ "$SS2022" != "Y" ]; then
 		_vflow=$(ss_xray_trim "${ss_basic_v2ray_network_flow:-}")
 		if [ "$_vnet" = "tcp" ] && [ "$_vhead" != "http" ] && { [ "$_vsec" = "tls" ] || [ "$_vsec" = "reality" ]; } && [ "$_vflow" = "xtls-rprx-vision" ]; then
 			SS_VISION_NO_UDP443=1
+			SS_VISION_ORIG_PLAIN=1
 		fi
 	fi
 fi
 if [ "$ss_basic_quic_auto" = "1" ]; then
 	if [ "$mangle" != "1" ] || { [ "$ss_basic_udp_sync" != "2" ] && [ "$ss_basic_udp_sync" != "3" ]; }; then
 		SS_QUIC_AUTO_REASON="tier_not_applicable"
-	elif ss_xray_quic_auto_eligible; then
+	elif ss_xray_quic_auto_eligible || { [ "$ss_basic_type" = "3" ] && [ "$SS2022" != "Y" ] && [ "$ss_basic_v2ray_use_json" = "1" ] && [ -n "$ss_basic_v2ray_json" ] && printf '%s' "$ss_basic_v2ray_json" | base64_decode | ss_xray_custom_quic_auto_eligible_stdin; }; then
 		SS_QUIC_AUTO_ACTIVE=1
 		SS_VISION_NO_UDP443=0
 		echo_date "已启用 QUIC 优先探测（自动回退 TCP）：TCP 保留原流控，UDP 入站使用客户端 xtls-rprx-vision-udp443 出站（服务端保持普通 xtls-rprx-vision 即可）；启动初期先优先 TCP，HTTP/3 实测通过后放行 QUIC。"
 	else
 		if [ "$ss_basic_type" = "3" ] && [ "$ss_basic_v2ray_use_json" = "1" ]; then
 			SS_QUIC_AUTO_REASON="custom_json"
-			echo_date "提示：自定义 Xray JSON 暂不自动改写双出站，QUIC 优先探测未启用，保持原固定 UDP 策略。"
+			echo_date "提示：当前自定义 Xray JSON 默认出站不符合单目标 VLESS+TCP+(TLS/REALITY)+Vision 条件（或存在冲突 tag），QUIC 优先探测未启用，保持原固定 UDP 策略。"
 		else
 			SS_QUIC_AUTO_REASON="unsupported_node"
-			echo_date "提示：QUIC 优先探测当前仅支持手动 VLESS+TCP+(TLS/REALITY)+Vision 节点，当前节点保持原固定 UDP 策略。"
+			echo_date "提示：QUIC 优先探测当前仅支持 VLESS+TCP+(TLS/REALITY)+Vision 节点（含单主出站自定义 JSON），当前节点保持原固定 UDP 策略。"
 		fi
 	fi
 fi
-if [ "$SS_QUIC_AUTO_ACTIVE" != "1" ] && [ "$SS_VISION_NO_UDP443" = "1" ] && [ "$mangle" = "1" ]; then
-	if [ "$ss_basic_udp_sync" = "2" ]; then
-		if [ "$ss_basic_mode" = "2" ]; then
-			echo_date "当前节点使用普通 xtls-rprx-vision（不支持转发 UDP/443 QUIC）：已自动跳过 QUIC TPROXY，避免黑洞超时；境外 QUIC 由 filter 守卫直接拒绝促浏览器快速回退 TCP。"
-		else
-			echo_date "当前节点使用普通 xtls-rprx-vision（不支持转发 UDP/443 QUIC）：已自动跳过 QUIC TPROXY，并启用跨模式 UDP/443 filter 守卫促回退 TCP（如需代理 QUIC，请开启【QUIC 优先探测】或在客户端改用 xtls-rprx-vision-udp443，服务端保持普通 xtls-rprx-vision 即可）。"
-		fi
-		SS_UDP_DEGRADE="vision_quic"
-		ss_basic_udp_sync="0"
-		mangle=""
-	elif [ "$ss_basic_udp_sync" = "3" ] && command -v validate_game_ports >/dev/null 2>&1 && [ -z "$(validate_game_ports "$ss_basic_udp_sync_game_port")" ]; then
-		echo_date "当前节点使用普通 xtls-rprx-vision 且未配置有效 Game 端口：已自动跳过 QUIC TPROXY，避免黑洞超时。"
-		SS_UDP_DEGRADE="vision_quic"
-		ss_basic_udp_sync="0"
-		mangle=""
-	fi
-fi
+ss_apply_vision_static_fallback
 
 return 0
+}
+
+ss_apply_vision_static_fallback(){
+	if [ "$SS_QUIC_AUTO_ACTIVE" != "1" ] && [ "${SS_VISION_ORIG_PLAIN:-0}" = "1" ]; then
+		SS_VISION_NO_UDP443=1
+	fi
+	if [ "$SS_QUIC_AUTO_ACTIVE" != "1" ] && [ "$SS_VISION_NO_UDP443" = "1" ] && [ "$mangle" = "1" ]; then
+		if [ "$ss_basic_udp_sync" = "2" ]; then
+			if [ "$ss_basic_mode" = "2" ]; then
+				echo_date "当前节点使用普通 xtls-rprx-vision（不支持转发 UDP/443 QUIC）：已自动跳过 QUIC TPROXY，避免黑洞超时；境外 QUIC 由 filter 守卫直接拒绝促浏览器快速回退 TCP。"
+			else
+				echo_date "当前节点使用普通 xtls-rprx-vision（不支持转发 UDP/443 QUIC）：已自动跳过 QUIC TPROXY，并启用跨模式 UDP/443 filter 守卫促回退 TCP（如需代理 QUIC，请开启【QUIC 优先探测】或在客户端改用 xtls-rprx-vision-udp443，服务端保持普通 xtls-rprx-vision 即可）。"
+			fi
+			SS_UDP_DEGRADE="vision_quic"
+			ss_basic_udp_sync="0"
+			mangle=""
+		elif [ "$ss_basic_udp_sync" = "3" ] && type validate_game_ports >/dev/null 2>&1 && [ -z "$(validate_game_ports "$ss_basic_udp_sync_game_port")" ]; then
+			echo_date "当前节点使用普通 xtls-rprx-vision 且未配置有效 Game 端口：已自动跳过 QUIC TPROXY，避免黑洞超时。"
+			SS_UDP_DEGRADE="vision_quic"
+			ss_basic_udp_sync="0"
+			mangle=""
+		fi
+	fi
+	return 0
 }
 
 # SSH 跳过匹配目的 TCP 端口；不解析 ssh 协议，也不改动其它插件的规则。
@@ -496,7 +507,7 @@ ss_kill_main_core(){
 		pid=${entry%%:*}
 		kill "$pid" >/dev/null 2>&1
 	done
-	if command -v usleep >/dev/null 2>&1; then
+	if type usleep >/dev/null 2>&1; then
 		while [ "$tries" -lt 6 ]; do
 			alive=0
 			for entry in $targets; do
@@ -646,7 +657,7 @@ resolv_server_ip(){
 	ss_basic_server_ip=""
 	SS_SERVER_BOOTSTRAP_IPS=""
 	SS_SERVER_BOOTSTRAP_RESOLVER=""
-	if command -v ss_dns_bootstrap_ipv4_resolve >/dev/null 2>&1; then
+	if type ss_dns_bootstrap_ipv4_resolve >/dev/null 2>&1; then
 		ss_dns_bootstrap_ipv4_resolve "$original" "$resolver" && ok=1
 	elif SS_BOOTSTRAP_IP=$(ss_dns_bootstrap_ipv4 "$original" "$resolver"); then
 		SS_BOOTSTRAP_IPS="$SS_BOOTSTRAP_IP"
@@ -660,7 +671,7 @@ resolv_server_ip(){
 		ss_basic_server="$SS_BOOTSTRAP_IP"
 		dbus set "ss_basic_server_ip=$SS_BOOTSTRAP_IP"
 		if ! ss_dns_valid_ipv4 "$original"; then
-			if command -v ss_dns_apply_node_record >/dev/null 2>&1; then
+			if type ss_dns_apply_node_record >/dev/null 2>&1; then
 				ss_dns_apply_node_record "$original" "$SS_BOOTSTRAP_IP" "$SS_BOOTSTRAP_RESOLVER" /jffs/configs/dnsmasq.d/ss_server.conf /tmp/ss_host.conf
 			else
 				if ss_dns_valid_ipv4 "$SS_BOOTSTRAP_RESOLVER"; then
@@ -1240,7 +1251,7 @@ resolve_node_ip4json(){
 	ss_basic_server_ip=""
 	SS_SERVER_BOOTSTRAP_IPS=""
 	SS_SERVER_BOOTSTRAP_RESOLVER=""
-	if command -v ss_dns_bootstrap_ipv4_resolve >/dev/null 2>&1; then
+	if type ss_dns_bootstrap_ipv4_resolve >/dev/null 2>&1; then
 		ss_dns_bootstrap_ipv4_resolve "$node_server" "$resolver" && ok=1
 	elif SS_BOOTSTRAP_IP=$(ss_dns_bootstrap_ipv4 "$node_server" "$resolver"); then
 		SS_BOOTSTRAP_IPS="$SS_BOOTSTRAP_IP"
@@ -1256,7 +1267,7 @@ resolve_node_ip4json(){
 	SS_SERVER_BOOTSTRAP_RESOLVER="$SS_BOOTSTRAP_RESOLVER"
 	dbus set "ss_basic_server_ip=$SS_BOOTSTRAP_IP"
 	if ! ss_dns_valid_ipv4 "$node_server"; then
-		if command -v ss_dns_apply_node_record >/dev/null 2>&1; then
+		if type ss_dns_apply_node_record >/dev/null 2>&1; then
 			ss_dns_apply_node_record "$node_server" "$SS_BOOTSTRAP_IP" "$SS_BOOTSTRAP_RESOLVER" /jffs/configs/dnsmasq.d/ss_server.conf /tmp/ss_host.conf
 		else
 			if ss_dns_valid_ipv4 "$SS_BOOTSTRAP_RESOLVER"; then
@@ -1313,7 +1324,7 @@ ss_xray_assemble_custom(){
 		echo_date "自定义JSON缺少有效outbounds配置。"
 		return 1
 	fi
-	if ! ss_xray_write_custom "$raw_file" "$out_file" "$socks_port" 1 "$mangle" "$dns_port"; then
+	if ! ss_xray_write_custom "$raw_file" "$out_file" "$socks_port" 1 "$mangle" "$dns_port" "${SS_QUIC_AUTO_ACTIVE:-0}" "$SS_QUIC_PROBE_PORT1" "$SS_QUIC_PROBE_PORT2"; then
 		echo_date "自定义Xray配置文件组装失败。"
 		rm -f "$out_file"
 		return 1
@@ -1376,9 +1387,10 @@ ss_choose_quic_probe_ports(){
 		SS_QUIC_PROBE_PORT2="$cand2"
 		return 0
 	fi
-	echo_date "警告：无法为 QUIC 探针找到两个空闲回环 UDP 端口，本次回退为固定 UDP 策略。"
+	echo_date "警告：无法为 QUIC 探针找到两个空闲回环 UDP 端口，本次停用自动探测并重新应用原节点静态 UDP 策略。"
 	SS_QUIC_AUTO_ACTIVE=0
 	SS_QUIC_AUTO_REASON="probe_ports_busy"
+	ss_apply_vision_static_fallback
 	return 1
 }
 
@@ -1416,6 +1428,7 @@ create_v2ray_json(){
 			return 1
 		fi
 		echo_date 解析V2Ray配置文件...
+		[ "${SS_QUIC_AUTO_ACTIVE:-0}" = "1" ] && ss_choose_quic_probe_ports || :
 		if ! ss_xray_assemble_custom "$V2RAY_CONFIG_FILE_TMP" "$V2RAY_CONFIG_FILE"; then
 			rm -rf "$V2RAY_CONFIG_FILE_TMP" "$V2RAY_CONFIG_FILE"
 			return 1
@@ -1424,7 +1437,9 @@ create_v2ray_json(){
 		if [ "${ss_basic_xray_sniffing:-0}" = "1" ]; then
 			echo_date "Xray 透明入站流量嗅探已开启（HTTP/TLS）。"
 		fi
-		if ss_xray_is_plain_vision_config "$V2RAY_CONFIG_FILE" && [ "$mangle" = "1" ]; then
+		if [ "${SS_QUIC_AUTO_ACTIVE:-0}" = "1" ] && [ "$mangle" = "1" ]; then
+			echo_date "QUIC 自动探测双出站已生成：TCP 保留原自定义出站，UDP/探针（127.0.0.1:${SS_QUIC_PROBE_PORT1}/${SS_QUIC_PROBE_PORT2}）经 agentout-udp（xtls-rprx-vision-udp443）。"
+		elif ss_xray_is_plain_vision_config "$V2RAY_CONFIG_FILE" && [ "$mangle" = "1" ]; then
 			echo_date "提示：当前自定义出站使用普通 xtls-rprx-vision，Xray 会主动拒绝 UDP/443（QUIC）；mangle 链将自动跳过 UDP/443 交由兜底回退 TCP，并保留其余非 443 UDP 透明代理。"
 		fi
 
@@ -2351,7 +2366,7 @@ flush_nat(){
 	# 升级清理：只拆除旧“全部”档中可证明归属插件的 DNSF、DoT/DoH bypass 与 ss_doh。
 	# 无所有权标记的 PREROUTING DNAT 不能与用户规则可靠区分，由函数内的边界说明处理。
 	clean_legacy_dns_force
-	if command -v ip6tables >/dev/null 2>&1; then
+	if type ip6tables >/dev/null 2>&1; then
 		while ip6tables -t filter -D FORWARD -j SHADOWSOCKS_IPV6 >/dev/null 2>&1; do :; done
 		ip6tables -t filter -F SHADOWSOCKS_IPV6 >/dev/null 2>&1
 		ip6tables -t filter -X SHADOWSOCKS_IPV6 >/dev/null 2>&1
@@ -2375,7 +2390,7 @@ flush_nat(){
 apply_ipv6_leak_guard(){
 	[ "$ss_basic_mode" == "2" ] || return 0
 	[ "$(nvram get ipv6_service)" != "disabled" ] || return 0
-	command -v ip6tables >/dev/null 2>&1 || return 0
+	type ip6tables >/dev/null 2>&1 || return 0
 
 	ip6tables -t filter -N SHADOWSOCKS_IPV6 >/dev/null 2>&1
 	ip6tables -t filter -F SHADOWSOCKS_IPV6 >/dev/null 2>&1
@@ -2619,8 +2634,8 @@ apply_quic_guard(){
 		case "$acl_m" in 2|3|6) need_chn=1 ;; esac
 	done
 	if [ "$need_chn" = "1" ] && ! ipset list chnroute 2>/dev/null | grep -qE '^[0-9]'; then
-		echo_date "警告：chnroute集未就绪，跳过跨模式 UDP/443 守卫。"
-		return 0
+		echo_date "警告：chnroute集未就绪，无法安装跨模式 UDP/443 守卫。"
+		return 1
 	fi
 	QUIC_GUARD_FAILED=0
 	quic_guard_rule -N SHADOWSOCKS_QUIC_GUARD
@@ -2653,10 +2668,11 @@ apply_quic_guard(){
 	if [ "$QUIC_GUARD_FAILED" == "1" ]; then
 		clear_quic_guard
 		echo_date "跨模式 UDP/443 守卫写入失败，已撤销本次守卫，避免误拦直连流量。"
-		return 0
+		return 1
 	fi
 	QUIC_GUARD_ACTIVE=1
 	echo_date "跨模式 UDP/443（QUIC）守卫已就绪：未接管应代理 QUIC 时自动拒绝促客户端快速回退 TCP。"
+	return 0
 }
 
 # 5.2.x 的“全部”档已删除，但升级时必须拆掉它曾创建的规则与集合。
@@ -2923,7 +2939,7 @@ ss_udp_state_publish_stop(){
 	local st="$1" txt="$2" probe="$3" ptext="$4" prefix="${5:-disabled}" lock locked=0 key token
 	lock=$(ss_udp_state_lock_file)
 	token=$(ss_udp_next_token "$prefix")
-	if command -v flock >/dev/null 2>&1 && ( : >> "$lock" ) 2>/dev/null; then
+	if type flock >/dev/null 2>&1 && ( : >> "$lock" ) 2>/dev/null; then
 		exec 6>> "$lock"
 		flock -x 6 2>/dev/null && locked=1
 	fi
@@ -2946,7 +2962,7 @@ ss_udp_state_mark_rebuilding(){
 	local lock locked=0 token
 	lock=$(ss_udp_state_lock_file)
 	token=$(ss_udp_next_token rebuilding)
-	if command -v flock >/dev/null 2>&1 && ( : >> "$lock" ) 2>/dev/null; then
+	if type flock >/dev/null 2>&1 && ( : >> "$lock" ) 2>/dev/null; then
 		exec 6>> "$lock"
 		flock -x 6 2>/dev/null && locked=1
 	fi
@@ -3040,7 +3056,7 @@ write_udp_runtime_state(){
 	# 用独立短发布锁原子写入档位、新代际 token 并清空上一代探针样本，随后立刻释放，避免与同步调用的 cru/udp.sh 死锁。
 	lock=$(ss_udp_state_lock_file)
 	token=$(ss_udp_next_token active)
-	if command -v flock >/dev/null 2>&1 && ( : >> "$lock" ) 2>/dev/null; then
+	if type flock >/dev/null 2>&1 && ( : >> "$lock" ) 2>/dev/null; then
 		exec 6>> "$lock"
 		flock -x 6 2>/dev/null && locked=1
 	fi
@@ -3285,7 +3301,39 @@ apply_nat_rules(){
 		SS_UDP_DEGRADE="rules"
 	fi
 	apply_forward_guard
-	apply_quic_guard
+	if ! apply_quic_guard; then
+		if [ "${SS_QUIC_AUTO_ACTIVE:-0}" = "1" ]; then
+			echo_date "！！！跨模式 UDP/443 守卫未就绪，无法保证 QUIC 回退时零直连泄漏，已停用本次 QUIC 优先探测。"
+			SS_QUIC_AUTO_ACTIVE=0
+			SS_QUIC_AUTO_REASON="guard_failed"
+			if [ "$mangle" == "1" ]; then
+				if [ "${SS_VISION_ORIG_PLAIN:-0}" = "1" ]; then
+					if [ "$ss_basic_udp_sync" == "3" ] && [ -n "$GAME_PORTS" ]; then
+						local _qg_del=0
+						while [ "$_qg_del" -lt 16 ] && iptables -t mangle -D PREROUTING -i br+ -p udp --dport 443 -j SHADOWSOCKS >/dev/null 2>&1; do
+							_qg_del=$((_qg_del + 1))
+						done
+						SS_VISION_NO_UDP443=1
+						save_udp_rules >/dev/null 2>&1 || :
+					else
+						clear_udp_rules
+						clear_udp_route
+						mangle=""
+						GAME_PORTS=""
+						SS_VISION_NO_UDP443=1
+						SS_UDP_DEGRADE="rules"
+					fi
+				else
+					# 原节点本身为 -udp443：移除初始 443 RETURN，回归其固定 TPROXY 策略，避免无守卫的 mangle RETURN。
+					local _qg_del=0
+					while [ "$_qg_del" -lt 16 ] && iptables -t mangle -D SHADOWSOCKS -p udp --dport 443 -j RETURN >/dev/null 2>&1; do
+						_qg_del=$((_qg_del + 1))
+					done
+					save_udp_rules >/dev/null 2>&1 || :
+				fi
+			fi
+		fi
+	fi
 	apply_ipv6_leak_guard
 	# QOS开启的情况下
 	QOSO=`iptables -t mangle -S | grep -o QOSO | wc -l`

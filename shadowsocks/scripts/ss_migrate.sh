@@ -80,7 +80,7 @@ ss_remove_retired_node_options(){
 
 ss_remove_retired_subscription_jobs(){
 	# 旧固件 cru 按任务名删除；只移除本插件已退役的节点订阅任务。
-	command -v cru >/dev/null 2>&1 || return 0
+	type cru >/dev/null 2>&1 || return 0
 	cru d ssnodeupdate >/dev/null 2>&1
 }
 

@@ -1111,7 +1111,14 @@ test('Exit IPv4 values attach to the correct path and reject stale and malformed
     ss_runtime_exit_meta:'gen=21-2 time=20:15:00 tool=ss-curl cn=bili:ok fg=cf1:curl_60_ca fg_fail=1'
   });
   assert(dom.innerHTML.includes('1.2.3.4') && dom.title.includes('ss-curl'));
-  assert(foreign.innerHTML.includes('未确认') && foreign.title.includes('TLS 证书校验失败'));
+  assert(foreign.innerHTML.includes('未确认') && foreign.title.includes('TLS 证书验证失败'));
+  // Torn-read guard: ready IPv4 must not display stale non-cached error reason.
+  c.showExitAddresses({
+    ss_runtime_exit_generation:'21-2',
+    ss_runtime_exit_report:'21-2 1.2.3.4 5.6.7.8',
+    ss_runtime_exit_meta:'gen=21-2 time=20:15:01 tool=ss-curl cn=bilibili:ok fg=1.1.1.1:curl_28_timeout fg_fail=1'
+  });
+  assert(foreign.innerHTML.includes('5.6.7.8') && !foreign.title.includes('探测超时'));
   c.setStatusPower(true);assert(dom.hidden && foreign.hidden);assert.equal(foreign.innerHTML,'');assert.equal(foreign.getAttribute('data-state'),'off');
   c.setStatusPower(false);report('21-2','21-2 1.2.3.4 5.6.7.8');assert(dom.innerHTML.includes('检测中'));
   c.exitWaitingSince-=31000;report('21-2', '');assert(dom.innerHTML.includes('未确认'));
@@ -1497,11 +1504,13 @@ test('5.4.4 UI: QUIC auto-probe toggle, client-only Vision note, and runtime pol
   const cases = [
     ['quic_allowed', 'passed', 'gen=500-1 target=cloudflare ver=3 code=200 ms=210 reason=ok time=20:01:00', 'QUIC 已放行', 'H3/200 210ms'],
     ['quic_allowed', 'suspect', 'gen=500-1 target=google ver=0 code=0 ms=0 reason=confirming time=20:02:00', 'QUIC 复核中', 'confirming'],
+    ['quic_allowed', 'probe_error', 'gen=500-1 target=none ver=0 code=0 ms=0 reason=rule_drift_abort(ok) time=20:02:30', 'QUIC 已放行 · 探测/控制异常', 'rule_drift_abort'],
     ['prefer_tcp', 'pending', 'gen=500-1 target=none ver=0 code=0 ms=0 reason=initial time=20:00:00', 'QUIC 探测中 · 暂优先 TCP', 'initial'],
     ['prefer_tcp', 'recovering', 'gen=500-1 target=cloudflare ver=3 code=200 ms=190 reason=hysteresis_1 time=20:06:00', 'QUIC 恢复复核 · 暂优先 TCP', 'hysteresis_1'],
     ['prefer_tcp', 'path_failed', 'gen=500-1 target=google ver=0 code=0 ms=0 reason=h3_failed_tcp_ok time=20:03:00', 'QUIC 失败 · 已回退 TCP', 'h3_failed_tcp_ok'],
     ['prefer_tcp', 'node_down', 'gen=500-1 target=none ver=0 code=0 ms=0 reason=h3_and_tcp_failed time=20:04:00', '节点暂不可达', 'h3_and_tcp_failed'],
     ['prefer_tcp', 'probe_error', 'gen=500-1 target=none ver=0 code=0 ms=0 reason=no_http3_tool time=20:05:00', 'QUIC 探测异常 · 暂优先 TCP', 'no_http3_tool'],
+    ['prefer_tcp', 'site_error', 'gen=500-1 target=google ver=3 code=403 ms=120 reason=cloudflare:http_403+google:http_403 time=20:05:30', 'QUIC 探测异常 · 暂优先 TCP', 'http_403'],
     ['unavailable', 'unsupported', 'gen=500-1 target=none ver=0 code=0 ms=0 reason=custom_json time=20:00:00', '自动 QUIC 不适用', 'custom_json'],
   ];
   for (const [policy, state, meta, chip, tipPart] of cases) {
@@ -1522,6 +1531,14 @@ test('5.4.4 UI: QUIC auto-probe toggle, client-only Vision note, and runtime pol
   });
   c.update_udp_indicator();
   assert(!E('ss_state4').innerHTML.includes('QUIC 已放行'));
+
+  // 5.4.5 UI/UX regressions: compact aligned select widths, dark scrollbars, concise labels & refined callouts.
+  const css = fs.readFileSync('shadowsocks/res/shadowsocks.css', 'utf8');
+  assert(css.includes('#tablet_1 #ssconf_basic_node,\n#tablet_1 #ss_basic_mode') && css.includes('width: 220px !important;'));
+  assert(css.includes('#tablet_2 #ss_basic_udp_sync') && css.includes('width: 260px;'));
+  assert(css.includes('color-scheme: dark;') && css.includes('.ss-hint-tag') && css.includes('.ss-field-notice'));
+  assert(!asp.includes('DNS劫持（原chromecast功能）'));
+  assert(asp.includes('ss-hint-tag') && asp.includes('ss-field-notice'));
 });
 
 console.log(JSON.stringify({ completeSaveRegressions: passed }));

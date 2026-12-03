@@ -64,6 +64,27 @@ ss_xray_quic_auto_eligible(){
 		{ [ "$flow" = "xtls-rprx-vision" ] || [ "$flow" = "xtls-rprx-vision-udp443" ]; }
 }
 
+# Returns 0 when a decoded custom Xray JSON on stdin has an eligible default outbound
+# (outbounds[0] itself — never skipping a leading fragment/freedom outbound) that is
+# single-target VLESS + TCP (non-HTTP) + TLS/REALITY + Vision with no colliding agentout-udp tag.
+ss_xray_custom_quic_auto_eligible_stdin(){
+	jq -e '
+		((.outbounds // (if .outbound then [.outbound] else [] end))
+		 | if type == "array" then . else [] end) as $outs
+		| ($outs | length > 0)
+		  and ($outs | all(.[]; (.tag // "") != "agentout-udp"))
+		  and (($outs[0] // {}) as $o
+		       | ($o.protocol == "vless")
+		         and (($o.settings.vnext | type) == "array") and (($o.settings.vnext | length) == 1)
+		         and (($o.settings.vnext[0].users | type) == "array") and (($o.settings.vnext[0].users | length) == 1)
+		         and (($o.streamSettings.network // "tcp") == "tcp")
+		         and (($o.streamSettings.tcpSettings.header.type // "none") != "http")
+		         and ((($o.streamSettings.security // "none") == "tls") or (($o.streamSettings.security // "none") == "reality"))
+		         and ((($o.settings.vnext[0].users[0].flow // "") == "xtls-rprx-vision")
+		              or (($o.settings.vnext[0].users[0].flow // "") == "xtls-rprx-vision-udp443")))
+	' >/dev/null 2>&1
+}
+
 # Shared by runtime and webtest. Generate JSON with jq arguments, never by
 # interpolating credentials/headers into JSON text. Uses firmware jq 1.5.
 ss_xray_outbounds(){
@@ -257,11 +278,36 @@ ss_xray_write_manual(){
 }
 
 ss_xray_write_custom(){
-	local raw_file="$1" output="$2" socks_port="$3" redir="$4" udp="$5" dns_port="$6" sniffing="${ss_basic_xray_sniffing:-0}" outbounds
+	local raw_file="$1" output="$2" socks_port="$3" redir="$4" udp="$5" dns_port="$6"
+	local quic_auto="${7:-0}" qport1="${8:-23461}" qport2="${9:-23462}"
+	local sniffing="${ss_basic_xray_sniffing:-0}" outbounds
 	outbounds=$(ss_xray_extract_outbounds "$raw_file") || return 1
-	jq -n --argjson outbounds "$outbounds" --arg socks "$socks_port" --arg redir "$redir" --arg udp "$udp" --arg dns "$dns_port" --arg sniff "$sniffing" '
+	if [ "$quic_auto" = "1" ] && [ "$udp" = "1" ]; then
+		case "$qport1:$qport2" in
+			''|0*|*:0*|*[!0-9:]*) return 1 ;;
+		esac
+		[ "$qport1" -ge 1 ] && [ "$qport1" -le 65535 ] && [ "$qport2" -ge 1 ] && [ "$qport2" -le 65535 ] && [ "$qport1" != "$qport2" ] || return 1
+	else
+		quic_auto="0"
+	fi
+	jq -n --argjson outbounds "$outbounds" --arg socks "$socks_port" --arg redir "$redir" --arg udp "$udp" \
+		--arg dns "$dns_port" --arg sniff "$sniffing" --arg qauto "$quic_auto" --arg qp1 "$qport1" --arg qp2 "$qport2" '
 		def sniff_cfg: if $sniff == "1" then {sniffing:{enabled:true,destOverride:["http","tls"],routeOnly:false}} else {} end;
-		{
+		($outbounds[0] // {}) as $primary
+		| (($qauto == "1") and ($udp == "1")
+		   and ($outbounds | all(.[]; (.tag // "") != "agentout-udp"))
+		   and ($primary.protocol == "vless")
+		   and (($primary.settings.vnext | type) == "array") and (($primary.settings.vnext | length) == 1)
+		   and (($primary.settings.vnext[0].users | type) == "array") and (($primary.settings.vnext[0].users | length) == 1)
+		   and (($primary.streamSettings.network // "tcp") == "tcp")
+		   and (($primary.streamSettings.tcpSettings.header.type // "none") != "http")
+		   and ((($primary.streamSettings.security // "none") == "tls") or (($primary.streamSettings.security // "none") == "reality"))
+		   and ((($primary.settings.vnext[0].users[0].flow // "") == "xtls-rprx-vision")
+		        or (($primary.settings.vnext[0].users[0].flow // "") == "xtls-rprx-vision-udp443"))) as $use_qauto
+		| (if $use_qauto then
+			$outbounds + [($primary | .tag = "agentout-udp" | .settings.vnext[0].users[0].flow = "xtls-rprx-vision-udp443" | del(.mux))]
+		   else $outbounds end) as $final_outbounds
+		| {
 			log:{access:"/dev/null",error:"/tmp/v2ray_log.log",loglevel:"error"},
 			policy:{levels:{
 				"0":{handshake:4,connIdle:180,uplinkOnly:1,downlinkOnly:2,bufferSize:4},
@@ -271,8 +317,14 @@ ss_xray_write_custom(){
 			 ((if $socks != "" then [{tag:"in-socks",listen:"127.0.0.1",port:($socks|tonumber),protocol:"socks",settings:{auth:"noauth",udp:($redir == "1"),ip:"127.0.0.1"}}] else [] end)
 			 + (if $redir == "1" then [{tag:"in-redir",listen:"0.0.0.0",port:3333,protocol:"dokodemo-door",settings:{network:"tcp",followRedirect:true},streamSettings:{sockopt:{tproxy:"redirect"}}} + sniff_cfg] else [] end)
 			 + (if $udp == "1" then [{tag:"in-tproxy",listen:"0.0.0.0",port:3333,protocol:"dokodemo-door",settings:{network:"udp",followRedirect:true},streamSettings:{sockopt:{tproxy:"tproxy"}}}] else [] end)
+			 + (if $use_qauto then [
+				{tag:"in-quic-probe-1",listen:"127.0.0.1",port:($qp1|tonumber),protocol:"dokodemo-door",settings:{address:"www.cloudflare.com",port:443,network:"udp"}},
+				{tag:"in-quic-probe-2",listen:"127.0.0.1",port:($qp2|tonumber),protocol:"dokodemo-door",settings:{address:"www.google.com",port:443,network:"udp"}}
+			   ] else [] end)
 			 + (if $dns != "" then [{tag:"in-dns",listen:"127.0.0.1",port:($dns|tonumber),protocol:"dokodemo-door",settings:{address:"8.8.8.8",port:53,network:"udp"}}] else [] end))
-		} | . + {outbounds: $outbounds}
+		}
+		| . + {outbounds: $final_outbounds}
+		+ (if $use_qauto then {routing:{rules:[{type:"field",inboundTag:["in-tproxy","in-quic-probe-1","in-quic-probe-2"],outboundTag:"agentout-udp"}]}} else {} end)
 	' > "$output.tmp" || { rm -f "$output.tmp"; return 1; }
 	mv -f "$output.tmp" "$output"
 }

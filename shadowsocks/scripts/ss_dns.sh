@@ -199,15 +199,41 @@ ss_dns_local_53_ready(){
 }
 
 ss_dns_runtime_guard(){
-	local revision="$1" generation="$2" require_both="${3:-0}"
+	local revision="$1" generation="$2" require_both="${3:-0}" udp_token=""
 	if [ "$require_both" = "1" ]; then
 		[ -n "$revision" ] && [ -n "$generation" ] || return 1
 	else
 		[ -n "$revision$generation" ] || return 0
 	fi
 	[ "$(dbus get ss_basic_enable 2>/dev/null)" = "1" ] || return 1
+	udp_token=$(dbus get ss_runtime_udp_token 2>/dev/null)
+	case "$udp_token" in rebuilding-*) return 1 ;; esac
 	[ -z "$revision" ] || [ "$(dbus get ss_runtime_config_revision 2>/dev/null)" = "$revision" ] || return 1
 	[ -z "$generation" ] || [ "$(dbus get ss_runtime_exit_generation 2>/dev/null)" = "$generation" ] || return 1
+	return 0
+}
+
+ss_dns_publish_runtime_state(){
+	local state="$1" source="$2" revision="$3" generation="$4" require_both="$5"
+	local lock="${SS_LIFECYCLE_LOCK:-/var/lock/koolss.lock}" locked=0 now_time=""
+	if [ -n "$revision$generation" ] && type flock >/dev/null 2>&1; then
+		if ! ( : >> "$lock" ) 2>/dev/null; then
+			lock="/tmp/koolss.lock"
+		fi
+		if ( : >> "$lock" ) 2>/dev/null; then
+			exec 8>> "$lock"
+			flock -x 8 2>/dev/null && locked=1
+		fi
+	fi
+	if ! ss_dns_runtime_guard "$revision" "$generation" "$require_both"; then
+		[ "$locked" = "1" ] && { flock -u 8 2>/dev/null || :; exec 8>&-; }
+		return 2
+	fi
+	now_time=$(date '+%H:%M:%S' 2>/dev/null)
+	dbus set ss_runtime_dns_query_state="$state" >/dev/null 2>&1
+	dbus set ss_runtime_dns_query_source="$source" >/dev/null 2>&1
+	[ -n "$now_time" ] && dbus set ss_runtime_dns_query_time="$now_time" >/dev/null 2>&1
+	[ "$locked" = "1" ] && { flock -u 8 2>/dev/null || :; exec 8>&-; }
 	return 0
 }
 
@@ -216,7 +242,7 @@ ss_dns_runtime_guard(){
 # Optional revision/generation prevent an async background check from overwriting a newer apply.
 ss_dns_verify_runtime(){
 	local revision="${1:-}" generation="${2:-}" source="${3:-startup}"
-	local attempt=0 max_attempts=2 query_timeout=5 wait_53=0 now_time="" require_both=0
+	local attempt=0 max_attempts=2 query_timeout=5 wait_53=0 require_both=0 pub_rc=0
 	if [ "$source" = "recheck" ]; then
 		max_attempts=1
 		query_timeout=3
@@ -234,21 +260,16 @@ ss_dns_verify_runtime(){
 	while [ "$attempt" -lt "$max_attempts" ]; do
 		ss_dns_runtime_guard "$revision" "$generation" "$require_both" || return 0
 		if ss_dns_query_ipv4 www.google.com 127.0.0.1 "$query_timeout" >/dev/null; then
-			ss_dns_runtime_guard "$revision" "$generation" "$require_both" || return 0
-			now_time=$(date '+%H:%M:%S' 2>/dev/null)
-			dbus set ss_runtime_dns_query_state=ready >/dev/null 2>&1
-			dbus set ss_runtime_dns_query_source="$source" >/dev/null 2>&1
-			[ -n "$now_time" ] && dbus set ss_runtime_dns_query_time="$now_time" >/dev/null 2>&1
+			pub_rc=0
+			ss_dns_publish_runtime_state ready "$source" "$revision" "$generation" "$require_both" || pub_rc=$?
 			return 0
 		fi
 		attempt=$((attempt + 1))
 		[ "$attempt" -lt "$max_attempts" ] && sleep 2
 	done
-	ss_dns_runtime_guard "$revision" "$generation" "$require_both" || return 0
-	now_time=$(date '+%H:%M:%S' 2>/dev/null)
-	dbus set ss_runtime_dns_query_state=degraded >/dev/null 2>&1
-	dbus set ss_runtime_dns_query_source="$source" >/dev/null 2>&1
-	[ -n "$now_time" ] && dbus set ss_runtime_dns_query_time="$now_time" >/dev/null 2>&1
+	pub_rc=0
+	ss_dns_publish_runtime_state degraded "$source" "$revision" "$generation" "$require_both" || pub_rc=$?
+	[ "$pub_rc" = "2" ] && return 0
 	[ "$source" = "startup" ] && echo_date "DNS实际查询未成功：本地服务已启动，但上游或网络暂不可达；代理继续运行。"
 	return 1
 }

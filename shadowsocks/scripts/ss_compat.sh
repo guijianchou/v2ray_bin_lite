@@ -33,3 +33,30 @@ ss_content_md5(){
 	[ "${#digest}" -eq 32 ] || return 1
 	printf '%s\n' "$digest"
 }
+
+# BusyBox 1.17 ash on Merlin 380 does not implement `command -v`.
+# `type` is built into ash/dash/bash and works for both functions and PATH binaries.
+ss_has_cmd(){
+	[ -n "${1:-}" ] && type "$1" >/dev/null 2>&1
+}
+
+# Resolve an executable path purely via PATH walk (no `command -v` or `which`).
+ss_find_bin(){
+	local name="$1" old_ifs dir
+	case "$name" in
+		'') return 1 ;;
+		*/*) [ -x "$name" ] && [ ! -d "$name" ] && { printf '%s\n' "$name"; return 0; }; return 1 ;;
+	esac
+	old_ifs="$IFS"
+	IFS=:
+	for dir in $PATH; do
+		[ -n "$dir" ] || dir="."
+		if [ -x "$dir/$name" ] && [ ! -d "$dir/$name" ]; then
+			IFS="$old_ifs"
+			printf '%s\n' "$dir/$name"
+			return 0
+		fi
+	done
+	IFS="$old_ifs"
+	return 1
+}

@@ -741,10 +741,10 @@ function openssHint(itemNum) {
 		_caption = "Xray 流量嗅探";
 	} else if (itemNum == 123) {
 		width = "680px";
-		statusmenu = "<b>对手动 VLESS + TCP + TLS/REALITY + Vision 节点启用主动 HTTP/3 探测与自动回退 TCP。</b>";
+		statusmenu = "<b>对 VLESS + TCP + TLS/REALITY + Vision 节点（含单主出站自定义 JSON）启用主动 HTTP/3 探测与自动回退 TCP。</b>";
 		statusmenu += "<br /><br /><b>原理：</b>单 Xray 核心内保留原 TCP 出站（不改动你的 TCP 流控），仅为 UDP 透明入站与回环探针派生客户端 <code>xtls-rprx-vision-udp443</code> 出站；<b>服务端账号保持普通 <code>xtls-rprx-vision</code> 即可</b>，无需修改服务端配置。";
 		statusmenu += "<br /><br /><b>先探后放与回退：</b>启动初期先跳过 UDP/443 接管，由跨模式 filter 守卫拒绝应代理的 QUIC 促浏览器立即走 TCP；后台经代理实测真实 HTTP/3（Cloudflare / Google）成功后放行 UDP/443；若运行中连续探测失败且 TCP 对照正常，自动重新跳过 UDP/443 回退 TCP，Game 与黑名单非 443 UDP 不受影响。";
-		statusmenu += "<br /><br /><b>范围边界：</b>仅在「仅代理 QUIC」「仅代理 QUIC+Game」档位对受控手动 VLESS + Vision 节点生效；自定义 JSON 或其它协议节点不受影响并保持原固定策略。";
+		statusmenu += "<br /><br /><b>范围边界：</b>仅在「仅代理 QUIC」「仅代理 QUIC+Game」档位对 VLESS + TCP(非HTTP) + TLS/REALITY + Vision 节点生效（自定义 JSON 需主出站符合条件且不含冲突的 <code>agentout-udp</code> tag）；其它协议节点不受影响并保持原固定策略。";
 		_caption = "QUIC 优先探测与自动回退";
 	} else if (itemNum == 120) {
 		width = "650px";

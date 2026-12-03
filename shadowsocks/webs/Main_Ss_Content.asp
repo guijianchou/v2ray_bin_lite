@@ -1325,7 +1325,7 @@ function parseRuntimeMeta(text) {
 function exitReasonLabel(code) {
 	if (!code) return "";
 	if (code.indexOf("cached(") === 0) return "最近一次复测失败，暂沿用已确认结果：" + code.slice(7, -1);
-	if (code.indexOf("curl_60_ca") !== -1) return "TLS 证书校验失败（CA 根证书缺失或过旧）";
+	if (code.indexOf("curl_60_") !== -1) return "TLS 证书验证失败（证书不受信任、主机名不匹配或 CA 过旧）";
 	if (code.indexOf("curl_35_tls") !== -1) return "TLS 握手失败";
 	if (code.indexOf("curl_28_timeout") !== -1) return "探测超时";
 	if (code.indexOf("curl_6_dns") !== -1) return "域名解析失败";
@@ -1369,7 +1369,9 @@ function showExitAddresses(snapshot) {
 			var pieces = [];
 			if (meta.time) pieces.push(meta.time);
 			if (meta.tool) pieces.push(meta.tool);
-			if (reason && reason.indexOf(":ok") === -1) pieces.push(exitReasonLabel(reason));
+			if (reason && reason.indexOf(":ok") === -1 && (!ok || reason.indexOf("cached(") === 0)) {
+				pieces.push(exitReasonLabel(reason));
+			}
 			if (pieces.length) metaNote = "（" + pieces.join("，") + "）";
 		}
 		field.setAttribute("data-state", state);
@@ -1453,12 +1455,14 @@ function update_udp_indicator() {
 	if (modes[state] && !stopped) {
 		html += local ? statusChip(local[0], local[1]) : statusChip("skip", "等待检测");
 		if (qPolicy === "quic_allowed") {
-			html += qState === "suspect" ? statusChip("warn", "QUIC 复核中") : statusChip("ok", "QUIC 已放行");
+			if (qState === "suspect") html += statusChip("warn", "QUIC 复核中");
+			else if (qState === "probe_error") html += statusChip("warn", "QUIC 已放行 · 探测/控制异常");
+			else html += statusChip("ok", "QUIC 已放行");
 		} else if (qPolicy === "prefer_tcp") {
 			if (qState === "pending") html += statusChip("skip", "QUIC 探测中 · 暂优先 TCP");
 			else if (qState === "recovering") html += statusChip("skip", "QUIC 恢复复核 · 暂优先 TCP");
 			else if (qState === "node_down") html += statusChip("crit", "节点暂不可达");
-			else if (qState === "probe_error" || qState === "stale") html += statusChip("warn", "QUIC 探测异常 · 暂优先 TCP");
+			else if (qState === "probe_error" || qState === "stale" || qState === "site_error") html += statusChip("warn", "QUIC 探测异常 · 暂优先 TCP");
 			else html += statusChip("warn", "QUIC 失败 · 已回退 TCP");
 		} else if (qPolicy === "unavailable" && qState === "unsupported") {
 			html += statusChip("idle", "自动 QUIC 不适用");
@@ -4474,7 +4478,7 @@ function set_cron(action) {
 															</tr>
 															<tr id="v2ray_use_json_tr" style="display: none;">
 																<th width="35%">
-																	使用json配置&nbsp;&nbsp;<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(27)"><font color="#ffcc00"><u>[说明]</u></font></a>
+																	使用 JSON 配置<a class="hintstyle ss-hint-tag" href="javascript:void(0);" onclick="openssHint(27)">说明</a>
 																</th>
 																<td>
 																	<input type="checkbox" id="ss_node_table_v2ray_use_json" name="ss_node_table_v2ray_use_json" onclick="verifyFields(this, 1);" >
@@ -4680,7 +4684,7 @@ function set_cron(action) {
 																		<option value="h2" disabled>h2（旧配置不受当前核心支持）</option>
 																		<option value="grpc">grpc</option>
 																	</select>
-<span id="ss_node_table_xray_capability_note" style="display:none;color:#ffcc00;white-space:normal"></span>
+<span id="ss_node_table_xray_capability_note" class="ss-field-notice" style="display:none;"></span>
 																</td>
 															</tr>
 															<tr id="v2ray_headtype_tcp_tr" style="display: none;">
@@ -4776,7 +4780,7 @@ function set_cron(action) {
 																</td>
 															</tr>
 												<tr id="ss_node_table_hy2_settings_tr" class="ss-hy2-row" style="display:none;">
-													<th><label for="ss_node_table_hy2_obfs_type">Hysteria2 混淆</label>&nbsp;&nbsp;<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(118)"><font color="#ffcc00"><u>[说明]</u></font></a></th>
+													<th><label for="ss_node_table_hy2_obfs_type">Hysteria2 混淆</label><a class="hintstyle ss-hint-tag" href="javascript:void(0);" onclick="openssHint(118)">说明</a></th>
 													<td>
 														<select id="ss_node_table_hy2_obfs_type" name="ss_node_table_hy2_obfs_type" class="input_option" onchange="updateHy2GlobalForm('ss_node_table_');">
 															<option value="">关闭</option>
@@ -4958,10 +4962,10 @@ function set_cron(action) {
 												</tr>
 												<tr id="v2ray_use_json_basic_tr" style="display: none;">
 													<th width="35%">
-														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(27)"><font color="#ffcc00">使用json配置</font></a>
+														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(27)"><font color="#ffcc00">使用 JSON 配置</font></a>
 													</th>
 													<td>
-														<input aria-label="使用json配置" type="checkbox" id="ss_basic_v2ray_use_json" name="ss_basic_v2ray_use_json" onclick="verifyFields(this, 1);" value="0">
+														<input aria-label="使用 JSON 配置" type="checkbox" id="ss_basic_v2ray_use_json" name="ss_basic_v2ray_use_json" onclick="verifyFields(this, 1);" value="0">
 													</td>
 												</tr>
 												<tr id="ss_naive_protocol_tr" style="display: none;">
@@ -5165,7 +5169,7 @@ function set_cron(action) {
 															<option value="h2" disabled>h2（旧配置不受当前核心支持）</option>
 															<option value="grpc">grpc</option>
 														</select>
-<span id="ss_basic_xray_capability_note" style="display:none;color:#ffcc00;white-space:normal"></span>
+<span id="ss_basic_xray_capability_note" class="ss-field-notice" style="display:none;"></span>
 													</td>
 												</tr>
 												<tr id="trojan_network_basic_tr" style="display: none;">
@@ -5285,7 +5289,7 @@ function set_cron(action) {
 													</td>
 												</tr>
 												<tr id="ss_basic_hy2_settings_tr" class="ss-hy2-row" style="display:none;">
-													<th><label for="ss_basic_hy2_obfs_type">Hysteria2 混淆</label>&nbsp;&nbsp;<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(118)"><font color="#ffcc00"><u>[说明]</u></font></a></th>
+													<th><label for="ss_basic_hy2_obfs_type">Hysteria2 混淆</label><a class="hintstyle ss-hint-tag" href="javascript:void(0);" onclick="openssHint(118)">说明</a></th>
 													<td>
 														<select id="ss_basic_hy2_obfs_type" name="ss_basic_hy2_obfs_type" class="input_option" onchange="updateHy2GlobalForm();">
 															<option value="">关闭</option>
@@ -5501,7 +5505,7 @@ function set_cron(action) {
 											<table style="margin:-1px 0px 0px 0px;" width="100%" border="1" align="center" cellpadding="4" cellspacing="0" bordercolor="#6b8fa3" class="FormTable ss-settings-table">
 											<colgroup><col class="ss-label-column" /><col /></colgroup>
 												<tr id="dns_plan_china">
-													<th width="20%"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(25)">选择中国DNS</a></th>
+													<th width="20%"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(25)">选择中国 DNS</a></th>
 													<td id="dns_plan_china_td">
 														<select id="ss_dns_china" name="ss_dns_china" class="input_option" onchange="update_visibility();" >
 															<option value="1" selected>运营商DNS【自动获取】</option>
@@ -5523,7 +5527,7 @@ function set_cron(action) {
 												</tr>
 												<tr id="dns_plan_foreign">
 													<th width="20%">
-														选择外国DNS&nbsp;&nbsp;<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(26)"><font color="#ffcc00"><u>[说明]</u></font></a>
+														选择外国 DNS<a class="hintstyle ss-hint-tag" href="javascript:void(0);" onclick="openssHint(26)">说明</a>
 													</th>
 													<td>
 														<div class="ss-foreign-dns-controls">
@@ -5549,14 +5553,13 @@ function set_cron(action) {
 													</td>
 												</tr>
 												<tr>
-											<th>DNS劫持（原chromecast功能）&nbsp;&nbsp;<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(106)"><font color="#ffcc00"><u>[说明]</u></font></a></th>
+											<th>DNS 劫持<a class="hintstyle ss-hint-tag" href="javascript:void(0);" onclick="openssHint(106)">说明</a></th>
 											<td>
-												<input type="checkbox" id="ss_basic_dns_hijack" name="ss_basic_dns_hijack" checked onclick="verifyFields(this, 1);" />
-												<label for="ss_basic_dns_hijack">确认启用默认模式（劫持 UDP/53）</label>
+												<label class="ss-check-label" for="ss_basic_dns_hijack"><input type="checkbox" id="ss_basic_dns_hijack" name="ss_basic_dns_hijack" checked onclick="verifyFields(this, 1);" />确认启用默认模式（劫持 UDP/53，原 Chromecast 功能）</label>
 											</td>
 												</tr>
 												<tr>
-													<th>节点域名解析DNS服务器&nbsp;&nbsp;<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(107)"><font color="#ffcc00"><u>[说明]</u></font></a></th>
+													<th>节点域名解析 DNS<a class="hintstyle ss-hint-tag" href="javascript:void(0);" onclick="openssHint(107)">说明</a></th>
 													<td>
 														<select id="ss_basic_server_resolver" name="ss_basic_server_resolver" class="input_option" onchange="update_visibility();" >
 															<option value="1" selected>运营商DNS【自动获取】</option>
@@ -5576,7 +5579,7 @@ function set_cron(action) {
 													</td>
 												</tr>
 												<tr>
-												<th width="20%"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(34)">自定义dnsmasq</a></th>
+												<th width="20%"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(34)">自定义 dnsmasq</a></th>
 													<td>
 														<textarea placeholder="# 填入自定义的dnsmasq设置，一行一个
 # 例如hosts设置：
@@ -5586,10 +5589,10 @@ bogus-nxdomain=220.250.64.18" rows="8" style="width:99%; font-family:'Lucida Con
 													</td>
 												</tr>
 												<tr id="ss_basic_ssh_bypass_tr">
-													<th><label for="ss_basic_ssh_bypass">SSH端口跳过</label>&nbsp;&nbsp;<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(121)"><font color="#ffcc00"><u>[说明]</u></font></a></th>
+													<th><label for="ss_basic_ssh_bypass">SSH 端口跳过</label><a class="hintstyle ss-hint-tag" href="javascript:void(0);" onclick="openssHint(121)">说明</a></th>
 													<td>
 														<div class="ss-inline-fields">
-															<label><input type="checkbox" id="ss_basic_ssh_bypass" name="ss_basic_ssh_bypass" value="0" onchange="update_ssh_bypass_form();" />开启</label>
+															<label class="ss-check-label"><input type="checkbox" id="ss_basic_ssh_bypass" name="ss_basic_ssh_bypass" value="0" onchange="update_ssh_bypass_form();" />开启</label>
 															<label for="ss_basic_ssh_port">目标 TCP 端口</label>
 															<input type="text" id="ss_basic_ssh_port" name="ss_basic_ssh_port" class="input_ss_table" value="22" maxlength="5" inputmode="numeric" disabled="disabled" onblur="check_ssh_port_input();" aria-describedby="ss_basic_ssh_port_tip" />
 														</div>
@@ -5597,37 +5600,37 @@ bogus-nxdomain=220.250.64.18" rows="8" style="width:99%; font-family:'Lucida Con
 													</td>
 												</tr>
 												<tr>
-													<th>同步UDP与TCP&nbsp;&nbsp;<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(116)"><font color="#ffcc00"><u>[说明]</u></font></a></th>
+													<th>同步 UDP 与 TCP<a class="hintstyle ss-hint-tag" href="javascript:void(0);" onclick="openssHint(116)">说明</a></th>
 													<td>
 														<select id="ss_basic_udp_sync" name="ss_basic_udp_sync" class="input_option" onchange="verifyFields(this, 1);update_visibility();">
 															<option value="0">关闭</option>
-															<option value="2">仅代理QUIC（低负载，推荐）</option>
-															<option value="3">仅代理QUIC+Game（QUIC+自定义UDP端口）</option>
-															<option value="1">全量UDP（高负载）</option>
+															<option value="2">仅代理 QUIC（低负载，推荐）</option>
+															<option value="3">QUIC + Game（含自定义 UDP 端口）</option>
+															<option value="1">全量 UDP（高负载）</option>
 														</select>
-														<span id="ss_basic_udp_sync_hy2_note" style="display:none;color:#FC0;">Hysteria2 在本固件上不支持透明 UDP，当前强制关闭，保存时也会写入关闭。TCP 代理照常；需要 QUIC 或游戏 UDP 代理时请切换到支持的 Xray 节点。</span>
-														<span id="ss_basic_udp_sync_vision_note" style="display:none;color:#FC0;">提示：当前 VLESS 流控为普通 xtls-rprx-vision，Xray 会主动拒绝 UDP/443（QUIC）；插件会自动跳过 UDP/443 不进 TPROXY，并由跨模式 filter 守卫拒绝应代理的 QUIC 促浏览器快速回退 TCP，【QUIC+Game/全量UDP】档仍正常代理非 443 UDP。如需尝试代理 QUIC，可勾选下方【QUIC 优先探测，失败自动回退 TCP】，或在客户端流控改选 xtls-rprx-vision-udp443（服务端保持普通 xtls-rprx-vision 即可）。</span>
+														<span id="ss_basic_udp_sync_hy2_note" class="ss-field-notice" style="display:none;">Hysteria2 在本固件上不支持透明 UDP，当前强制关闭，保存时也会写入关闭。TCP 代理照常；需要 QUIC 或游戏 UDP 代理时请切换到支持的 Xray 节点。</span>
+														<span id="ss_basic_udp_sync_vision_note" class="ss-field-notice" style="display:none;">提示：当前 VLESS 流控为普通 xtls-rprx-vision，Xray 会主动拒绝 UDP/443（QUIC）；插件会自动跳过 UDP/443 不进 TPROXY，并由跨模式 filter 守卫拒绝应代理的 QUIC 促浏览器快速回退 TCP，【QUIC+Game/全量UDP】档仍正常代理非 443 UDP。如需尝试代理 QUIC，可勾选下方【QUIC 优先探测，失败自动回退 TCP】，或在客户端流控改选 xtls-rprx-vision-udp443（服务端保持普通 xtls-rprx-vision 即可）。</span>
 													</td>
 												</tr>
 												<tr id="ss_basic_quic_auto_tr" style="display:none;">
-													<th><label for="ss_basic_quic_auto">QUIC 优先探测</label>&nbsp;&nbsp;<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(123)"><font color="#ffcc00"><u>[说明]</u></font></a></th>
+													<th><label for="ss_basic_quic_auto">QUIC 优先探测</label><a class="hintstyle ss-hint-tag" href="javascript:void(0);" onclick="openssHint(123)">说明</a></th>
 													<td>
-														<label><input type="checkbox" id="ss_basic_quic_auto" name="ss_basic_quic_auto" value="0" onchange="apply_hy2_udp_limit();" />开启 QUIC 优先探测，失败自动回退 TCP（手动 VLESS + Vision 节点）</label>
-														<div style="color:#FC0;margin-top:4px;">TCP 保留节点原流控，UDP 内部使用客户端 xtls-rprx-vision-udp443 出站（服务端保持普通 xtls-rprx-vision 即可）；启动先以 TCP 优先，实测 HTTP/3 通过后放行 QUIC，连续失败自动关闭 UDP/443 接管并回退 TCP，Game 端口继续保留代理。</div>
+														<label class="ss-check-label"><input type="checkbox" id="ss_basic_quic_auto" name="ss_basic_quic_auto" value="0" onchange="apply_hy2_udp_limit();" />开启 QUIC 优先探测，失败自动回退 TCP（VLESS + Vision 节点，含单主出站自定义 JSON）</label>
+														<div class="ss-field-help">TCP 保留节点原流控，UDP 内部使用客户端 xtls-rprx-vision-udp443 出站（服务端保持普通 xtls-rprx-vision 即可）；启动先以 TCP 优先，实测 HTTP/3 通过后放行 QUIC，连续失败自动关闭 UDP/443 接管并回退 TCP，Game 端口继续保留代理。</div>
 													</td>
 												</tr>
 												<tr id="ss_basic_udp_sync_game_port_tr" style="display:none;">
-													<th>Game Port（UDP）<br><span style="color:#FC0;font-weight:normal;">仅QUIC+Game档生效</span></th>
+													<th>Game Port（UDP）<span class="ss-field-help" style="margin-top:2px;">仅 QUIC+Game 档生效</span></th>
 													<td>
-														<input type="text" id="ss_basic_udp_sync_game_port" name="ss_basic_udp_sync_game_port" class="input_option" style="width:250px;margin:0px 0px 0px 2px;" maxlength="100" placeholder="如 7777-7778,27015" autocomplete="off" onblur="check_game_port_input();" />
-														<span id="ss_basic_udp_sync_game_port_tip" style="display:none;color:#F46;">格式错误：应如 27015,7777-7778（端口1-65535，总槽位≤15，段占2；不能有前导零，写 7777 而非 07777）</span>
-														<span style="color:#FC0;">游戏的UDP端口，单端口或端口段（-），多个用,隔开；按国内外分流，境外服务器走代理。443无需填写（QUIC已默认代理，重复填写亦无碍）</span>
+														<input type="text" id="ss_basic_udp_sync_game_port" name="ss_basic_udp_sync_game_port" class="input_option" style="width:260px;" maxlength="100" placeholder="如 7777-7778,27015" autocomplete="off" onblur="check_game_port_input();" />
+														<span id="ss_basic_udp_sync_game_port_tip" class="ss-field-error" style="display:none;">格式错误：应如 27015,7777-7778（端口1-65535，总槽位≤15，段占2；不能有前导零，写 7777 而非 07777）</span>
+														<span class="ss-field-help">游戏的 UDP 端口，单端口或端口段（-），多个用英文逗号隔开；按国内外分流，境外服务器走代理。443 无需填写（QUIC 已默认代理，重复填写亦无碍）。</span>
 													</td>
 												</tr>
 												<tr id="ss_basic_xray_sniffing_tr">
-													<th><label for="ss_basic_xray_sniffing">Xray 流量嗅探</label>&nbsp;&nbsp;<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(122)"><font color="#ffcc00"><u>[说明]</u></font></a></th>
+													<th><label for="ss_basic_xray_sniffing">Xray 流量嗅探</label><a class="hintstyle ss-hint-tag" href="javascript:void(0);" onclick="openssHint(122)">说明</a></th>
 													<td>
-														<label><input type="checkbox" id="ss_basic_xray_sniffing" name="ss_basic_xray_sniffing" value="0" />启用 HTTP / TLS 域名嗅探（仅 Xray 系节点生效）</label>
+														<label class="ss-check-label"><input type="checkbox" id="ss_basic_xray_sniffing" name="ss_basic_xray_sniffing" value="0" />启用 HTTP / TLS 域名嗅探（仅 Xray 系节点生效）</label>
 													</td>
 												</tr>
 
@@ -5638,10 +5641,7 @@ bogus-nxdomain=220.250.64.18" rows="8" style="width:99%; font-family:'Lucida Con
 											<table style="margin:-1px 0px 0px 0px;" width="100%" border="1" align="center" cellpadding="4" cellspacing="0" bordercolor="#6b8fa3" class="FormTable ss-settings-table">
 											<colgroup><col class="ss-label-column" /><col /></colgroup>
 												<tr id="ss_wan_white_ip_tr">
-													<th width="20%"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(38)">IP/CIDR白名单</a><br>
-														<br>
-														<font color="#ffcc00">添加不需要走代理的外网ip地址</font>
-													</th>
+													<th width="20%"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(38)">IP/CIDR 白名单</a><span class="ss-th-sub">不走代理的外网 IP/网段</span></th>
 													<td>
 														<textarea placeholder="# 填入不需要走代理的外网ip地址，一行一个，格式（IP/CIDR）如下
 2.2.2.2
@@ -5650,10 +5650,7 @@ bogus-nxdomain=220.250.64.18" rows="8" style="width:99%; font-family:'Lucida Con
 													</td>
 												</tr>
 												<tr id="ss_wan_white_domain_tr">
-													<th width="20%"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(39)">域名白名单</a><br>
-														<br>
-														<font color="#ffcc00">添加不需要走代理的域名</font>
-													</th>
+													<th width="20%"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(39)">域名白名单</a><span class="ss-th-sub">不走代理的域名</span></th>
 													<td>
 														<textarea placeholder="# 填入不需要走代理的域名，一行一个，格式如下：
 google.com
@@ -5662,10 +5659,7 @@ facebook.com
 													</td>
 												</tr>
 												<tr id="ss_wan_black_ip_tr">
-													<th width="20%"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(40)">IP/CIDR黑名单</a><br>
-														<br>
-														<font color="#ffcc00">添加需要强制走代理的外网ip地址</font>
-													</th>
+													<th width="20%"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(40)">IP/CIDR 黑名单</a><span class="ss-th-sub">强制走代理的外网 IP/网段</span></th>
 													<td>
 														<textarea placeholder="# 填入需要强制走代理的外网ip地址，一行一个，格式（IP/CIDR）如下：
 5.5.5.5
@@ -5674,10 +5668,7 @@ facebook.com
 													</td>
 												</tr>
 												<tr id="ss_wan_black_domain_tr">
-													<th width="20%"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(41)">域名黑名单</a><br>
-														<br>
-														<font color="#ffcc00">添加需要强制走代理的域名</font>
-													</th>
+													<th width="20%"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(41)">域名黑名单</a><span class="ss-th-sub">强制走代理的域名</span></th>
 													<td>
 														<textarea placeholder="# 填入需要强制走代理的域名，一行一个，格式如下：
 baidu.com
@@ -6077,7 +6068,7 @@ taobao.com
 													</td>
 												</tr>
 												<tr>
-													<th>替换为dnsmasq-fastlookup&nbsp;&nbsp;<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(105)"><font color="#ffcc00"><u>[说明]</u></font></a></th>
+													<th>替换为 dnsmasq-fastlookup<a class="hintstyle ss-hint-tag" href="javascript:void(0);" onclick="openssHint(105)">说明</a></th>
 													<td>
 														<select	id="ss_basic_dnsmasq_fastlookup" name="ss_basic_dnsmasq_fastlookup" style="margin:0px 0px 0px 2px;" class="input_option" onchange="update_visibility();">
 															<option	value="0" selected>【0】不替换</option>

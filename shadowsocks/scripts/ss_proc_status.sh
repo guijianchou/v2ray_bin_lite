@@ -380,13 +380,31 @@ check_status(){
 	fi
 	# DNS劫持链路：当前只保留默认 UDP/53 模式。
 	echo ------------------------------------------------------ DNS劫持档位与链路 -------------------------------------------------------
-	if command -v ss_dns_recheck_runtime >/dev/null 2>&1 && command -v nslookup >/dev/null 2>&1; then
-		ss_dns_recheck_runtime 0 >/dev/null 2>&1 || true
+	local dns_recheck_status="跳过（未具备复测条件）" dns_rc=0
+	if ss_has_cmd ss_dns_recheck_runtime && ss_has_cmd nslookup; then
+		if [ "$ss_basic_enable" != "1" ]; then
+			dns_recheck_status="跳过（插件未启用）"
+		elif [ -z "$(dbus get ss_runtime_config_revision 2>/dev/null)" ] || [ -z "$(dbus get ss_runtime_exit_generation 2>/dev/null)" ]; then
+			dns_recheck_status="跳过（缺少当前运行代次）"
+		else
+			case "$(dbus get ss_runtime_udp_token 2>/dev/null)" in
+				rebuilding-*) dns_recheck_status="跳过（配置重建中）" ;;
+				*)
+					dns_rc=0
+					ss_dns_recheck_runtime 0 >/dev/null 2>&1 || dns_rc=$?
+					if [ "$dns_rc" = "0" ]; then
+						dns_recheck_status="已执行（解析正常）"
+					else
+						dns_recheck_status="已执行（解析超时或失败）"
+					fi
+					;;
+			esac
+		fi
 	fi
 	echo "ss_basic_dns_hijack = [$ss_basic_dns_hijack]  (0=关闭 / 1=默认仅UDP53)  <- 用户请求值"
 	echo "ss_runtime_dns_state = [$(dbus get ss_runtime_dns_state)]  <- 实际生效值"
 	echo "ss_runtime_dns_text  = [$(dbus get ss_runtime_dns_text)]"
-	echo "ss_runtime_dns_query_state = [$(dbus get ss_runtime_dns_query_state)]  (ready=探测成功 / degraded=上游暂不可达)"
+	echo "ss_runtime_dns_query_state = [$(dbus get ss_runtime_dns_query_state)]  (ready=探测成功 / degraded=上游暂不可达；本次现场复测：${dns_recheck_status})"
 	echo "ss_runtime_dns_query_meta  = [source=$(dbus get ss_runtime_dns_query_source) time=$(dbus get ss_runtime_dns_query_time)]"
 	echo "ss_runtime_config_revision = [$(dbus get ss_runtime_config_revision)]"
 	local active_node saved_node
@@ -502,7 +520,9 @@ check_status(){
 	netstat -unl 2>/dev/null | grep -E "[:.]3333[[:space:]]" || echo "  （netstat 无输出或不可用）"
 	echo
 	echo "-- QUIC 优先探测与自动回退状态 --"
-	echo "  开关 ss_basic_quic_auto    = [${ss_basic_quic_auto:-0}]"
+	local qauto_sw
+	qauto_sw=$(dbus get ss_basic_quic_auto 2>/dev/null)
+	echo "  开关 ss_basic_quic_auto    = [${qauto_sw:-0}]"
 	echo "  策略 ss_runtime_quic_policy = [$(dbus get ss_runtime_quic_policy 2>/dev/null)]  (quic_allowed=放行QUIC / prefer_tcp=优先TCP / unavailable=不适用 / off=关闭)"
 	echo "  样本 ss_runtime_quic_state  = [$(dbus get ss_runtime_quic_state 2>/dev/null)]"
 	echo "  明细 ss_runtime_quic_meta   = [$(dbus get ss_runtime_quic_meta 2>/dev/null)]"
@@ -525,7 +545,7 @@ check_status(){
 			iptables -nvL "$guard_chain" -t filter
 		done
 		echo
-		if command -v ip6tables >/dev/null 2>&1; then
+		if ss_has_cmd ip6tables; then
 			echo ------------------------------------------------------ filter表 SHADOWSOCKS_IPV6 链 -------------------------------------------------------
 			ip6tables -nvL SHADOWSOCKS_IPV6 -t filter
 			echo
@@ -541,7 +561,7 @@ check_status(){
 	[ -r /proc/sys/net/netfilter/nf_conntrack_udp_timeout ] && ct_udp=$(cat /proc/sys/net/netfilter/nf_conntrack_udp_timeout 2>/dev/null)
 	[ -r /proc/sys/net/netfilter/nf_conntrack_udp_timeout_stream ] && ct_udp_st=$(cat /proc/sys/net/netfilter/nf_conntrack_udp_timeout_stream 2>/dev/null)
 	echo "  conntrack 占用：${ct_cnt:-未知} / ${ct_max:-未知}（UDP timeout=${ct_udp:-未知}s, stream=${ct_udp_st:-未知}s）"
-	if command -v nvram >/dev/null 2>&1; then
+	if ss_has_cmd nvram; then
 		ctf_dis=$(nvram get ctf_disable 2>/dev/null)
 		ctf_force=$(nvram get ctf_disable_force 2>/dev/null)
 	fi
@@ -558,7 +578,7 @@ check_status(){
 			xsize=$(awk '/^VmSize:/ {print $2 " " $3; exit}' "/proc/$xpid/status" 2>/dev/null)
 			xthr=$(awk '/^Threads:/ {print $2; exit}' "/proc/$xpid/status" 2>/dev/null)
 		fi
-		if command -v tr >/dev/null 2>&1 && [ -r "/proc/$xpid/environ" ]; then
+		if ss_has_cmd tr && [ -r "/proc/$xpid/environ" ]; then
 			xenv=$(tr '\000' '\n' < "/proc/$xpid/environ" 2>/dev/null | grep -E '^(GOMEMLIMIT|GOGC)=' | tr '\n' ' ')
 		fi
 		echo "  Xray 进程资源（pid=$xpid）：VmRSS=[${xrss:-未知}] VmSize=[${xsize:-未知}] Threads=[${xthr:-未知}] ${xenv}"
@@ -571,7 +591,7 @@ check_status(){
 		local xjq="" xcfg="${SS_V2RAY_CONFIG_FILE:-/koolshare/ss/v2ray.json}" xlog="error" xsummary=""
 		if [ -x /koolshare/bin/jq ]; then
 			xjq="/koolshare/bin/jq"
-		elif command -v jq >/dev/null 2>&1; then
+		elif ss_has_cmd jq; then
 			xjq="jq"
 		fi
 		if [ -r "$xcfg" ] && [ -n "$xjq" ]; then

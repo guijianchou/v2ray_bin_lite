@@ -211,6 +211,26 @@ exec {self.folder / "curl"} "$@"
         self.finish(self.launch("unreachable"))
         self.assertEqual(self.report()[-1], "2-22 8.8.8.8 -")
 
+    def test_r5_meta_write_failure_fails_closed_instead_of_infinite_cache(self):
+        self.finish(self.launch())
+        self.assertEqual(self.report()[-1], "1-11 8.8.8.8 1.2.3.4")
+        # Make only ss_runtime_exit_meta dbus set fail: worker must fail closed (clear IP to '-') and return non-zero.
+        (self.folder / "dbus").write_text("""#!/bin/sh
+case "$1:$2" in
+get:ss_runtime_exit_generation) cat "$DATA/generation";;
+get:ss_runtime_exit_report) tail -n 1 "$DATA/reports" 2>/dev/null || :;;
+get:ss_runtime_exit_meta) tail -n 1 "$DATA/metas" 2>/dev/null || :;;
+set:ss_runtime_exit_report=*) echo "${2#*=}" >> "$DATA/reports";;
+set:ss_runtime_exit_meta=*) exit 1;;
+*) exit 1;;
+esac
+""")
+        (self.folder / "dbus").chmod(0o755)
+        proc = self.launch("ca-error")
+        _, _ = proc.communicate(timeout=8)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(self.report()[-1], "1-11 8.8.8.8 -")
+
 
 if __name__ == "__main__":
     unittest.main()

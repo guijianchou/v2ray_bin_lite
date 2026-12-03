@@ -133,6 +133,7 @@ font[color="#A0A0A0"] { color: var(--ss-muted) !important; }
 /* ================================== 页面骨架 ================================== */
 
 #FormTitle {
+	color-scheme: dark;
 	background: var(--ss-panel) !important;          /* 覆盖 bgcolor 属性 */
 	border: 1px solid var(--ss-hair) !important;
 	border-radius: var(--r-lg);
@@ -311,6 +312,7 @@ font[color="#A0A0A0"] { color: var(--ss-muted) !important; }
 
 /* 多行输入：行内 style 写死了配色，只能 !important */
 #FormTitle textarea {
+	color-scheme: dark;
 	background: var(--ss-deep) !important;
 	color: var(--ss-ink-2) !important;
 	border: 1px solid var(--ss-hair) !important;
@@ -321,6 +323,35 @@ font[color="#A0A0A0"] { color: var(--ss-muted) !important; }
 	padding: 10px 12px !important;
 	box-shadow: inset 0 1px 3px rgba(0, 0, 0, .18);
 	tab-size: 4;
+	scrollbar-width: thin;
+	scrollbar-color: rgba(154, 180, 194, .42) rgba(0, 0, 0, .18);
+}
+#FormTitle textarea::-webkit-scrollbar,
+.contentM_qis::-webkit-scrollbar,
+#detail_status::-webkit-scrollbar,
+#LoadingBar textarea::-webkit-scrollbar {
+	width: 8px;
+	height: 8px;
+}
+#FormTitle textarea::-webkit-scrollbar-track,
+.contentM_qis::-webkit-scrollbar-track,
+#detail_status::-webkit-scrollbar-track,
+#LoadingBar textarea::-webkit-scrollbar-track {
+	background: rgba(0, 0, 0, .18);
+	border-radius: 4px;
+}
+#FormTitle textarea::-webkit-scrollbar-thumb,
+.contentM_qis::-webkit-scrollbar-thumb,
+#detail_status::-webkit-scrollbar-thumb,
+#LoadingBar textarea::-webkit-scrollbar-thumb {
+	background: rgba(154, 180, 194, .38);
+	border-radius: 4px;
+}
+#FormTitle textarea::-webkit-scrollbar-thumb:hover,
+.contentM_qis::-webkit-scrollbar-thumb:hover,
+#detail_status::-webkit-scrollbar-thumb:hover,
+#LoadingBar textarea::-webkit-scrollbar-thumb:hover {
+	background: rgba(154, 180, 194, .58);
 }
 
 /* ========================= 节奏归一：宽度阶梯 =========================
@@ -612,6 +643,7 @@ font[color="#A0A0A0"] { color: var(--ss-muted) !important; }
 /* ============================== 弹窗 / 日志区 ============================== */
 
 .contentM_qis, .content_status {
+	color-scheme: dark;
 	background: var(--ss-panel) !important;
 	border: 1px solid var(--ss-hair) !important;
 	border-radius: var(--r-lg) !important;
@@ -620,6 +652,8 @@ font[color="#A0A0A0"] { color: var(--ss-muted) !important; }
 		0 16px 44px rgba(0, 0, 0, .45) !important;
 	color: var(--ss-ink);
 	overflow: hidden;
+	scrollbar-width: thin;
+	scrollbar-color: rgba(154, 180, 194, .42) rgba(0, 0, 0, .18);
 }
 .user_title {
 	font-family: var(--ss-sans);
@@ -839,7 +873,8 @@ font[color="#A0A0A0"] { color: var(--ss-muted) !important; }
 	resize: vertical;
 }
 
-/* 自定义 dnsmasq 与黑白名单是长列表编辑区，桌面保留适度的右侧留白。 */
+/* 自定义 JSON、dnsmasq 与黑白名单统一舒适的编辑区宽度与右侧留白。 */
+#tablet_1 #ss_basic_v2ray_json,
 #tablet_2 #ss_dnsmasq,
 #tablet_3 #ss_wan_white_ip,
 #tablet_3 #ss_wan_white_domain,
@@ -1082,24 +1117,29 @@ font[color="#A0A0A0"] { color: var(--ss-muted) !important; }
 	color: var(--ss-ink-2) !important;
 	background: transparent !important;
 }
-/* 全局设定中的主要下拉框统一宽度；DNS 劫持已改为复选框，不参与该尺寸规则。 */
+/* 全局设定中的主要下拉框统一紧凑宽度（260px，完整容纳全部选项且不显空旷）。 */
 #tablet_2 #ss_dns_china,
 #tablet_2 #ss_basic_server_resolver,
 #tablet_2 #ss_basic_udp_sync {
-	width: 330px;
+	width: 260px;
 	max-width: 100%;
 }
+#tablet_2 #ss_dns_china_user,
+#tablet_2 #ss_basic_server_resolver_user {
+	width: 150px;
+	margin-left: 7px !important;
+}
 #tablet_2 #ss_foreign_dns {
-	width: 200px;
-	max-width: 200px;
-	flex: 0 0 200px;
+	width: 140px;
+	max-width: 140px;
+	flex: 0 0 140px;
 }
 #tablet_2 .ss-foreign-dns-controls {
 	display: flex;
 	align-items: center;
 	flex-wrap: nowrap;
 	gap: 7px;
-	width: 330px;
+	width: 260px;
 	max-width: 100%;
 }
 #tablet_2 .ss-foreign-dns-controls .input_ss_table {
@@ -1112,7 +1152,7 @@ font[color="#A0A0A0"] { color: var(--ss-muted) !important; }
 	margin-top: 4px;
 }
 #tablet_6 #ss_basic_dnsmasq_fastlookup {
-	width: 420px;
+	width: 380px;
 	max-width: 100%;
 	box-sizing: border-box;
 }
@@ -1260,23 +1300,110 @@ font[color="#A0A0A0"] { color: var(--ss-muted) !important; }
 	line-height: 1.7;
 	background: transparent !important;
 }
-#FormTitle .ss-field-help { color: var(--ss-muted) !important; }
+#FormTitle .ss-field-help {
+	color: var(--ss-muted) !important;
+	max-width: 520px;
+}
 #FormTitle .ss-field-error { color: var(--ss-crit) !important; }
+#FormTitle .ss-field-notice {
+	display: block;
+	margin-top: 7px;
+	padding: 7px 10px;
+	max-width: 520px;
+	font-size: 12px;
+	line-height: 1.65;
+	color: var(--ss-ink-2) !important;
+	background: rgba(232, 184, 73, .08) !important;
+	border: 1px solid rgba(232, 184, 73, .22);
+	border-left: 3px solid var(--ss-warn);
+	border-radius: var(--r-sm);
+	box-sizing: border-box;
+}
 #FormTitle input[aria-invalid="true"] { border-color: var(--ss-crit) !important; }
 .ss-inline-fields {
 	display: flex;
 	align-items: center;
 	flex-wrap: wrap;
-	gap: 8px 12px;
+	gap: 8px 10px;
 }
 .ss-inline-fields label { white-space: nowrap; }
-#ss_basic_ssh_port { width: 90px; }
+.ss-check-label {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	cursor: pointer;
+	line-height: 1.5;
+	color: var(--ss-ink);
+}
+.ss-check-label input[type="checkbox"] {
+	margin: 0 !important;
+	flex: 0 0 auto;
+}
+#FormTitle th a.ss-hint-tag {
+	display: inline-block;
+	margin-left: 5px;
+	padding: 0 4px;
+	font-size: 11px;
+	font-weight: 500;
+	line-height: 1.5;
+	color: var(--ss-accent-hi) !important;
+	border: 1px solid rgba(97, 181, 222, .28);
+	border-radius: 3px;
+	background: rgba(39, 159, 217, .10);
+	vertical-align: 1px;
+	white-space: nowrap;
+}
+#FormTitle th a.ss-hint-tag:hover {
+	color: #d6f1ff !important;
+	border-color: rgba(97, 181, 222, .55);
+	background: rgba(39, 159, 217, .20);
+	text-decoration: none;
+}
+#FormTitle th a.ss-hint-tag > font,
+#FormTitle th a.ss-hint-tag u {
+	color: inherit !important;
+	text-decoration: none !important;
+}
+#tablet_3 th .ss-th-sub {
+	display: block;
+	margin-top: 4px;
+	font-size: 11.5px;
+	font-weight: 400;
+	line-height: 1.5;
+	color: var(--ss-muted) !important;
+}
+#tablet_4 td > p { margin: 0; }
+#tablet_4 #update_rules td,
+#tablet_6 td { line-height: 1.8; }
+#tablet_4 #update_rules select,
+#tablet_4 #update_rules .ss_btn,
+#tablet_6 select,
+#tablet_6 .ss_btn,
+#tablet_6 input[type="file"] {
+	margin-right: 6px;
+	margin-top: 2px;
+	margin-bottom: 2px;
+}
+#tablet_4 #update_choose label {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	margin-right: 10px;
+	cursor: pointer;
+}
+#tablet_7 #log_content > select,
+#tablet_7 #log_content > button {
+	margin-bottom: 8px;
+	margin-right: 6px;
+}
+#ss_basic_ssh_port { width: 76px; }
 #ss_basic_udp_sync_hy2_note,
+#ss_basic_udp_sync_vision_note,
 #ss_basic_udp_sync_game_port_tip {
 	display: block;
 	margin-top: 6px;
 	font-size: 12px;
-	line-height: 1.7;
+	line-height: 1.65;
 }
 #FormTitle input:disabled,
 #FormTitle select:disabled { opacity: .65; cursor: not-allowed; }
@@ -1313,8 +1440,8 @@ font[color="#A0A0A0"] { color: var(--ss-muted) !important; }
 #return_btn img { display: block; border: 0; }
 #return_btn:hover img, #return_btn:focus img { filter: brightness(1.15); }
 #FormTitle #ss_check_update { width: auto; white-space: nowrap; }
-#FormTitle #ss_basic_udp_sync_hy2_note {
-	background: transparent !important;
+#FormTitle #ss_basic_udp_sync_hy2_note,
+#FormTitle #ss_basic_udp_sync_vision_note {
 	color: var(--ss-ink-2) !important;
 }
 .ss-visually-hidden {
@@ -1424,8 +1551,18 @@ font[color="#A0A0A0"] { color: var(--ss-muted) !important; }
 #ss_switch_table .ss-switch-text { color: var(--ss-ink) !important; }
 #tablet_1 .ss-settings-table th a.hintstyle > font { color: inherit !important; }
 #FormTitle textarea::placeholder { color: #acbbc3; opacity: 1; }
-#tablet_1 #ssconf_basic_node, #tablet_1 #ss_basic_server { width: 300px !important; min-width: 0 !important; }
-#tablet_1 #ss_basic_port { width: 90px; }
+#tablet_1 #ssconf_basic_node,
+#tablet_1 #ss_basic_mode,
+#tablet_1 #ss_basic_v2ray_network_flow {
+	width: 220px !important;
+	min-width: 0 !important;
+}
+#tablet_1 #ss_basic_server,
+#tablet_1 #ss_basic_method {
+	width: 260px !important;
+	min-width: 0 !important;
+}
+#tablet_1 #ss_basic_port { width: 76px; }
 .ss-secret-field input { flex: 0 1 255px; min-width: 0; margin: 0 !important; }
 #FormTitle .ss-secret-toggle { min-width: 52px; margin: 0; }
 .ss-help-body { padding: 8px 20px; line-height: 1.65; }
@@ -1557,6 +1694,7 @@ font[color="#A0A0A0"] { color: var(--ss-muted) !important; }
 }
 /* Firmware command output dialog. Keep controls inside the viewport while the log scrolls. */
 #LoadingBar.ss-command-overlay {
+	color-scheme: dark;
 	display: flex;
 	position: fixed;
 	z-index: 10010;

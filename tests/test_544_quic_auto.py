@@ -127,6 +127,71 @@ exit 0
                 self.assertEqual(chk.returncode, 0, chk.stdout + chk.stderr)
                 self.assertIn("Configuration OK", chk.stdout)
 
+            # Custom Xray JSON with clean default VLESS+TCP+REALITY+Vision outbound + enabled Mux (W2):
+            # cloned agentout-udp must strip mux and pass ARM xray -test; fragment-first (W1) must be rejected.
+            raw_custom = base / "raw_custom.json"
+            cfg_custom = base / "custom_out.json"
+            raw_custom.write_text(json.dumps({
+                "outbounds": [{
+                    "tag": "proxy", "protocol": "vless",
+                    "settings": {"vnext": [{"address": "node.example", "port": 443, "users": [
+                        {"id": "11111111-1111-4111-8111-111111111111", "encryption": "none", "flow": "xtls-rprx-vision"}
+                    ]}]},
+                    "streamSettings": {"network": "tcp", "security": "reality", "realitySettings": {
+                        "serverName": "www.apple.com", "fingerprint": "chrome",
+                        "publicKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "shortId": "a1b2", "spiderX": ""
+                    }},
+                    "mux": {"enabled": True, "concurrency": 8}
+                }]
+            }))
+            raw_frag_first = base / "raw_frag_first.json"
+            raw_frag_first.write_text(json.dumps({
+                "outbounds": [
+                    {"tag": "fragment", "protocol": "freedom"},
+                    {"tag": "proxy", "protocol": "vless",
+                     "settings": {"vnext": [{"address": "node.example", "port": 443, "users": [
+                         {"id": "11111111-1111-4111-8111-111111111111", "encryption": "none", "flow": "xtls-rprx-vision"}
+                     ]}]},
+                     "streamSettings": {"network": "tcp", "security": "reality"}}
+                ]
+            }))
+            custom_script = f'''
+export PATH={shlex.quote(str(tools))}:$PATH
+. {shlex.quote(str(SCRIPTS / "ss_xray_config.sh"))}
+ss_xray_custom_quic_auto_eligible_stdin < {shlex.quote(str(raw_custom))} || exit 21
+ss_xray_custom_quic_auto_eligible_stdin < {shlex.quote(str(raw_frag_first))} && exit 23
+ss_xray_write_custom {shlex.quote(str(raw_custom))} {shlex.quote(str(cfg_custom))} 23456 1 1 "" 1 23461 23462 || exit 22
+'''
+            res_c = subprocess.run(["bash"], input=custom_script, text=True, capture_output=True, timeout=20)
+            self.assertEqual(res_c.returncode, 0, res_c.stderr)
+            cdoc = json.loads(cfg_custom.read_text(encoding="utf-8"))
+            self.assertEqual([o["tag"] for o in cdoc["outbounds"]], ["proxy", "agentout-udp"])
+            self.assertEqual(cdoc["outbounds"][0]["settings"]["vnext"][0]["users"][0]["flow"], "xtls-rprx-vision")
+            self.assertEqual(cdoc["outbounds"][1]["settings"]["vnext"][0]["users"][0]["flow"], "xtls-rprx-vision-udp443")
+            self.assertNotIn("mux", cdoc["outbounds"][1])
+            self.assertEqual(cdoc["routing"]["rules"], [{
+                "type": "field",
+                "inboundTag": ["in-tproxy", "in-quic-probe-1", "in-quic-probe-2"],
+                "outboundTag": "agentout-udp",
+            }])
+            if qemu and xray_bin.exists():
+                chk_c = subprocess.run([qemu, str(xray_bin), "run", "-test", "-c", str(cfg_custom)],
+                                       text=True, capture_output=True, timeout=20)
+                self.assertEqual(chk_c.returncode, 0, chk_c.stdout + chk_c.stderr)
+                self.assertIn("Configuration OK", chk_c.stdout)
+
+    def test_no_command_v_in_merlin380_shell_scripts(self):
+        # BusyBox 1.17 ash on Merlin 380 does not support `command -v`.
+        offenders = []
+        for path in (ROOT / "shadowsocks").rglob("*.sh"):
+            text = path.read_text(encoding="utf-8")
+            for idx, line in enumerate(text.splitlines(), 1):
+                if line.lstrip().startswith("#"):
+                    continue
+                if "command -v" in line:
+                    offenders.append(f"{path.relative_to(ROOT)}:{idx}: {line.strip()}")
+        self.assertEqual(offenders, [], "Found unsupported BusyBox 1.17 `command -v`:\n" + "\n".join(offenders))
+
     def test_initialize_runtime_quic_auto_and_initial_failsafe_rules(self):
         # 1) Eligible VLESS+Vision + udp_sync=2 + ss_basic_quic_auto=1 activates QUIC auto without degrading mangle.
         base = '''
@@ -149,15 +214,30 @@ ss_basic_quic_auto=1
             )
             self.assertIn("ACTIVE=1 REASON= VISION=0 MANGLE=1 DEGRADE=", out, f"tier={tier}: {out}")
 
-        # 2) Custom JSON falls back to Scheme A and reports custom_json.
-        custom_vision = b64(json.dumps({
+        # 2a) Clean custom JSON with VLESS+TCP+REALITY+Vision activates QUIC auto!
+        custom_vision_ok = b64(json.dumps({
+            "outbounds": [{"tag": "proxy", "protocol": "vless",
+                           "settings": {"vnext": [{"address": "v.example", "port": 443,
+                                                   "users": [{"id": "u", "flow": "xtls-rprx-vision"}]}]},
+                           "streamSettings": {"network": "tcp", "security": "reality"}}]
+        }))
+        out_cj_ok, _ = routing.run_shell(
+            f'base64_decode(){{ base64 -d; }}\n{base}ss_basic_v2ray_use_json=1\n'
+            f'ss_basic_v2ray_json={shlex.quote(custom_vision_ok)}\nss_basic_udp_sync=2\ninitialize_runtime\n'
+            'printf "ACTIVE=%s REASON=%s VISION=%s MANGLE=%s\\n" '
+            '"$SS_QUIC_AUTO_ACTIVE" "$SS_QUIC_AUTO_REASON" "$SS_VISION_NO_UDP443" "$mangle"\n'
+        )
+        self.assertIn("ACTIVE=1 REASON= VISION=0 MANGLE=1", out_cj_ok)
+
+        # 2b) Ineligible custom JSON (no TLS/REALITY security or colliding agentout-udp tag) falls back to Scheme A.
+        custom_vision_bad = b64(json.dumps({
             "outbounds": [{"tag": "proxy", "protocol": "vless",
                            "settings": {"vnext": [{"address": "v.example", "port": 443,
                                                    "users": [{"id": "u", "flow": "xtls-rprx-vision"}]}]}}]
         }))
         out_cj, _ = routing.run_shell(
             f'base64_decode(){{ base64 -d; }}\n{base}ss_basic_v2ray_use_json=1\n'
-            f'ss_basic_v2ray_json={shlex.quote(custom_vision)}\nss_basic_udp_sync=2\ninitialize_runtime\n'
+            f'ss_basic_v2ray_json={shlex.quote(custom_vision_bad)}\nss_basic_udp_sync=2\ninitialize_runtime\n'
             'printf "ACTIVE=%s REASON=%s VISION=%s MANGLE=%s\\n" '
             '"$SS_QUIC_AUTO_ACTIVE" "$SS_QUIC_AUTO_REASON" "$SS_VISION_NO_UDP443" "$mangle"\n'
         )
@@ -527,17 +607,106 @@ sys.exit(1)
                 }))
                 db, _ = run_probe()  # pass 1 -> recovering
                 self.assertEqual(db["ss_runtime_quic_state"], "recovering")
-                drifted = json.loads(ipt_file.read_text())
+                clean_mangle = json.loads(ipt_file.read_text())
+                drifted = list(clean_mangle)
                 drifted.insert(3, "-A SHADOWSOCKS -p udp --dport 9999 -j RETURN")
                 ipt_file.write_text(json.dumps(drifted))
                 saved_baseline = rules_file.read_text()
                 db, mangle = run_probe()  # pass 2 tries to open, must abort on drift!
                 self.assertEqual(db["ss_runtime_quic_policy"], "prefer_tcp")
+                self.assertEqual(db["ss_runtime_quic_state"], "probe_error")
                 self.assertIn("rule_drift_abort", db["ss_runtime_quic_meta"])
                 self.assertIn("-A SHADOWSOCKS -p udp --dport 443 -j RETURN", mangle)
                 self.assertEqual(rules_file.read_text(), saved_baseline)
 
-                # 7) Missing HTTP/3 capability -> probe_error (no_http3_tool).
+                # Restore clean mangle for remaining tests.
+                ipt_file.write_text(json.dumps(clean_mangle))
+
+                # 6b) R2: baseline save failure rolls back iptables gate so next run is NOT deadlocked.
+                # Force pass 2 to open, but place rules_file in a read-only directory so mv fails.
+                ro_dir = base / "ro_rules"
+                ro_dir.mkdir()
+                ro_rules = ro_dir / "ss_udp_rules.expected"
+                ro_rules.write_text(saved_baseline)
+                ro_dir.chmod(0o555)
+                try:
+                    db, mangle = run_probe(extra_env={"SS_UDP_RULES_FILE": str(ro_rules)})
+                    self.assertEqual(db["ss_runtime_quic_policy"], "prefer_tcp")
+                    self.assertEqual(db["ss_runtime_quic_state"], "probe_error")
+                    self.assertIn("baseline_save_fail", db["ss_runtime_quic_meta"])
+                    self.assertIn("-A SHADOWSOCKS -p udp --dport 443 -j RETURN", mangle)
+                finally:
+                    ro_dir.chmod(0o755)
+
+                # 6c) R2: missing baseline is rejected (never blindly treated as clean).
+                db, mangle = run_probe(extra_env={"SS_UDP_RULES_FILE": str(base / "nonexistent.expected")})
+                self.assertEqual(db["ss_runtime_quic_policy"], "prefer_tcp")
+                self.assertEqual(db["ss_runtime_quic_state"], "probe_error")
+                self.assertIn("missing_baseline", db["ss_runtime_quic_meta"])
+
+                # 6d) R4: HTTP 403 (curl 22) -> site_error, curl 77 -> probe_error; neither degrades quic_allowed within TTL.
+                # Re-open cleanly first (2 passes from recovering/degraded).
+                run_probe()
+                db, mangle = run_probe()
+                self.assertEqual(db["ss_runtime_quic_policy"], "quic_allowed")
+                uptime_file.write_text("2000.00 500.00\n")
+                curl_mode_file.write_text(json.dumps({
+                    "cf": {"rc": 22, "code": "403", "ver": "3"},
+                    "google": {"rc": 22, "code": "403", "ver": "3"},
+                }))
+                db, mangle = run_probe(ttl="600")
+                self.assertEqual(db["ss_runtime_quic_policy"], "quic_allowed")
+                self.assertEqual(db["ss_runtime_quic_state"], "site_error")
+                self.assertNotIn("-A SHADOWSOCKS -p udp --dport 443 -j RETURN", mangle)
+
+                curl_mode_file.write_text(json.dumps({
+                    "cf": {"rc": 77, "code": "000", "ver": "0"},
+                    "google": {"rc": 77, "code": "000", "ver": "0"},
+                }))
+                db, mangle = run_probe(ttl="600")
+                self.assertEqual(db["ss_runtime_quic_policy"], "quic_allowed")
+                self.assertEqual(db["ss_runtime_quic_state"], "probe_error")
+
+                # R4 confirm-round consistency: round 1 path timeout + round 2 curl 60 within TTL keeps quic_allowed!
+                seq_file = base / "curl_seq.txt"
+                seq_file.write_text("0")
+                seq_curl = bin_dir / "seq-curl"
+                seq_curl.write_text(f"""#!{sys.executable}
+import sys
+from pathlib import Path
+args = sys.argv[1:]
+if "--version" in args:
+    print("curl 8.10.1 Features: HTTP3 HTTPS")
+    sys.exit(0)
+if "--socks5-hostname" in args:
+    sys.stdout.write("204")
+    sys.exit(0)
+p = Path({str(seq_file)!r})
+n = int(p.read_text().strip())
+p.write_text(str(n + 1))
+# First two calls (round 1 cf+google): timeout (28); next two calls (confirm round): cert error (60).
+if n < 2:
+    sys.stdout.write("000 0 0.050")
+    sys.exit(28)
+sys.stdout.write("000 0 0.010")
+sys.exit(60)
+""")
+                seq_curl.chmod(0o755)
+                uptime_file.write_text("2010.00 500.00\n")
+                db, mangle = run_probe(confirm_delay="1", ttl="600", extra_env={"SS_QUIC_CURL_BIN": str(seq_curl)})
+                self.assertEqual(db["ss_runtime_quic_policy"], "quic_allowed")
+                self.assertEqual(db["ss_runtime_quic_state"], "probe_error")
+                self.assertIn("confirm(", db["ss_runtime_quic_meta"])
+
+                # 7) Missing HTTP/3 capability -> probe_error (no_http3_tool) when prefer_tcp.
+                # Degrade back to prefer_tcp first via clean ipt_file + rules_file state.
+                ipt_file.write_text(json.dumps(clean_mangle))
+                rules_file.write_text(saved_baseline)
+                cur = read_db()
+                cur["ss_runtime_quic_policy"] = "prefer_tcp"
+                cur["ss_runtime_quic_state"] = "pending"
+                cur["ss_runtime_quic_meta"] = f"gen={gen} rev={rev} state=pending policy=prefer_tcp fail=0 pass=0 degraded=0 ok_up=0"
+                write_db(cur)
                 curl_mode_file.write_text(json.dumps({"http3_feature": False}))
                 db, _ = run_probe()
                 self.assertEqual(db["ss_runtime_quic_policy"], "prefer_tcp")
@@ -561,8 +730,106 @@ sys.exit(1)
                     s.close()
                 tcp_sock.close()
 
+    def test_r1_guard_failure_r3_port_exhaustion_and_r6_dns_lock_publish(self):
+        # R3: probe port exhaustion restores SS_VISION_NO_UDP443=1 and degrades plain Vision QUIC-only.
+        out_r3, _ = routing.run_shell('''
+ss_basic_type=3
+ss_basic_v2ray_use_json=0
+ss_basic_v2ray_protocol=vless
+ss_basic_v2ray_network=tcp
+ss_basic_v2ray_headtype_tcp=none
+ss_basic_v2ray_network_security=reality
+ss_basic_v2ray_network_flow=xtls-rprx-vision
+ss_basic_mode=2
+ss_basic_udp_sync=2
+ss_basic_quic_auto=1
+initialize_runtime
+ss_port_listening_inodes(){ return 0; }
+ss_choose_quic_probe_ports || true
+printf 'R3=AUTO:%s VISION:%s MANGLE:%s DEGRADE:%s REASON:%s\\n' \
+  "$SS_QUIC_AUTO_ACTIVE" "$SS_VISION_NO_UDP443" "$mangle" "$SS_UDP_DEGRADE" "$SS_QUIC_AUTO_REASON"
+''')
+        self.assertIn("R3=AUTO:0 VISION:1 MANGLE: DEGRADE:vision_quic REASON:probe_ports_busy", out_r3)
+
+        # R1: apply_quic_guard failure reverts SS_QUIC_AUTO_ACTIVE=0 and clears unguarded mangle RETURN.
+        out_r1, _ = routing.run_shell('''
+ss_basic_type=3
+ss_basic_v2ray_use_json=0
+ss_basic_v2ray_protocol=vless
+ss_basic_v2ray_network=tcp
+ss_basic_v2ray_headtype_tcp=none
+ss_basic_v2ray_network_security=reality
+ss_basic_v2ray_network_flow=xtls-rprx-vision
+ss_basic_mode=1
+ss_basic_udp_sync=2
+ss_basic_quic_auto=1
+ss_acl_default_mode=1
+ss_acl_default_port=all
+ip_prefix_hex=0xc0a80100/0xffffff00
+initialize_runtime
+load_tproxy(){ return 0; }
+setup_udp_route(){ return 0; }
+save_udp_rules(){ return 0; }
+clear_udp_rules(){ echo CLEARED_UDP; }
+clear_udp_route(){ :; }
+apply_forward_guard(){ FORWARD_GUARD_ACTIVE=0; }
+apply_ipv6_leak_guard(){ return 0; }
+write_udp_runtime_state(){ return 0; }
+lan_acess_control(){ return 0; }
+iptables(){
+  case "$*" in *SHADOWSOCKS_QUIC_GUARD*) return 1 ;; esac
+  return 0
+}
+apply_nat_rules || exit 1
+printf 'R1=AUTO:%s REASON:%s MANGLE:%s DEGRADE:%s GUARD:%s\\n' \
+  "$SS_QUIC_AUTO_ACTIVE" "$SS_QUIC_AUTO_REASON" "$mangle" "$SS_UDP_DEGRADE" "$QUIC_GUARD_ACTIVE"
+''')
+        self.assertIn("CLEARED_UDP", out_r1)
+        self.assertIn("R1=AUTO:0 REASON:guard_failed MANGLE: DEGRADE:rules GUARD:0", out_r1)
+
+        # R6: ss_dns_verify_runtime final publish acquires SS_LIFECYCLE_LOCK and skips if stop cleared enable.
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            lock = base / "koolss.lock"
+            db_file = base / "db.json"
+            db_file.write_text(json.dumps({
+                "ss_basic_enable": "1",
+                "ss_runtime_config_revision": "rev1",
+                "ss_runtime_exit_generation": "10-1",
+                "ss_runtime_udp_token": "active-1-1-1",
+                "ss_runtime_dns_query_state": "off",
+            }))
+            script = f'''
+. {shlex.quote(str(SCRIPTS / "ss_compat.sh"))}
+. {shlex.quote(str(SCRIPTS / "ss_dns.sh"))}
+SS_LIFECYCLE_LOCK={shlex.quote(str(lock))}
+dbus(){{
+  python3 -c '
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[1]); db = json.loads(p.read_text())
+if sys.argv[2] == "get": sys.stdout.write(str(db.get(sys.argv[3], "")))
+elif sys.argv[2] == "set":
+  k, v = sys.argv[3].split("=", 1); db[k] = v; p.write_text(json.dumps(db))
+' {shlex.quote(str(db_file))} "$@"
+}}
+ss_dns_local_53_ready(){{ return 0; }}
+ss_dns_query_ipv4(){{
+  # Simulate disable_ss running while DNS query was in flight!
+  dbus set ss_basic_enable=0
+  dbus set ss_runtime_dns_query_state=off
+  printf '1.2.3.4\\n'
+  return 0
+}}
+ss_dns_verify_runtime rev1 10-1 startup
+'''
+            res = subprocess.run(["bash"], input=script, text=True, capture_output=True, timeout=10)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            final_db = json.loads(db_file.read_text())
+            self.assertEqual(final_db["ss_runtime_dns_query_state"], "off")
+
     def test_proc_status_544_sections_and_lifecycle_cleanup(self):
-        self.assertEqual(VERSION_TXT, "5.4.4")
+        self.assertEqual(VERSION_TXT, "5.4.5")
         self.assertIn("ss_basic_quic_auto", INSTALL_SH)
         for key in ("ss_runtime_exit_meta", "ss_runtime_quic_policy", "ss_runtime_quic_state",
                     "ss_runtime_quic_meta", "/tmp/ss_quic_probe.owner", "koolss-quic-probe.lock"):
@@ -654,6 +921,7 @@ sys.exit(1)
             self.assertIn("udp_flow=[xtls-rprx-vision-udp443]", res.stdout)
             self.assertIn("出口 IPv4 探测状态", res.stdout)
             self.assertIn("QUIC 优先探测与自动回退状态", res.stdout)
+            self.assertIn("开关 ss_basic_quic_auto    = [1]", res.stdout)
             self.assertIn("ss_runtime_quic_policy = [quic_allowed]", res.stdout)
             self.assertIn("SHADOWSOCKS_QUIC_GUARD", res.stdout)
 

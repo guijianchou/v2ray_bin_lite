@@ -16,7 +16,7 @@ LOCK_FILE="${SS_UDP_PROBE_LOCK:-/var/lock/koolss_udp_probe.lock}"
 if ! ( : >> "$LOCK_FILE" ) 2>/dev/null; then
 	LOCK_FILE="/tmp/koolss_udp_probe.lock"
 fi
-if command -v flock >/dev/null 2>&1 && ( : >> "$LOCK_FILE" ) 2>/dev/null; then
+if type flock >/dev/null 2>&1 && ( : >> "$LOCK_FILE" ) 2>/dev/null; then
 	exec 9>> "$LOCK_FILE"
 	if [ "$MIN_INTERVAL" -gt 0 ]; then
 		flock -n 9 2>/dev/null || exit 0
@@ -36,7 +36,7 @@ STATE_LOCK_FILE="${SS_UDP_STATE_LOCK:-/var/lock/koolss_udp_state.lock}"
 if ! ( : >> "$STATE_LOCK_FILE" ) 2>/dev/null; then
 	STATE_LOCK_FILE="/tmp/koolss_udp_state.lock"
 fi
-if command -v flock >/dev/null 2>&1 && ( : >> "$STATE_LOCK_FILE" ) 2>/dev/null; then
+if type flock >/dev/null 2>&1 && ( : >> "$STATE_LOCK_FILE" ) 2>/dev/null; then
 	exec 6>> "$STATE_LOCK_FILE"
 	flock -x 6 2>/dev/null || true
 	STATE=$(dbus get ss_runtime_udp_state 2>/dev/null)
@@ -64,7 +64,7 @@ NEW_GAME_PREV=""
 NEW_GAME_PREV_T=""
 write_out(){
 	local stamp_now cur_enable cur_state cur_token locked=0 dns_script compat_script
-	if command -v flock >/dev/null 2>&1 && ( : >> "$STATE_LOCK_FILE" ) 2>/dev/null; then
+	if type flock >/dev/null 2>&1 && ( : >> "$STATE_LOCK_FILE" ) 2>/dev/null; then
 		exec 6>> "$STATE_LOCK_FILE"
 		flock -x 6 2>/dev/null && locked=1
 	fi
@@ -102,9 +102,9 @@ write_out(){
 	# If startup DNS verification left a transient degraded state, run a rate-limited guarded recheck.
 	dns_script="${SS_DNS_SCRIPT:-/koolshare/scripts/ss_dns.sh}"
 	compat_script="${SS_COMPAT_SCRIPT:-/koolshare/scripts/ss_compat.sh}"
-	if [ "$ENABLE" = "1" ] && [ -r "$dns_script" ] && command -v nslookup >/dev/null 2>&1; then
+	if [ "$ENABLE" = "1" ] && [ -r "$dns_script" ] && type nslookup >/dev/null 2>&1; then
 		if [ "$(dbus get ss_runtime_dns_query_state 2>/dev/null)" = "degraded" ]; then
-			command -v ss_private_dir >/dev/null 2>&1 || { [ -r "$compat_script" ] && . "$compat_script"; }
+			type ss_private_dir >/dev/null 2>&1 || { [ -r "$compat_script" ] && . "$compat_script"; }
 			. "$dns_script"
 			ss_dns_recheck_runtime 60 >/dev/null 2>&1 || true
 		fi

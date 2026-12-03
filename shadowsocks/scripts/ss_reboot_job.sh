@@ -76,7 +76,7 @@ set_ss_trigger_job(){
 get_server_resolver(){
 	local RESOLVER="" isp_dns1=""
 	if [ "$ss_basic_server_resolver" == "1" ]; then
-		if command -v nvram >/dev/null 2>&1; then
+		if type nvram >/dev/null 2>&1; then
 			isp_dns1=$(nvram get wan0_dns 2>/dev/null | sed 's/ /\n/g' | grep -v 0.0.0.0 | grep -v 127.0.0.1 | sed -n 1p)
 		fi
 		if ss_dns_valid_ipv4 "$isp_dns1"; then
@@ -158,7 +158,7 @@ check_ip(){
 	[ "$(dbus get ss_basic_enable)" = 1 ] || exit 0
 	[ "$(cat /tmp/ss_host.conf 2>/dev/null)" = "$record" ] || exit 0
 	if [ "$ip_changed" = "0" ]; then
-		if command -v ipset >/dev/null 2>&1; then
+		if type ipset >/dev/null 2>&1; then
 			for ip in $SS_BOOTSTRAP_IPS $SS_BOOTSTRAP_RESOLVER; do
 				ss_dns_valid_ipv4 "$ip" || continue
 				ipset -! add white_list "$ip" </dev/null >/dev/null 2>&1
@@ -195,7 +195,7 @@ check_ip(){
 	else
 		logger "【科学上网插件触发重启功能】：服务器IP由${old_ip}变为${new_ip}，更新白名单并重启dnsmasq。"
 		dbus set "ss_basic_server_ip=$new_ip" >/dev/null 2>&1
-		if command -v ipset >/dev/null 2>&1; then
+		if type ipset >/dev/null 2>&1; then
 			for ip in $SS_BOOTSTRAP_IPS $SS_BOOTSTRAP_RESOLVER; do
 				ss_dns_valid_ipv4 "$ip" || continue
 				ipset -! add white_list "$ip" </dev/null >/dev/null 2>&1
