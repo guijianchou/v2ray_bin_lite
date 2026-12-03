@@ -739,6 +739,13 @@ function openssHint(itemNum) {
 		statusmenu += "<br /><br />开启后，Xray 从 HTTP Host 与 TLS SNI 中还原目标域名，取代仅由本地 DNS 还原的 IP 发送给远端服务端（当前 merlin_client 裁剪版 Xray 不含 QUIC 嗅探）。";
 		statusmenu += "<br /><br />适用场景：服务端配置了按域名分流（如流媒体解锁/WARP 落地），或希望改善远端 CDN 就近解析。仅检查首包，不启用 FakeDNS，CPU 开销很低；如使用域前置等特殊连接可保持关闭。";
 		_caption = "Xray 流量嗅探";
+	} else if (itemNum == 123) {
+		width = "680px";
+		statusmenu = "<b>对手动 VLESS + TCP + TLS/REALITY + Vision 节点启用主动 HTTP/3 探测与自动回退 TCP。</b>";
+		statusmenu += "<br /><br /><b>原理：</b>单 Xray 核心内保留原 TCP 出站（不改动你的 TCP 流控），仅为 UDP 透明入站与回环探针派生客户端 <code>xtls-rprx-vision-udp443</code> 出站；<b>服务端账号保持普通 <code>xtls-rprx-vision</code> 即可</b>，无需修改服务端配置。";
+		statusmenu += "<br /><br /><b>先探后放与回退：</b>启动初期先跳过 UDP/443 接管，由跨模式 filter 守卫拒绝应代理的 QUIC 促浏览器立即走 TCP；后台经代理实测真实 HTTP/3（Cloudflare / Google）成功后放行 UDP/443；若运行中连续探测失败且 TCP 对照正常，自动重新跳过 UDP/443 回退 TCP，Game 与黑名单非 443 UDP 不受影响。";
+		statusmenu += "<br /><br /><b>范围边界：</b>仅在「仅代理 QUIC」「仅代理 QUIC+Game」档位对受控手动 VLESS + Vision 节点生效；自定义 JSON 或其它协议节点不受影响并保持原固定策略。";
+		_caption = "QUIC 优先探测与自动回退";
 	} else if (itemNum == 120) {
 		width = "650px";
 		statusmenu = "<b>gRPC 传输使用的 serviceName。</b>"

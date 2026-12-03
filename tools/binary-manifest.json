@@ -226,6 +226,16 @@
       "architecture": "ELF32 little-endian ARM"
     },
     {
+      "name": "ss-curl",
+      "version": "v8.10.1",
+      "source": "Source/v2ray_bin-main/380_armv5/curl/v8.10.1/curl",
+      "destination": "shadowsocks/bin/ss-curl",
+      "bytes": 2078988,
+      "sha256": "f83d78b2ae2b49470c0bd30d87407ca200cfb32dc915ef2d4fbae3a434d509a1",
+      "source_md5": null,
+      "architecture": "ELF32 little-endian ARM"
+    },
+    {
       "name": "ss-local",
       "version": "v3.3.6",
       "source": "Source/v2ray_bin-main/380_armv5/shadowsocks-libev/v3.3.6/ss-local",

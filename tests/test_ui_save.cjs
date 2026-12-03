@@ -1102,12 +1102,20 @@ test('Exit IPv4 values attach to the correct path and reject stale and malformed
   c.requests[0].success();c.requests[0].complete();assert(foreign.innerHTML.includes('检测中'));
   report('21-1','21-1 1.2.3.4 5.6.7.8');assert(dom.innerHTML.includes('检测中'));
   report('21-2','21-1 1.2.3.4 5.6.7.8');assert(dom.innerHTML.includes('检测中'));
-  report('21-2','21-2 - 8.8.4.4');assert(dom.innerHTML.includes('不可用') && dom.getAttribute('data-state')==='error');assert(foreign.innerHTML.includes('8.8.4.4'));
-  report('21-2','21-2 1.2.3.999 <tag>');assert(dom.innerHTML.includes('不可用'));assert(foreign.innerHTML.includes('不可用'));
+  report('21-2','21-2 - 8.8.4.4');assert(dom.innerHTML.includes('未确认') && dom.getAttribute('data-state')==='error');assert(foreign.innerHTML.includes('8.8.4.4'));
+  report('21-2','21-2 1.2.3.999 <tag>');assert(dom.innerHTML.includes('未确认'));assert(foreign.innerHTML.includes('未确认'));
+  c.showExitAddresses(null);assert(dom.innerHTML.includes('读取失败') && foreign.innerHTML.includes('读取失败'));
+  c.showExitAddresses({
+    ss_runtime_exit_generation:'21-2',
+    ss_runtime_exit_report:'21-2 1.2.3.4 -',
+    ss_runtime_exit_meta:'gen=21-2 time=20:15:00 tool=ss-curl cn=bili:ok fg=cf1:curl_60_ca fg_fail=1'
+  });
+  assert(dom.innerHTML.includes('1.2.3.4') && dom.title.includes('ss-curl'));
+  assert(foreign.innerHTML.includes('未确认') && foreign.title.includes('TLS 证书校验失败'));
   c.setStatusPower(true);assert(dom.hidden && foreign.hidden);assert.equal(foreign.innerHTML,'');assert.equal(foreign.getAttribute('data-state'),'off');
   c.setStatusPower(false);report('21-2','21-2 1.2.3.4 5.6.7.8');assert(dom.innerHTML.includes('检测中'));
-  c.exitWaitingSince-=31000;report('21-2', '');assert(dom.innerHTML.includes('不可用'));
-  report('21-3','21-3 8.8.4.4 -');assert(dom.innerHTML.includes('8.8.4.4'));assert(foreign.innerHTML.includes('不可用'));
+  c.exitWaitingSince-=31000;report('21-2', '');assert(dom.innerHTML.includes('未确认'));
+  report('21-3','21-3 8.8.4.4 -');assert(dom.innerHTML.includes('8.8.4.4'));assert(foreign.innerHTML.includes('未确认'));
 });
 
 test('Runtime summary displays mode-aligned UDP/Game packet chips and keeps DNS warnings without detail toggles', () => {
@@ -1443,6 +1451,77 @@ test('5.4.3 UI regressions: R3 active_node, R4 hidden mux, R5 raw password, R6 s
   };
   c.update_udp_indicator();
   assert(E('ss_state4').innerHTML.includes('普通 Vision 跳过 QUIC'));
+});
+
+test('5.4.4 UI: QUIC auto-probe toggle, client-only Vision note, and runtime policy chips with generation guard', () => {
+  const {context:c, E} = fixture('VLESS');
+  installVlessPair(c);
+  c.ss_node_sel();
+  // Checkbox row shows on UDP tiers 2/3, hides on 0/1.
+  E('ss_basic_server').value = 'node.example.com';
+  E('ss_basic_port').value = '443';
+  E('ss_basic_v2ray_uuid').value = '11111111-1111-4111-8111-111111111111';
+  E('ss_basic_v2ray_protocol').value = 'vless';
+  E('ss_basic_v2ray_network').value = 'tcp';
+  E('ss_basic_v2ray_headtype_tcp').value = 'none';
+  E('ss_basic_v2ray_network_security').value = 'reality';
+  E('ss_basic_xray_publicKey').value = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+  E('ss_basic_v2ray_network_flow').value = 'xtls-rprx-vision';
+  E('ss_basic_udp_sync').value = '1';
+  c.apply_hy2_udp_limit();
+  assert.equal(E('ss_basic_quic_auto_tr').style.display, 'none');
+  E('ss_basic_udp_sync').value = '2';
+  E('ss_basic_quic_auto').checked = false;
+  c.apply_hy2_udp_limit();
+  assert.notEqual(E('ss_basic_quic_auto_tr').style.display, 'none');
+  assert.notEqual(E('ss_basic_udp_sync_vision_note').style.display, 'none');
+  // Checking ss_basic_quic_auto hides the plain Vision conflict warning and saves '1'.
+  E('ss_basic_quic_auto').checked = true;
+  c.apply_hy2_udp_limit();
+  assert.equal(E('ss_basic_udp_sync_vision_note').style.display, 'none');
+  c.posts.length = 0;
+  c.save();
+  assert.equal(c.posts.pop().ss_basic_quic_auto, '1');
+  // Source text no longer claims the server must configure -udp443.
+  const asp = fs.readFileSync('shadowsocks/webs/Main_Ss_Content.asp', 'utf8');
+  assert(!asp.includes('服务端同步支持'));
+  assert(asp.includes('服务端保持普通 xtls-rprx-vision 即可'));
+  assert(fs.readFileSync('shadowsocks/res/ss-menu.js', 'utf8').includes('itemNum == 123'));
+
+  // Runtime QUIC auto chips & generation guard.
+  const baseRt = {
+    ss_runtime_udp_state: 'quic', ss_runtime_udp_token: 'active-500-1-1',
+    ss_runtime_udp_probe_token: 'active-500-1-1', ss_runtime_udp_probe: 'ok',
+    ss_runtime_exit_generation: '500-1',
+  };
+  const cases = [
+    ['quic_allowed', 'passed', 'gen=500-1 target=cloudflare ver=3 code=200 ms=210 reason=ok time=20:01:00', 'QUIC 已放行', 'H3/200 210ms'],
+    ['quic_allowed', 'suspect', 'gen=500-1 target=google ver=0 code=0 ms=0 reason=confirming time=20:02:00', 'QUIC 复核中', 'confirming'],
+    ['prefer_tcp', 'pending', 'gen=500-1 target=none ver=0 code=0 ms=0 reason=initial time=20:00:00', 'QUIC 探测中 · 暂优先 TCP', 'initial'],
+    ['prefer_tcp', 'recovering', 'gen=500-1 target=cloudflare ver=3 code=200 ms=190 reason=hysteresis_1 time=20:06:00', 'QUIC 恢复复核 · 暂优先 TCP', 'hysteresis_1'],
+    ['prefer_tcp', 'path_failed', 'gen=500-1 target=google ver=0 code=0 ms=0 reason=h3_failed_tcp_ok time=20:03:00', 'QUIC 失败 · 已回退 TCP', 'h3_failed_tcp_ok'],
+    ['prefer_tcp', 'node_down', 'gen=500-1 target=none ver=0 code=0 ms=0 reason=h3_and_tcp_failed time=20:04:00', '节点暂不可达', 'h3_and_tcp_failed'],
+    ['prefer_tcp', 'probe_error', 'gen=500-1 target=none ver=0 code=0 ms=0 reason=no_http3_tool time=20:05:00', 'QUIC 探测异常 · 暂优先 TCP', 'no_http3_tool'],
+    ['unavailable', 'unsupported', 'gen=500-1 target=none ver=0 code=0 ms=0 reason=custom_json time=20:00:00', '自动 QUIC 不适用', 'custom_json'],
+  ];
+  for (const [policy, state, meta, chip, tipPart] of cases) {
+    c.udp_runtime = Object.assign({}, baseRt, {
+      ss_runtime_quic_policy: policy,
+      ss_runtime_quic_state: state,
+      ss_runtime_quic_meta: meta,
+    });
+    c.update_udp_indicator();
+    assert(E('ss_state4').innerHTML.includes(chip), `${policy}/${state}: missing ${chip} in ${E('ss_state4').innerHTML}`);
+    assert(E('ss_state4').title.includes(tipPart), `${policy}/${state}: missing ${tipPart} in ${E('ss_state4').title}`);
+  }
+  // Stale generation QUIC meta is discarded.
+  c.udp_runtime = Object.assign({}, baseRt, {
+    ss_runtime_quic_policy: 'quic_allowed',
+    ss_runtime_quic_state: 'passed',
+    ss_runtime_quic_meta: 'gen=499-9 target=cloudflare ver=3 code=200 ms=100 reason=ok time=19:59:00',
+  });
+  c.update_udp_indicator();
+  assert(!E('ss_state4').innerHTML.includes('QUIC 已放行'));
 });
 
 console.log(JSON.stringify({ completeSaveRegressions: passed }));

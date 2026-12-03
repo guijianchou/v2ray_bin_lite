@@ -153,6 +153,7 @@ echo_version(){
 	[ -x /koolshare/bin/chinadns ] && echo "chinadns2		2.0.0 		2017年12月09日编译"
 	[ -x /koolshare/bin/chinadns-ng ] && echo "ChinaDNS-NG		1.0-beta.25 	2019年08月31日编译"
 	[ -x /koolshare/bin/trojan-go ] && echo "trojan-go		已安装"
+	[ -x /koolshare/bin/ss-curl ] && echo "ss-curl		8.10.1		内置CA + HTTP/3 探测专用"
 	echo "xray			$ss_basic_xray_version	"
 	echo "naive		$ss_basic_naive_version	"
 	echo "hysteria		$ss_basic_hysteria_version	"
@@ -354,19 +355,28 @@ check_status(){
 	echo -----------------------------------------------------------------------------------------------------------------------------------
 	echo
 	MANGLE_SHOW=""
+	local rt_udp_st=$(dbus get ss_runtime_udp_state 2>/dev/null)
 	{ [ -n "$game_on" ] || [ "$ss_basic_mode" == "3" ] || [ "$ss_basic_udp_sync" == "1" ] || [ "$ss_basic_udp_sync" == "2" ] || [ "$ss_basic_udp_sync" == "3" ]; } && MANGLE_SHOW=1
 	if [ -n "$MANGLE_SHOW" ]; then
 		echo ------------------------------------------------------ mangle表 PREROUTING 链 -------------------------------------------------------
 		iptables -nvL PREROUTING -t mangle
 		echo
-		echo ------------------------------------------------------ mangle表 SHADOWSOCKS 链 -------------------------------------------------------
-		iptables -nvL SHADOWSOCKS -t mangle
-		echo
-		for MCHAIN in SHADOWSOCKS_GFW SHADOWSOCKS_CHN SHADOWSOCKS_GAM SHADOWSOCKS_GLO SHADOWSOCKS_HOM; do
-			echo ------------------------------------------------------ mangle表 $MCHAIN 链 -------------------------------------------------------
-			iptables -nvL $MCHAIN -t mangle
-			echo
-		done
+		case "$rt_udp_st" in
+			degraded_node|degraded_plugin|degraded_kernel|off|disabled)
+				echo "（当前实际 UDP 状态为 [${rt_udp_st}]，未创建 mangle SHADOWSOCKS* 插件链属于预期行为，并非异常缺失）"
+				echo
+				;;
+			*)
+				echo ------------------------------------------------------ mangle表 SHADOWSOCKS 链 -------------------------------------------------------
+				iptables -nvL SHADOWSOCKS -t mangle
+				echo
+				for MCHAIN in SHADOWSOCKS_GFW SHADOWSOCKS_CHN SHADOWSOCKS_GAM SHADOWSOCKS_GLO SHADOWSOCKS_HOM; do
+					echo ------------------------------------------------------ mangle表 $MCHAIN 链 -------------------------------------------------------
+					iptables -nvL $MCHAIN -t mangle
+					echo
+				done
+				;;
+		esac
 	fi
 	# DNS劫持链路：当前只保留默认 UDP/53 模式。
 	echo ------------------------------------------------------ DNS劫持档位与链路 -------------------------------------------------------
@@ -403,6 +413,21 @@ check_status(){
 	echo
 	echo "-- nat PREROUTING 中经 SHADOWSOCKS_DNS_* 链的 UDP/53 改道规则 --"
 	iptables -t nat -S PREROUTING 2>/dev/null | grep -E "dport 53|SHADOWSOCKS_DNS_"
+	echo
+	echo ------------------------------------------------------ 出口 IPv4 探测状态 -------------------------------------------------------
+	echo "ss_runtime_exit_generation = [$(dbus get ss_runtime_exit_generation 2>/dev/null)]"
+	echo "ss_runtime_exit_report     = [$(dbus get ss_runtime_exit_report 2>/dev/null)]"
+	echo "ss_runtime_exit_meta       = [$(dbus get ss_runtime_exit_meta 2>/dev/null)]"
+	if [ -r /tmp/ss_exit_socks.owner ]; then
+		echo "SOCKS 所有权记录 (/tmp/ss_exit_socks.owner 首行)：$(sed -n '1p' /tmp/ss_exit_socks.owner 2>/dev/null)"
+	else
+		echo "SOCKS 所有权记录 (/tmp/ss_exit_socks.owner)：无"
+	fi
+	if [ -x /koolshare/bin/ss-curl ]; then
+		echo "探测工具：/koolshare/bin/ss-curl（已安装，内置 CA + HTTP/3）"
+	else
+		echo "探测工具：系统 curl（回退 CA 包存在=$([ -r /koolshare/ss/rules/ca-bundle.crt ] && echo yes || echo no)）"
+	fi
 	echo
 	echo -----------------------------------------------------------------------------------------------------------------------------------
 	echo
@@ -475,6 +500,21 @@ check_status(){
 	[ -n "$PROC_HIT" ] || echo "（/proc/net/udp{,6} 里没有 :0D05 —— 核心确实没在 UDP/3333 上监听）"
 	echo "  [对照] netstat -unl（busybox 的 -l 对无连接的 UDP 语义依编译而异，仅供参考）："
 	netstat -unl 2>/dev/null | grep -E "[:.]3333[[:space:]]" || echo "  （netstat 无输出或不可用）"
+	echo
+	echo "-- QUIC 优先探测与自动回退状态 --"
+	echo "  开关 ss_basic_quic_auto    = [${ss_basic_quic_auto:-0}]"
+	echo "  策略 ss_runtime_quic_policy = [$(dbus get ss_runtime_quic_policy 2>/dev/null)]  (quic_allowed=放行QUIC / prefer_tcp=优先TCP / unavailable=不适用 / off=关闭)"
+	echo "  样本 ss_runtime_quic_state  = [$(dbus get ss_runtime_quic_state 2>/dev/null)]"
+	echo "  明细 ss_runtime_quic_meta   = [$(dbus get ss_runtime_quic_meta 2>/dev/null)]"
+	if [ -r /tmp/ss_quic_probe.owner ]; then
+		echo "  探针桥所有权 (/tmp/ss_quic_probe.owner)：$(sed -n '1p' /tmp/ss_quic_probe.owner 2>/dev/null)"
+	else
+		echo "  探针桥所有权 (/tmp/ss_quic_probe.owner)：无"
+	fi
+	if iptables -t filter -S SHADOWSOCKS_QUIC_GUARD >/dev/null 2>&1; then
+		echo "  跨模式 filter/SHADOWSOCKS_QUIC_GUARD："
+		iptables -nvL SHADOWSOCKS_QUIC_GUARD -t filter 2>/dev/null | sed 's/^/    /'
+	fi
 	echo -----------------------------------------------------------------------------------------------------------------------------------
 	echo
 	# filter层境外流量兜底guard（大陆白名单模式）
@@ -540,6 +580,7 @@ check_status(){
 			xsummary=$("$xjq" -r '
 				def non_empty($d): if (. // "") == "" then $d else . end;
 				(.outbounds // [] | map(select((.tag // "") != "fragment")) | .[0] // {}) as $o
+				| ((.outbounds // [] | map(select(.tag == "agentout-udp")) | .[0]) // {}) as $ou
 				| ((.inbounds // [] | map(select(.tag == "in-redir")) | .[0])
 				   // (.inbounds // [] | map(select(.port == 3333 and (.settings.network // "") == "tcp")) | .[0])
 				   // (.inbounds // [] | map(select(.port == 3333)) | .[0])
@@ -549,6 +590,7 @@ check_status(){
 				  + (if ($o.streamSettings.tcpSettings.header.type // "") != "" then "tcpHeader=[" + $o.streamSettings.tcpSettings.header.type + "] " else "" end)
 				  + "security=[" + ($o.streamSettings.security | non_empty("none")) + "] "
 				  + "flow=[" + ($o.settings.vnext[0].users[0].flow | non_empty("none")) + "] "
+				  + (if ($ou.tag // "") == "agentout-udp" then "udp_flow=[" + ($ou.settings.vnext[0].users[0].flow | non_empty("none")) + "] " else "" end)
 				  + "mux=[" + (if $o.mux.enabled == true then "on" else "off" end) + "] "
 				  + "sniffing=[" + (if $in.sniffing.enabled == true then "on" else "off" end) + "] "
 				  + "loglevel=[" + (.log.loglevel | non_empty("error")) + "]"

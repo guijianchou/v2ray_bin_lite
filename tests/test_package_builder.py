@@ -163,6 +163,21 @@ class PackageContractTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "outside"):
                 builder.build(tree / "bad.tar.gz", builder.binaries())
 
+    def test_versioned_alias_binary_resolves_source_name(self):
+        (builder.PACKAGE / "ss/binaries.list").write_text("hysteria\nss-curl\n")
+        curl_src = builder.SOURCE / "380_armv5/curl/v8.10.1/curl"
+        curl_src.parent.mkdir(parents=True)
+        curl_src.write_bytes(self.binary)
+        curl_src.parent.parent.joinpath("latest.txt").write_text("v8.10.1\n")
+        curl_src.parent.joinpath("md5sum.txt").write_text(
+            hashlib.md5(self.binary).hexdigest() + "  curl\n")
+        with redirect_stdout(io.StringIO()):
+            manifest = builder.binaries(sync=True)
+        self.assertEqual((builder.PACKAGE / "bin/ss-curl").read_bytes(), self.binary)
+        rows = {row["name"]: row for row in manifest["binaries"]}
+        self.assertEqual(rows["ss-curl"]["version"], "v8.10.1")
+        self.assertEqual(rows["ss-curl"]["source"], "Source/v2ray_bin-main/380_armv5/curl/v8.10.1/curl")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -51,6 +51,19 @@ ss_xray_is_plain_vision_config(){
 	[ -r "$1" ] && ss_xray_is_plain_vision_stdin < "$1"
 }
 
+# Returns 0 when the current manual node settings are eligible for QUIC auto-probe:
+# manual VLESS + TCP (non-HTTP) + TLS/REALITY with xtls-rprx-vision or -udp443.
+ss_xray_quic_auto_eligible(){
+	local net="${ss_basic_v2ray_network:-tcp}" sec="${ss_basic_v2ray_network_security:-none}" head flow
+	[ "$ss_basic_type" = "3" ] && [ "$SS2022" != "Y" ] && [ "$ss_basic_v2ray_use_json" = "0" ] &&
+		[ "$ss_basic_v2ray_protocol" = "vless" ] || return 1
+	head=$(ss_xray_trim "${ss_basic_v2ray_headtype_tcp:-none}")
+	[ -n "$head" ] || head="none"
+	flow=$(ss_xray_trim "${ss_basic_v2ray_network_flow:-}")
+	[ "$net" = "tcp" ] && [ "$head" != "http" ] && { [ "$sec" = "tls" ] || [ "$sec" = "reality" ]; } &&
+		{ [ "$flow" = "xtls-rprx-vision" ] || [ "$flow" = "xtls-rprx-vision-udp443" ]; }
+}
+
 # Shared by runtime and webtest. Generate JSON with jq arguments, never by
 # interpolating credentials/headers into JSON text. Uses firmware jq 1.5.
 ss_xray_outbounds(){
@@ -200,23 +213,45 @@ ss_xray_outbounds(){
 }
 
 ss_xray_write_manual(){
-	local protocol="$1" output="$2" socks_port="$3" redir="$4" udp="$5" dns_port="$6" sniffing="${ss_basic_xray_sniffing:-0}" outbounds
+	local protocol="$1" output="$2" socks_port="$3" redir="$4" udp="$5" dns_port="$6"
+	local quic_auto="${7:-0}" qport1="${8:-23461}" qport2="${9:-23462}"
+	local sniffing="${ss_basic_xray_sniffing:-0}" outbounds
 	outbounds=$(ss_xray_outbounds "$protocol") || return 1
-	jq -n --argjson outbounds "$outbounds" --arg socks "$socks_port" --arg redir "$redir" --arg udp "$udp" --arg dns "$dns_port" --arg sniff "$sniffing" '
+	if [ "$quic_auto" = "1" ] && [ "$udp" = "1" ] && [ "$protocol" = "vless" ]; then
+		case "$qport1:$qport2" in
+			''|0*|*:0*|*[!0-9:]*) return 1 ;;
+		esac
+		[ "$qport1" -ge 1 ] && [ "$qport1" -le 65535 ] && [ "$qport2" -ge 1 ] && [ "$qport2" -le 65535 ] && [ "$qport1" != "$qport2" ] || return 1
+	else
+		quic_auto="0"
+	fi
+	jq -n --argjson outbounds "$outbounds" --arg socks "$socks_port" --arg redir "$redir" --arg udp "$udp" \
+		--arg dns "$dns_port" --arg sniff "$sniffing" --arg qauto "$quic_auto" --arg qp1 "$qport1" --arg qp2 "$qport2" '
 		def sniff_cfg: if $sniff == "1" then {sniffing:{enabled:true,destOverride:["http","tls"],routeOnly:false}} else {} end;
-		{
+		(($qauto == "1") and ($udp == "1") and (($outbounds[0].protocol // "") == "vless")
+		 and ((($outbounds[0].settings.vnext[0].users[0].flow // "") == "xtls-rprx-vision")
+		      or (($outbounds[0].settings.vnext[0].users[0].flow // "") == "xtls-rprx-vision-udp443"))) as $use_qauto
+		| (if $use_qauto then
+			[$outbounds[0], ($outbounds[0] | .tag = "agentout-udp" | .settings.vnext[0].users[0].flow = "xtls-rprx-vision-udp443")] + $outbounds[1:]
+		   else $outbounds end) as $final_outbounds
+		| {
 			log:{access:"/dev/null",error:"/tmp/v2ray_log.log",loglevel:"error"},
 			policy:{levels:{
 				"0":{handshake:4,connIdle:180,uplinkOnly:1,downlinkOnly:2,bufferSize:4},
 				"1":{handshake:4,connIdle:180,uplinkOnly:1,downlinkOnly:2,bufferSize:4}
 			}},
-			outbounds:$outbounds,
+			outbounds:$final_outbounds,
 			inbounds:
 			 ((if $socks != "" then [{tag:"in-socks",listen:"127.0.0.1",port:($socks|tonumber),protocol:"socks",settings:{auth:"noauth",udp:($redir == "1"),ip:"127.0.0.1"}}] else [] end)
 			 + (if $redir == "1" then [{tag:"in-redir",listen:"0.0.0.0",port:3333,protocol:"dokodemo-door",settings:{network:"tcp",followRedirect:true},streamSettings:{sockopt:{tproxy:"redirect"}}} + sniff_cfg] else [] end)
 			 + (if $udp == "1" then [{tag:"in-tproxy",listen:"0.0.0.0",port:3333,protocol:"dokodemo-door",settings:{network:"udp",followRedirect:true},streamSettings:{sockopt:{tproxy:"tproxy"}}}] else [] end)
+			 + (if $use_qauto then [
+				{tag:"in-quic-probe-1",listen:"127.0.0.1",port:($qp1|tonumber),protocol:"dokodemo-door",settings:{address:"www.cloudflare.com",port:443,network:"udp"}},
+				{tag:"in-quic-probe-2",listen:"127.0.0.1",port:($qp2|tonumber),protocol:"dokodemo-door",settings:{address:"www.google.com",port:443,network:"udp"}}
+			   ] else [] end)
 			 + (if $dns != "" then [{tag:"in-dns",listen:"127.0.0.1",port:($dns|tonumber),protocol:"dokodemo-door",settings:{address:"8.8.8.8",port:53,network:"udp"}}] else [] end))
 		}
+		+ (if $use_qauto then {routing:{rules:[{type:"field",inboundTag:["in-tproxy","in-quic-probe-1","in-quic-probe-2"],outboundTag:"agentout-udp"}]}} else {} end)
 	' > "$output.tmp" || { rm -f "$output.tmp"; return 1; }
 	mv -f "$output.tmp" "$output"
 }

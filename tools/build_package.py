@@ -4,7 +4,7 @@
 Uses only Python's standard library. Run from any directory:
   python3 tools/build_package.py sync
   python3 tools/build_package.py verify
-  python3 tools/build_package.py build --output dist/shadowsocks-5.4.3.tar.gz
+  python3 tools/build_package.py build --output dist/shadowsocks-5.4.4.tar.gz
 
 Source is read-only. Only shadowsocks/ss/binaries.list entries are distributed;
 versioned ARM builds take precedence over the older source shadowsocks/bin
@@ -97,6 +97,9 @@ def source_binary(name):
     if name in VERSIONED:
         folder, version = latest_directory(VERSIONED[name])
         path = folder / name
+    elif name == "ss-curl":
+        folder, version = latest_directory("curl")
+        path = folder / "curl"
     elif name == "obfs-local":
         path = SOURCE / "380_armv5/simple-obfs/obfs-local"
     else:
@@ -108,11 +111,11 @@ def source_binary(name):
     if check.is_file():
         for line in check.read_text(encoding="utf-8-sig").splitlines():
             fields = line.split()
-            if len(fields) == 2 and fields[1].lstrip("*") == name:
+            if len(fields) == 2 and fields[1].lstrip("*") == path.name:
                 source_md5 = fields[0].lower()
                 break
         if source_md5 is None or digest(path, "md5") != source_md5:
-            raise ValueError(f"Source checksum mismatch or absent entry: {check}, {name}")
+            raise ValueError(f"Source checksum mismatch or absent entry: {check}, {path.name}")
     return path, version, source_md5
 
 

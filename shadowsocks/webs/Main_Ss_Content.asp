@@ -1044,7 +1044,7 @@ function save(customTitle) {
 	var dbus = {};
 	//key define
 	var params_input = ["ssconf_basic_node", "ss_basic_mode", "ss_basic_server", "ss_basic_port", "ss_basic_method", "ss_basic_ss_v2ray_plugin", "ss_basic_ss_v2ray_plugin_opts", "ss_basic_rss_protocol", "ss_basic_naive_protocol","ss_basic_naive_user","ss_basic_rss_protocol_param", "ss_basic_rss_obfs", "ss_basic_rss_obfs_param", "ssconf_basic_test_node", "ssconf_basic_test_domain", "ss_dns_china", "ss_dns_china_user", "ss_foreign_dns", "ss_dns2socks_user", "ss_chinadns_user", "ss_chinadns1_user",  "ss_sstunnel_user", "ss_direct_user", "ss_basic_rule_update", "ss_basic_rule_update_time", "ss_acl_default_port", "ss_acl_default_mode", "ss_basic_v2ray_uuid", "ss_basic_v2ray_alterid","ss_basic_v2ray_protocol", "ss_basic_v2ray_security", "ss_basic_v2ray_network", "ss_basic_v2ray_headtype_tcp", "ss_basic_v2ray_headtype_kcp", "ss_basic_v2ray_network_host", "ss_basic_v2ray_serviceName", "ss_basic_v2ray_network_path", "ss_basic_v2ray_network_tlshost", "ss_basic_trojan_sni", "ss_basic_trojan_binary", "ss_basic_trojan_network", "ss_basic_fingerprint", "ss_basic_v2ray_network_flow", "ss_basic_v2ray_network_security", "ss_basic_v2ray_mux_concurrency", "ss_basic_xray_publicKey", "ss_basic_xray_shortId",	"ss_reboot_check", "ss_basic_week", "ss_basic_day", "ss_basic_inter_min", "ss_basic_inter_hour", "ss_basic_inter_day", "ss_basic_inter_pre", "ss_basic_time_hour", "ss_basic_time_min", "ss_basic_tri_reboot_time", "ss_basic_tri_reboot_policy", "ss_basic_dnsmasq_fastlookup", "ss_basic_server_resolver", "ss_basic_server_resolver_user", "ss_basic_udp_sync", "ss_basic_udp_sync_game_port", "ss_basic_ssh_port"];
-	var params_check = ["ss_basic_enable", "ss_basic_gfwlist_update", "ss_basic_chnroute_update", "ss_basic_cdn_update", "ss_basic_v2ray_use_json", "ss_basic_v2ray_mux_enable","ss_basic_allowinsecure", "ss_basic_fragment", "ss_basic_dns_hijack", "ss_basic_ssh_bypass", "ss_basic_xray_sniffing"];
+	var params_check = ["ss_basic_enable", "ss_basic_gfwlist_update", "ss_basic_chnroute_update", "ss_basic_cdn_update", "ss_basic_v2ray_use_json", "ss_basic_v2ray_mux_enable","ss_basic_allowinsecure", "ss_basic_fragment", "ss_basic_dns_hijack", "ss_basic_ssh_bypass", "ss_basic_xray_sniffing", "ss_basic_quic_auto"];
 	var params_base64_a = ["ss_dnsmasq", "ss_wan_white_ip", "ss_wan_white_domain", "ss_wan_black_ip", "ss_wan_black_domain"];
 	var params_base64_b = ["ss_basic_password", "ss_basic_custom"];
 	// Hysteria2 扩展配置只写当前节点，非 HY2 仅清理该节点遗留字段。
@@ -1313,6 +1313,30 @@ function resetExitAddresses() {
 	showExitAddresses({});
 }
 
+function parseRuntimeMeta(text) {
+	var out = {}, parts = String(text || "").split(/\s+/);
+	for (var i = 0; i < parts.length; i++) {
+		var idx = parts[i].indexOf("=");
+		if (idx > 0) out[parts[i].slice(0, idx)] = parts[i].slice(idx + 1);
+	}
+	return out;
+}
+
+function exitReasonLabel(code) {
+	if (!code) return "";
+	if (code.indexOf("cached(") === 0) return "最近一次复测失败，暂沿用已确认结果：" + code.slice(7, -1);
+	if (code.indexOf("curl_60_ca") !== -1) return "TLS 证书校验失败（CA 根证书缺失或过旧）";
+	if (code.indexOf("curl_35_tls") !== -1) return "TLS 握手失败";
+	if (code.indexOf("curl_28_timeout") !== -1) return "探测超时";
+	if (code.indexOf("curl_6_dns") !== -1) return "域名解析失败";
+	if (code.indexOf("curl_7_connect") !== -1) return "连接被拒绝或不可达";
+	if (code.indexOf("ip_mismatch") !== -1) return "双端点返回出口 IP 不一致";
+	if (code.indexOf("loc_mismatch") !== -1) return "双端点返回国家码不一致";
+	if (code.indexOf("ipv6_only") !== -1) return "仅返回 IPv6 出口地址";
+	if (code.indexOf("socks") !== -1) return "本地 SOCKS 探测通道未就绪";
+	return code;
+}
+
 function showExitAddresses(snapshot) {
 	var off = E("ss_status1").getAttribute("data-off") === "true";
 	var generation = snapshot && snapshot.ss_runtime_exit_generation;
@@ -1323,8 +1347,10 @@ function showExitAddresses(snapshot) {
 	var fields = String(snapshot && snapshot.ss_runtime_exit_report || "").split(" ");
 	var matched = /^\d+-\d+$/.test(generation) && generation !== previousExitGeneration &&
 		fields.length === 3 && fields[0] === generation;
+	var meta = parseRuntimeMeta(snapshot && snapshot.ss_runtime_exit_meta);
+	var metaMatched = matched && meta.gen === generation;
 	exitPending = !off && !matched && Date.now() - exitWaitingSince < 30000;
-	function set(id, address) {
+	function set(id, address, metaKey) {
 		var field = E(id);
 		if (!field) return;
 		field.hidden = off;
@@ -1336,13 +1362,30 @@ function showExitAddresses(snapshot) {
 		}
 		var ok = matched && isValidHy2IPv4(address);
 		var state = ok ? "ready" : (snapshot && exitPending ? "pending" : "error");
-		var value = ok ? address : (state === "pending" ? "检测中…" : "不可用");
+		var value = ok ? address : (!snapshot ? "读取失败" : (state === "pending" ? "检测中…" : "未确认"));
+		var reason = metaMatched ? (meta[metaKey] || "") : "";
+		var metaNote = "";
+		if (metaMatched) {
+			var pieces = [];
+			if (meta.time) pieces.push(meta.time);
+			if (meta.tool) pieces.push(meta.tool);
+			if (reason && reason.indexOf(":ok") === -1) pieces.push(exitReasonLabel(reason));
+			if (pieces.length) metaNote = "（" + pieces.join("，") + "）";
+		}
 		field.setAttribute("data-state", state);
-		field.title = ok ? "出口 IPv4：" + address : (state === "pending" ? "正在检测出口 IPv4" : "暂未获取到出口 IPv4");
+		if (ok) {
+			field.title = "出口 IPv4：" + address + metaNote;
+		} else if (!snapshot) {
+			field.title = "状态接口读取失败，稍后自动重试";
+		} else if (state === "pending") {
+			field.title = "正在检测出口 IPv4";
+		} else {
+			field.title = "出口 IPv4 暂未确认（不影响代理上网）" + metaNote;
+		}
 		field.innerHTML = '<span class="ss-ip-tag">IPv4</span><span class="ss-ip-val">' + tableText(value) + '</span>';
 	}
-	set("ss_exit_foreign", fields[2] || "");
-	set("ss_exit_domestic", fields[1] || "");
+	set("ss_exit_foreign", fields[2] || "", "fg");
+	set("ss_exit_domestic", fields[1] || "", "cn");
 }
 
 function statusChip(kind, label) {
@@ -1398,8 +1441,28 @@ function update_udp_indicator() {
 	var stopped = state === "off" || state === "disabled";
 	var result = degraded[state], local = probes[probe];
 	var html = result ? statusChip(result[0], result[1]) : statusChip(stopped || !modes[state] ? "idle" : "ok", modes[state] || "未知");
+	var qPolicy = staleProbe ? "" : (udp_rt("ss_runtime_quic_policy") || "");
+	var qState = staleProbe ? "" : (udp_rt("ss_runtime_quic_state") || "");
+	var qMeta = parseRuntimeMeta(staleProbe ? "" : udp_rt("ss_runtime_quic_meta"));
+	var exitGen = udp_rt("ss_runtime_exit_generation") || "";
+	if (qMeta.gen && exitGen && qMeta.gen !== exitGen) {
+		qPolicy = "";
+		qState = "";
+		qMeta = {};
+	}
 	if (modes[state] && !stopped) {
 		html += local ? statusChip(local[0], local[1]) : statusChip("skip", "等待检测");
+		if (qPolicy === "quic_allowed") {
+			html += qState === "suspect" ? statusChip("warn", "QUIC 复核中") : statusChip("ok", "QUIC 已放行");
+		} else if (qPolicy === "prefer_tcp") {
+			if (qState === "pending") html += statusChip("skip", "QUIC 探测中 · 暂优先 TCP");
+			else if (qState === "recovering") html += statusChip("skip", "QUIC 恢复复核 · 暂优先 TCP");
+			else if (qState === "node_down") html += statusChip("crit", "节点暂不可达");
+			else if (qState === "probe_error" || qState === "stale") html += statusChip("warn", "QUIC 探测异常 · 暂优先 TCP");
+			else html += statusChip("warn", "QUIC 失败 · 已回退 TCP");
+		} else if (qPolicy === "unavailable" && qState === "unsupported") {
+			html += statusChip("idle", "自动 QUIC 不适用");
+		}
 		if (state === "quic" && setting.indexOf("Game端口未配置") !== -1) html += statusChip("warn", "游戏端口未生效");
 		if (probe !== "fail" && probe !== "unsupported") {
 			var probed = probe === "ok" || probe === "flow" || probe === "warn";
@@ -1415,6 +1478,13 @@ function update_udp_indicator() {
 	}
 	var detail = setting;
 	if (report && report !== setting) detail += (detail ? "\n" : "") + report;
+	if (qPolicy && qPolicy !== "off" && !stopped) {
+		var qParts = ["QUIC自动策略：" + qPolicy + (qState ? "（" + qState + "）" : "")];
+		if (qMeta.target && qMeta.target !== "none") qParts.push("目标=" + qMeta.target + (qMeta.ver && qMeta.ver !== "0" ? " H" + qMeta.ver : "") + (qMeta.code && qMeta.code !== "0" ? "/" + qMeta.code : "") + (qMeta.ms && qMeta.ms !== "0" ? " " + qMeta.ms + "ms" : ""));
+		if (qMeta.reason) qParts.push("原因=" + qMeta.reason);
+		if (qMeta.time) qParts.push("时间=" + qMeta.time);
+		detail += (detail ? "\n" : "") + qParts.join("，");
+	}
 	if (time && !stopped) detail += "\n最近检测 " + time;
 	if (!state) detail = "应用配置后可读取实际档位与本机链路状态。";
 	runtimeIndicator("ss_state4", html, detail, stopped);
@@ -1606,13 +1676,19 @@ function apply_hy2_udp_limit() {
 		var nodeEl = E("ssconf_basic_node"), useJsonEl = E("ss_basic_v2ray_use_json");
 		var protoEl = E("ss_basic_v2ray_protocol"), flowEl = E("ss_basic_v2ray_network_flow");
 		var netEl = E("ss_basic_v2ray_network"), secEl = E("ss_basic_v2ray_network_security"), headEl = E("ss_basic_v2ray_headtype_tcp");
+		var qAutoEl = E("ss_basic_quic_auto");
 		var nodeSel = nodeEl ? nodeEl.value : "";
 		var isV2ray = typeof(db_ss["ssconf_basic_v2ray_use_json_" + nodeSel]) != "undefined";
 		var visionAllowed = xrayFlowAllowed(protoEl ? protoEl.value : "", netEl ? netEl.value : "", secEl ? secEl.value : "", headEl ? headEl.value : "");
+		var qAutoTier = !hy2 && (sel.value == "2" || sel.value == "3");
+		var qAutoOn = qAutoTier && qAutoEl && qAutoEl.checked;
 		var visionConflict = !hy2 && isV2ray && useJsonEl && !useJsonEl.checked &&
 			visionAllowed &&
-			flowEl && flowEl.value == "xtls-rprx-vision" && sel.value != "0";
+			flowEl && flowEl.value == "xtls-rprx-vision" && sel.value != "0" && !qAutoOn;
 		showhide("ss_basic_udp_sync_vision_note", visionConflict);
+	}
+	if (E("ss_basic_quic_auto_tr")) {
+		showhide("ss_basic_quic_auto_tr", !hy2 && (sel.value == "2" || sel.value == "3"));
 	}
 }
 
@@ -5530,7 +5606,14 @@ bogus-nxdomain=220.250.64.18" rows="8" style="width:99%; font-family:'Lucida Con
 															<option value="1">全量UDP（高负载）</option>
 														</select>
 														<span id="ss_basic_udp_sync_hy2_note" style="display:none;color:#FC0;">Hysteria2 在本固件上不支持透明 UDP，当前强制关闭，保存时也会写入关闭。TCP 代理照常；需要 QUIC 或游戏 UDP 代理时请切换到支持的 Xray 节点。</span>
-														<span id="ss_basic_udp_sync_vision_note" style="display:none;color:#FC0;">提示：当前 VLESS 流控为普通 xtls-rprx-vision，Xray 会主动拒绝 UDP/443（QUIC）；插件会自动跳过 UDP/443 不进 TPROXY（大陆白名单模式下由 filter 守卫直接拒绝促浏览器快速回退 TCP），【QUIC+Game/全量UDP】档仍正常代理非 443 UDP。如需真正代理 QUIC，请服务端与客户端均改为 xtls-rprx-vision-udp443。</span>
+														<span id="ss_basic_udp_sync_vision_note" style="display:none;color:#FC0;">提示：当前 VLESS 流控为普通 xtls-rprx-vision，Xray 会主动拒绝 UDP/443（QUIC）；插件会自动跳过 UDP/443 不进 TPROXY，并由跨模式 filter 守卫拒绝应代理的 QUIC 促浏览器快速回退 TCP，【QUIC+Game/全量UDP】档仍正常代理非 443 UDP。如需尝试代理 QUIC，可勾选下方【QUIC 优先探测，失败自动回退 TCP】，或在客户端流控改选 xtls-rprx-vision-udp443（服务端保持普通 xtls-rprx-vision 即可）。</span>
+													</td>
+												</tr>
+												<tr id="ss_basic_quic_auto_tr" style="display:none;">
+													<th><label for="ss_basic_quic_auto">QUIC 优先探测</label>&nbsp;&nbsp;<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(123)"><font color="#ffcc00"><u>[说明]</u></font></a></th>
+													<td>
+														<label><input type="checkbox" id="ss_basic_quic_auto" name="ss_basic_quic_auto" value="0" onchange="apply_hy2_udp_limit();" />开启 QUIC 优先探测，失败自动回退 TCP（手动 VLESS + Vision 节点）</label>
+														<div style="color:#FC0;margin-top:4px;">TCP 保留节点原流控，UDP 内部使用客户端 xtls-rprx-vision-udp443 出站（服务端保持普通 xtls-rprx-vision 即可）；启动先以 TCP 优先，实测 HTTP/3 通过后放行 QUIC，连续失败自动关闭 UDP/443 接管并回退 TCP，Game 端口继续保留代理。</div>
 													</td>
 												</tr>
 												<tr id="ss_basic_udp_sync_game_port_tr" style="display:none;">

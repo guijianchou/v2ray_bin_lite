@@ -18,6 +18,7 @@ resolveip
 rss-local
 rss-redir
 smartdns
+ss-curl
 ss-local
 ss-redir
 ss-tunnel

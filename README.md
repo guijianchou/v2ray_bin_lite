@@ -1,11 +1,14 @@
 # Shadowsocks for koolshare Merlin 380 ARM
 
-当前版本：**5.4.3** · 目标：网件 R7000 / 梅林 380 / Linux 2.6.36.4。
+当前版本：**5.4.4** · 目标：网件 R7000 / 梅林 380 / Linux 2.6.36.4。
 
-本次基于双源 5.4.2 交叉审计收口剩余一致性、状态边界与普通 `xtls-rprx-vision` UDP/443 链路优化：消除 DNS 复测空 `generation` 窗口竞态（R2）、修复定时解析旧 IP 仍在集合时跳过刷新 resolver/新增 A（R1）、分离已保存候选节点与实际运行节点 `ss_runtime_active_node`（R3）、取消隐藏 Mux 并发值阻断与密码静默 `trim`（R4/R5）、清除 UDP 重建暂态旧包数显示（R6）、修复诊断摘要空串与非 Xray 残留、收紧 43 位无填充 Base64URL REALITY `publicKey` 校验与普通 `xtls-rprx-vision` 自动跳过 UDP/443 TPROXY（交由大陆白名单 `filter/SHADOWSOCKS_FWD` 毫秒级回退 TCP，同时保留其它支持 QUIC 节点与非 443 Game UDP）。范围限于 IPv4，暂不新增 IPv6 支持。
+本次修复 Merlin 380（2016–2018 固件 `curl 7.21.7 / OpenSSL 1.0.2j`）在探测 `https://1.1.1.1/cdn-cgi/trace` 时因缺少 `SSL.com Root Certification Authority ECC` 根证书触发 `curl: (60)` 导致国外出口 IPv4 报错「不可用」的问题，并落地可选的「QUIC 优先探测，失败自动回退 TCP」与跨模式 UDP/443 filter 守卫（补齐 5.4.3 审计 F01）。范围限于 IPv4，暂不新增 IPv6 支持。
 实现位于 `shadowsocks/`，上游参照及二进制来源位于 `Source/v2ray_bin-main/`。
 
 ## 本版变化
+
+- 5.4.4 修复 Merlin 380 国外出口 IPv4 误报（`curl: (60)`）：分发插件私有静态 ARM `ss-curl`（`Source/v2ray_bin-main/380_armv5/curl/v8.10.1/curl`，内置现代 CA 根证书与 HTTP/3，不覆盖系统 `curl`）并附带精简回退 CA 包 `shadowsocks/ss/rules/ca-bundle.crt`，在保持严格 HTTPS 证书校验（不加 `-k`）的前提下修复 `https://1.1.1.1/cdn-cgi/trace` 校验失败；同时借鉴 `PluginPing` 为 `ss_exit_ip.sh` 增加 `www.cloudflare.com` 本地 DNS 失败时的 `--socks5-hostname` 回退、启动冷握手重试、同代际连续失败缓冲（前两次保留已确认 IP，第 3 次或本地 SOCKS/双端不一致立即清理，跨代际不继承）、结构化诊断 `ss_runtime_exit_meta` 与详细状态页输出；主界面区分「未确认」与「读取失败」并悬停展示原因，不再与绿色连通性读数冲突误导。
+- 5.4.4 实现「QUIC 优先探测，失败自动回退 TCP」（默认关闭，全局设定新增 `ss_basic_quic_auto` 显式开关）并修补跨模式 UDP/443 守卫（F01）：面向手动 `VLESS + TCP + (TLS/REALITY) + Vision` 节点在【仅代理QUIC / 仅代理QUIC+Game】档位启用单 Xray 双出站（TCP 保持原 `agentout` 流控，UDP 透明入站与两个 `127.0.0.1` 固定目标 UDP 探针桥路由至客户端派生 `agentout-udp` `xtls-rprx-vision-udp443`，服务端保持普通 `xtls-rprx-vision` 即可，同时纠正旧文案）；新增 `ss_quic_probe.sh` 通过 `ss-curl --http3-only` 实测 Cloudflare / Google 真实 HTTP/3 往返并辅以 TCP 对照与迟滞状态机，按单条 `mangle/SHADOWSOCKS` UDP/443 RETURN 开关动态放行或回退 TCP（保活 Game 端口与黑名单非 443 UDP，并在锁内校对/同步 `ss_udp_rules.expected` 基线）；新增跨模式早期 `filter/SHADOWSOCKS_QUIC_GUARD`（位于 FORWARD 链首、早于 `ESTABLISHED`，覆盖 GFW/CHN/全局/回国与 ACL/白名单边界），消除普通 Vision 跳过或自动回退时的直连窗口。
 
 - 5.4.3 修复双源交叉审计确认的运行一致性与输入回归（R1–R6）：`ss_dns_recheck_runtime` 改为必须同时具备有效 `revision` 与 `generation` 且跳过 `rebuilding-*`，并在 `apply_ss` 停旧前即清除旧 DNS 查询状态，根治启动同步误触发与同配置重启覆盖竞态；`ss_reboot_job.sh` 即使旧 IP 仍在答案中也幂等补全 `white_list` 并在解析器变更时同步 `ss_server.conf` 重载 dnsmasq（无变化不重载）；新增 `ss_runtime_active_node` 区分真实运行节点与预检失败的已保存候选节点，节点列表与诊断页不再误将未生效候选标成“运行中”；仅在实际启用 Mux 时校验 `v2ray_mux_concurrency`（放行隐藏残留 `0/-1` 及非 Mux 协议）；移除新增/编辑/主表单对密码的静默 `$.trim()`；UDP 重建与新档位发布时同步复位 `probe=pass` 并绑定 `ss_runtime_udp_probe_token`，杜绝重建瞬间闪现上一代包数。
 - 5.4.3 面向普通 `xtls-rprx-vision` 优化 UDP/443（QUIC）分流并收敛核心/诊断精度：自动识别手动与自定义 JSON 中的普通 `xtls-rprx-vision` 出站——选【仅代理QUIC】时自动跳过 UDP/443 TPROXY（大陆白名单下由 `filter/SHADOWSOCKS_FWD` 毫秒级拒绝促浏览器回退 TCP，避免黑洞超时，切到支持 QUIC 的节点自动恢复）；选【仅代理QUIC+Game】或【全量UDP】时在 `mangle SHADOWSOCKS` 跳过 UDP/443 并保留 Game/非 443 UDP 透明代理。`ss_kill_main_core` 改用 `usleep` 短退让并核对 `starttime`（消除每次启停 1 秒睡眠）；`ss_xray_test_config` 显式调用 `"$bin_dir/xray"` 并在单次 `apply_ss` 内缓存核心 MD5；预检建临时目录失败改为 fail-closed 保活旧服务；主运行与测速统一共用 `ss_xray_write_custom`。

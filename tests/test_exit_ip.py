@@ -31,13 +31,16 @@ ss_egress_close_socks(){ :; }
         self.generation = self.folder / "generation"
         self.generation.write_text("1-11")
         self.env = {**os.environ, "PATH": tmp.name + ":" + os.environ["PATH"], "DATA": tmp.name,
-                    "NO_PROXY": "*", "HTTPS_PROXY": "http://unused.invalid:1"}
+                    "NO_PROXY": "*", "HTTPS_PROXY": "http://unused.invalid:1",
+                    "SS_EXIT_RETRY_DELAY": "0"}
         for name, body in {
             "dbus": """#!/bin/sh
 case "$1:$2" in
 get:ss_runtime_exit_generation) cat "$DATA/generation";;
 get:ss_runtime_exit_report) tail -n 1 "$DATA/reports" 2>/dev/null || :;;
+get:ss_runtime_exit_meta) tail -n 1 "$DATA/metas" 2>/dev/null || :;;
 set:ss_runtime_exit_report=*) echo "${2#*=}" >> "$DATA/reports";;
+set:ss_runtime_exit_meta=*) echo "${2#*=}" >> "$DATA/metas";;
 *) exit 1;;
 esac
 """,
@@ -52,6 +55,8 @@ if 'bilibili' in url: body='{"data":{"addr":"8.8.8.8"}}' if not mode.startswith(
 elif 'pconline' in url: body='{"ip":"114.114.114.114"}'
 else:
     if mode=='unreachable': sys.exit(7)
+    if mode=='ca-error' and '1.1.1.1' in url: sys.exit(60)
+    if mode=='local-dns-fail' and 'www.' in url and '--socks5' in args: sys.exit(6)
     ip='1.2.3.4'
     if 'www.' in url and mode=='mismatch': ip='2.3.4.5'
     if mode=='v6': ip='2001:db8::1'
@@ -148,6 +153,63 @@ print('200' if mode!='http-error' else '503',end='')
                 owner.write_text(f"1-11 {pid} {start} shared {pid} {identity} {port}\n0\n\n")
                 self.finish(self.launch())
                 self.assertEqual(self.report()[-1], f"1-11 8.8.8.8 {expected}")
+
+    def meta(self):
+        return (self.folder / "metas").read_text().splitlines()
+
+    def test_prefers_ss_curl_and_uses_fallback_ca_bundle_without_insecure(self):
+        ca = self.folder / "ca-bundle.crt"
+        ca.write_text("dummy-ca\n")
+        self.env["SS_CA_BUNDLE"] = str(ca)
+        self.finish(self.launch())
+        calls = [json.loads(line) for line in (self.folder / "calls").read_text().splitlines()]
+        self.assertTrue(all("--cacert" in c and str(ca) in c and "-k" not in c for c in calls))
+        # When ss-curl is present and working on PATH, prefer it over legacy curl.
+        ss_curl = self.folder / "ss-curl"
+        ss_curl.write_text(f"""#!/bin/sh
+if [ "$1" = "--version" ]; then echo "curl 8.10.1"; exit 0; fi
+exec {self.folder / "curl"} "$@"
+""")
+        ss_curl.chmod(0o755)
+        self.env.pop("SS_CA_BUNDLE")
+        self.finish(self.launch())
+        self.assertIn("tool=ss-curl", self.meta()[-1])
+
+    def test_socks5_hostname_fallback_on_local_dns_failure(self):
+        self.finish(self.launch("local-dns-fail"))
+        self.assertEqual(self.report()[-1], "1-11 8.8.8.8 1.2.3.4")
+        calls = [json.loads(line) for line in (self.folder / "calls").read_text().splitlines()]
+        cf_calls = [c for c in calls if "www.cloudflare.com" in c[-1]]
+        self.assertEqual(len(cf_calls), 2)
+        self.assertIn("--socks5", cf_calls[0])
+        self.assertIn("--socks5-hostname", cf_calls[1])
+
+    def test_same_generation_failure_streak_buffers_twice_and_never_crosses_generation(self):
+        self.finish(self.launch())
+        self.assertEqual(self.report()[-1], "1-11 8.8.8.8 1.2.3.4")
+        # 1st and 2nd transient failures keep confirmed IPv4 on same generation.
+        self.finish(self.launch("ca-error"))
+        self.assertEqual(self.report()[-1], "1-11 8.8.8.8 1.2.3.4")
+        self.assertIn("fg=cached(1.1.1.1:curl_60_ca)", self.meta()[-1])
+        self.assertIn("fg_fail=1", self.meta()[-1])
+        self.finish(self.launch("ca-error"))
+        self.assertEqual(self.report()[-1], "1-11 8.8.8.8 1.2.3.4")
+        self.assertIn("fg_fail=2", self.meta()[-1])
+        # 3rd consecutive failure clears to unavailable '-'.
+        self.finish(self.launch("ca-error"))
+        self.assertEqual(self.report()[-1], "1-11 8.8.8.8 -")
+        self.assertIn("fg=1.1.1.1:curl_60_ca", self.meta()[-1])
+        self.assertIn("fg_fail=3", self.meta()[-1])
+        # Re-confirm, then verify mismatch clears immediately (hard verdict).
+        self.finish(self.launch())
+        self.assertEqual(self.report()[-1], "1-11 8.8.8.8 1.2.3.4")
+        self.finish(self.launch("mismatch"))
+        self.assertEqual(self.report()[-1], "1-11 8.8.8.8 -")
+        # Re-confirm on 1-11, then bump to new generation 2-22: failure must NOT inherit 1.2.3.4.
+        self.finish(self.launch())
+        self.generation.write_text("2-22")
+        self.finish(self.launch("unreachable"))
+        self.assertEqual(self.report()[-1], "2-22 8.8.8.8 -")
 
 
 if __name__ == "__main__":
