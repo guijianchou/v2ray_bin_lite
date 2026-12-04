@@ -360,6 +360,7 @@ apply_nat_rules || exit 1
                 db_file = base / "db.json"
                 ipt_file = base / "mangle.json"
                 rules_file = base / "ss_udp_rules.expected"
+                guard_file = base / "ss_quic_guard.expected"
                 uptime_file = base / "uptime"
                 curl_mode_file = base / "curl_mode.json"
                 quic_owner = base / "ss_quic_probe.owner"
@@ -388,6 +389,28 @@ apply_nat_rules || exit 1
                     "-A SHADOWSOCKS_CHN -p udp -m set ! --match-set chnroute dst -j TPROXY --on-port 3333 --tproxy-mark 0x7/0xffffffff",
                 ]
                 ipt_file.write_text(json.dumps(initial_mangle))
+                # The real guard helper now validates the complete filter snapshot.
+                # Keep this state-machine fixture healthy; fault injection lives in
+                # the 5.4.6 guard and commit regression suites.
+                modes = ("GFW", "CHN", "GAM", "GLO", "HOM")
+                filter_rules = ["-N SHADOWSOCKS_QUIC_GUARD"] + [
+                    "-N SHADOWSOCKS_QGUARD_" + mode for mode in modes]
+                filter_rules += [
+                    "-A SHADOWSOCKS_QUIC_GUARD -m set --match-set white_list dst -j RETURN",
+                    "-A SHADOWSOCKS_QUIC_GUARD -p udp -g SHADOWSOCKS_QGUARD_CHN",
+                    "-A SHADOWSOCKS_QUIC_GUARD -j RETURN",
+                ]
+                for mode in modes:
+                    chain = "SHADOWSOCKS_QGUARD_" + mode
+                    filter_rules.append(f"-A {chain} -m set --match-set black_list dst -p udp -j REJECT --reject-with icmp-port-unreachable")
+                    if mode == "GFW":
+                        filter_rules.append(f"-A {chain} -m set ! --match-set gfwlist dst -j RETURN")
+                    elif mode in ("CHN", "GAM"):
+                        filter_rules.append(f"-A {chain} -m set --match-set chnroute dst -j RETURN")
+                    elif mode == "HOM":
+                        filter_rules.append(f"-A {chain} -m set ! --match-set chnroute dst -j RETURN")
+                    filter_rules.extend([f"-A {chain} -p udp -j REJECT --reject-with icmp-port-unreachable", f"-A {chain} -j RETURN"])
+                guard_file.write_text("\n".join(filter_rules) + "\n")
 
                 # Mock dbus (JSON-backed).
                 dbus_bin = bin_dir / "dbus"
@@ -417,6 +440,13 @@ from pathlib import Path
 p = Path({str(ipt_file)!r})
 rules = json.loads(p.read_text())
 args = sys.argv[1:]
+if args[:3] == ["-t", "filter", "-S"]:
+    rows = ["-P FORWARD ACCEPT", "-A FORWARD -i br+ -p udp --dport 443 -j SHADOWSOCKS_QUIC_GUARD"] + {filter_rules!r}
+    chain = args[3] if len(args) > 3 else None
+    for row in rows:
+        if chain is None or row.split()[1] == chain:
+            print(row)
+    sys.exit(0)
 if len(args) >= 3 and args[0] == "-t" and args[1] == "mangle":
     op = args[2]
     if op == "-S":
@@ -492,6 +522,7 @@ sys.exit(1)
                         "SS_LIFECYCLE_LOCK": str(base / "koolss.lock"),
                         "SS_UDP_STATE_LOCK": str(base / "udp_state.lock"),
                         "SS_UDP_RULES_FILE": str(rules_file),
+                        "SS_QUIC_GUARD_FILE": str(guard_file),
                         "SS_UDP_RULES_AWK": str(SCRIPTS / "ss_udp_rules.awk"),
                         "SS_UPTIME_FILE": str(uptime_file),
                         "SS_QUIC_TPROXY_PORT": str(tproxy_port),
@@ -731,7 +762,7 @@ sys.exit(60)
                 tcp_sock.close()
 
     def test_r1_guard_failure_r3_port_exhaustion_and_r6_dns_lock_publish(self):
-        # R3: probe port exhaustion restores SS_VISION_NO_UDP443=1 and degrades plain Vision QUIC-only.
+        # R3: port exhaustion restores static Vision without losing blacklist UDP.
         out_r3, _ = routing.run_shell('''
 ss_basic_type=3
 ss_basic_v2ray_use_json=0
@@ -749,9 +780,10 @@ ss_choose_quic_probe_ports || true
 printf 'R3=AUTO:%s VISION:%s MANGLE:%s DEGRADE:%s REASON:%s\\n' \
   "$SS_QUIC_AUTO_ACTIVE" "$SS_VISION_NO_UDP443" "$mangle" "$SS_UDP_DEGRADE" "$SS_QUIC_AUTO_REASON"
 ''')
-        self.assertIn("R3=AUTO:0 VISION:1 MANGLE: DEGRADE:vision_quic REASON:probe_ports_busy", out_r3)
+        self.assertIn("R3=AUTO:0 VISION:1 MANGLE:1 DEGRADE: REASON:probe_ports_busy", out_r3)
 
-        # R1: apply_quic_guard failure reverts SS_QUIC_AUTO_ACTIVE=0 and clears unguarded mangle RETURN.
+        # R1: guard failure disables automatic fallback but keeps the derived
+        # core's TPROXY path; inspect actual state in the shared command model.
         out_r1, _ = routing.run_shell('''
 ss_basic_type=3
 ss_basic_v2ray_use_json=0
@@ -769,23 +801,21 @@ ip_prefix_hex=0xc0a80100/0xffffff00
 initialize_runtime
 load_tproxy(){ return 0; }
 setup_udp_route(){ return 0; }
-save_udp_rules(){ return 0; }
-clear_udp_rules(){ echo CLEARED_UDP; }
-clear_udp_route(){ :; }
 apply_forward_guard(){ FORWARD_GUARD_ACTIVE=0; }
 apply_ipv6_leak_guard(){ return 0; }
 write_udp_runtime_state(){ return 0; }
-lan_acess_control(){ return 0; }
-iptables(){
-  case "$*" in *SHADOWSOCKS_QUIC_GUARD*) return 1 ;; esac
-  return 0
-}
+FAIL_RULE='-I FORWARD 1 -i br+ -p udp --dport 443 -j SHADOWSOCKS_QUIC_GUARD'
 apply_nat_rules || exit 1
+iptables -t mangle -S SHADOWSOCKS
+iptables -t mangle -S PREROUTING
 printf 'R1=AUTO:%s REASON:%s MANGLE:%s DEGRADE:%s GUARD:%s\\n' \
   "$SS_QUIC_AUTO_ACTIVE" "$SS_QUIC_AUTO_REASON" "$mangle" "$SS_UDP_DEGRADE" "$QUIC_GUARD_ACTIVE"
 ''')
-        self.assertIn("CLEARED_UDP", out_r1)
-        self.assertIn("R1=AUTO:0 REASON:guard_failed MANGLE: DEGRADE:rules GUARD:0", out_r1)
+        self.assertIn("R1=AUTO:0 REASON:guard_failed MANGLE:1 DEGRADE: GUARD:0", out_r1)
+        normalized_r1 = out_r1.replace(" -m udp", "")
+        self.assertNotIn("-A SHADOWSOCKS -p udp --dport 443 -j RETURN", normalized_r1)
+        self.assertIn("-A PREROUTING -i br+ -p udp --dport 443 -j SHADOWSOCKS", normalized_r1)
+        self.assertIn("--match-set black_list dst -j SHADOWSOCKS", out_r1)
 
         # R6: ss_dns_verify_runtime final publish acquires SS_LIFECYCLE_LOCK and skips if stop cleared enable.
         with tempfile.TemporaryDirectory() as tmp:
@@ -876,7 +906,7 @@ ss_dns_verify_runtime rev1 10-1 recheck
             self.assertEqual(recheck_log.read_text().splitlines(), ["CALL=1:github.com:5"])
 
     def test_proc_status_544_sections_and_lifecycle_cleanup(self):
-        self.assertEqual(VERSION_TXT, "5.4.5")
+        self.assertEqual(VERSION_TXT, "5.4.6")
         self.assertIn("ss_basic_quic_auto", INSTALL_SH)
         for key in ("ss_runtime_exit_meta", "ss_runtime_quic_policy", "ss_runtime_quic_state",
                     "ss_runtime_quic_meta", "/tmp/ss_quic_probe.owner", "koolss-quic-probe.lock"):

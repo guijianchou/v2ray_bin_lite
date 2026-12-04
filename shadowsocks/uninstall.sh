@@ -9,7 +9,10 @@ TARGET_BIN=$(cat /koolshare/ss/binaries.list) || exit 1
 [ -n "$TARGET_BIN" ] || exit 1
 LEGACY_BIN="haproxy client_linux_arm5 koolgame pdu speederv1 speederv2 udp2raw"
 
-sh /koolshare/ss/ssconfig.sh stop
+if ! sh /koolshare/ss/ssconfig.sh stop; then
+	echo_date "插件未能完整停止，卸载中止；保留防火墙恢复脚本和状态文件，请排除冲突后重试。"
+	exit 1
+fi
 ss_remove_retired_subscription_jobs
 sh /koolshare/scripts/ss_conf_remove.sh
 sleep 1
@@ -68,19 +71,20 @@ for k in koolss_log_data ss_runtime_diag_request ss_runtime_test_busy ss_runtime
          ssconf_basic_test_request ss_local_submit_id ss_runtime_apply_id ss_runtime_apply_len \
          ss_runtime_active_node ss_runtime_udp_state ss_runtime_udp_text ss_runtime_udp_token ss_runtime_udp_probe \
          ss_runtime_udp_probe_token ss_runtime_udp_probe_text ss_runtime_udp_probe_time \
-         ss_runtime_udp_pkts ss_runtime_udp_game_pkts \
+         ss_runtime_udp_pkts ss_runtime_udp_game_pkts ss_runtime_udp_socket_sample \
          ss_runtime_udp_probe_game_prev ss_runtime_udp_probe_game_prev_t \
          ss_runtime_udp_probe_tproxy_prev ss_runtime_udp_probe_tproxy_prev_t \
          ss_runtime_dns_state ss_runtime_dns_text ss_runtime_dns_fastlookup \
-         ss_runtime_dns_query_state ss_runtime_dns_query_time ss_runtime_dns_query_source \
-         ss_runtime_config_revision ss_runtime_exit_generation ss_runtime_exit_report ss_runtime_exit_meta ss_config_apply \
+         ss_runtime_dns_query_state ss_runtime_dns_query_time ss_runtime_dns_query_source ss_runtime_dns_query_reason ss_runtime_dns_snapshot \
+         ss_runtime_config_revision ss_runtime_exit_generation ss_runtime_exit_report ss_runtime_exit_meta ss_runtime_exit_snapshot ss_config_apply \
          ss_runtime_quic_state ss_runtime_quic_policy ss_runtime_quic_meta \
          ss_runtime_dns_arbiter ss_runtime_dns_fallback \
          ss_runtime_hy2_udp_unsupported ss_runtime_hy2_server_udp \
          ss_basic_hy2_udp ss_basic_hy2_log_level; do
 	dbus remove "$k" >/dev/null 2>&1
 done
-rm -f /tmp/hysteria.log /tmp/v2ray_log.log /tmp/ss_chnroute.md5 /tmp/ss_xray_tested.md5 /tmp/ss_rules_numbers.md5 /tmp/ss_udp_core.owner /tmp/ss_exit_socks.owner /tmp/ss_quic_probe.owner /tmp/ss_udp_rules.expected /tmp/ss_udp_probe.last /tmp/koolss_udp_probe.lock /tmp/koolss_udp_state.lock /tmp/koolss-quic-probe.lock /var/lock/koolss-quic-probe.lock /tmp/ss_dns_recheck.last /tmp/ss-cdns.json /tmp/ss_dnsmasq.plan >/dev/null 2>&1
+rm -f /tmp/hysteria.log /tmp/v2ray_log.log /tmp/ss_chnroute.md5 /tmp/ss_xray_tested.md5 /tmp/ss_rules_numbers.md5 /tmp/ss_udp_core.owner /tmp/ss_exit_socks.owner /tmp/ss_quic_probe.owner /tmp/ss_udp_rules.expected /tmp/ss_udp_rules.expected.txn /tmp/ss_udp_probe.last /tmp/koolss_udp_probe.lock /tmp/koolss_udp_state.lock /tmp/koolss-quic-probe.lock /var/lock/koolss-quic-probe.lock /tmp/ss_dns_recheck.last /tmp/ss-cdns.json /tmp/ss_dnsmasq.plan >/dev/null 2>&1
+rm -f /tmp/ss_quic_guard.expected /tmp/ss_firewall_hold.active /tmp/ss_firewall_hold.active.phase >/dev/null 2>&1
 
 dbus remove softcenter_module_shadowsocks_home_url
 dbus remove softcenter_module_shadowsocks_install

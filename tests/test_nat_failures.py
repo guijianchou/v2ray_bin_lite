@@ -4,6 +4,7 @@ Router commands are mocked; apply_ss, load_nat, apply_nat_rules, ACL generation,
 close_in_five, disable_ss and flush_nat remain production functions. No real
 firewall, core, DBus, service, route or router is changed.
 """
+import json
 import unittest
 
 from test_retired_features import CLEANUP, STARTUP, function
@@ -61,7 +62,7 @@ ip6tables(){
 trap 'printf "FINAL_ENABLE=%s\nFINAL_UDP=%s\nFINAL_DNS=%s\n" "${DB[ss_basic_enable]}" "${DB[ss_runtime_udp_state]}" "${DB[ss_runtime_dns_state]}" >> "$LOG"' EXIT
 '''
         body += SOURCE[SOURCE.index("case $ACTION in\n"):]
-        body += '\n)\nprintf "CALLER_EXIT=%s\\n" "$?"\n'
+        body += '\n)\nprintf "CALLER_EXIT=%s\\n" "$?"\nprintf "FIREWALL_SNAPSHOT="\ncat "$FIREWALL_STATE"\nprintf "\\n"\n'
         return run_shell(body, values={
             "ss_basic_type": "3", "ss_basic_server": "proxy.example.test", "ss_basic_port": "443",
             "ss_basic_v2ray_use_json": "0", "ss_basic_mode": mode, "mangle": "1",
@@ -138,7 +139,15 @@ add_white_black_ip
         self.assertIn("DNS_RESTART", after)
         self.assertIn("iptables -t nat -F SHADOWSOCKS", after)
         self.assertIn("iptables -t nat -X SHADOWSOCKS_OUT", after)
-        self.assertIn("iptables -t mangle -X SHADOWSOCKS_HOM", after)
+        # An early NAT failure has not created the mangle chains. A real -F
+        # then returns failure and skips -X; verify the resulting state instead.
+        state = json.loads(next(line.split("=", 1)[1] for line in output.splitlines()
+                                if line.startswith("FIREWALL_SNAPSHOT=")))
+        for table, chains in state["tables"].items():
+            self.assertFalse(any(name.startswith(("SHADOWSOCKS", "SS_HOLD", "SS_QR"))
+                                 for name in chains), (table, chains))
+            self.assertFalse(any("SHADOWSOCKS" in " ".join(row)
+                                 for rows in chains.values() for row in rows), (table, chains))
         self.assertIn("iptables -t filter -X SHADOWSOCKS_FWD_HOM", after)
         self.assertNotIn("-t filter -I FORWARD", after)
         self.assertNotIn("iptables -t nat -F OUTPUT", log)

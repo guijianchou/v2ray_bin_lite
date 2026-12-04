@@ -2,9 +2,11 @@
 
 面向 **网件 R7000 / koolshare 梅林 380 / ARMv7 / Linux 2.6.36.4** 的代理插件，重点维护 Xray、UDP 分流、DNS 和旧固件兼容性。
 
-当前版本：**5.4.5** · 当前支持范围：**IPv4**
+当前版本：**5.4.6** · 当前支持范围：**IPv4**
 
-[5.4.5 变更记录](CHANGELOG.md) · [5.4.5 审计报告](docs/review-5.4.5.md) · [二进制来源清单](tools/binary-manifest.json)
+[5.4.6 变更记录](CHANGELOG.md) · [5.4.6 修复与验收报告](docs/review-5.4.6.md) · [5.4.5 历史审计](docs/review-5.4.5.md) · [二进制来源清单](tools/binary-manifest.json)
+
+5.4.6 重点修补 QUIC 守卫异常处置、普通 Vision 的黑名单非 443 UDP、自定义 JSON 出站归一化与前置结构校验、DNS/出口单键权威快照、UDP/DNS 并发锁序、HOLD 部分清理恢复、策略路由读取核验与 NAT 清理错误传播；增加 socket drops 增量和采样年龄。代理核心二进制沿用既有来源，本轮没有升级 Xray。
 
 ## 功能与适配
 
@@ -33,7 +35,7 @@
 ## 安装与升级
 
 1. 备份节点和插件配置，保留可回退的安装包。
-2. 从 [Releases](https://github.com/guijianchou/v2ray_bin_lite/releases) 获取本项目离线包，或按下方方法构建；在 koolshare 软件中心选择 `shadowsocks-5.4.5.tar.gz` 安装。
+2. 从 [Releases](https://github.com/guijianchou/v2ray_bin_lite/releases) 获取本项目离线包，或按下方方法构建；在 koolshare 软件中心选择对应版本安装包（本版名称为 `shadowsocks-5.4.6.tar.gz`）。
 3. 升级后强制刷新浏览器页面，检查节点、模式及 UDP/DNS 设置，再保存应用。
 4. 打开“详细状态”，核对实际运行节点、核心进程、DNS 与 UDP 生效状态。
 
@@ -54,7 +56,7 @@
 | 仅代理 QUIC+Game | 上述范围，加指定 Game 端口 | 使用 UDP 的游戏，填写实际所需端口 |
 | 全量 UDP | 当前模式与 ACL 范围内的 UDP | 处理量通常更大，应结合设备负载选择 |
 
-UDP/53 留给 DNS 链路。“游戏模式”是另一个仅面向 SS-libev 的模式，可能形成独立 UDP 需求；VLESS 游戏使用“QUIC+Game”档，不需要切换该游戏模式。普通 Vision 静态回退下的黑名单非 443 UDP 例外见“已知边界”。
+UDP/53 留给 DNS 链路。“游戏模式”是另一个仅面向 SS-libev 的模式，可能形成独立 UDP 需求；VLESS 游戏使用“QUIC+Game”档，不需要切换该游戏模式。普通 Vision 的静态策略仅排除 UDP443，黑名单非 443 UDP 仍遵守模式和 ACL；无效 Game 端口不会取消这条独立路径。
 
 透明 UDP 需要核心与传输共同支持：SS 配合 simple-obfs 时无法按该组合转发 UDP；Naive、AnyTLS 当前没有接入本插件的透明 UDP 入站；Hysteria2 的 `udpTProxy` 与本固件旧内核存在限制，维持禁用。不能仅凭某协议本身支持 UDP，就认为插件已实现透明接管。
 
@@ -79,11 +81,15 @@ UDP 业务与 H3 探针 → 派生 agentout-udp，使用客户端 -udp443
 
 这套逻辑有轮询和恢复等待；Xray 不会把 QUIC 请求自动转换为 TCP 请求，是否重试 TCP 由应用决定。VLESS+Reality 的外层仍为 TCP，不能据此承诺游戏低延迟或 HTTP/3 一定更快。guard 异常与重建期间的限制见下文。
 
+5.4.6 核对 guard 的挂接顺序及完整子链，并尝试用已保存策略修复。无法确认 guard 时优先保留 UDP443 接管；普通 Vision 的静态核心可能拒绝该流量，此时只能等待应用超时重试，不能宣称快速 TCP 回退成功。规则查询、锁或校验器不可用也不会被当作正常策略切换。
+
 关闭自动探测时，普通 Vision 走静态跳过 UDP443 的策略；`-udp443` 则按固定 UDP 配置运行。全量 UDP 不参与这套主动 QUIC 状态机。
 
 ### 自定义 JSON
 
 主运行和节点测速共用出站提取规则：读取 `outbounds`，或兼容旧 `outbound`，由插件重建入站及必要配置。任意顶层 `routing`、`dns`、`policy` 等不会原样执行。
+
+5.4.6 的资格检测、普通 Vision 检测和实际生成共用同一提取函数：非空 `outbounds` 数组优先；否则尝试有效的旧 `outbound` 对象。空数组与旧字段并存不再产生检测与运行配置不一致。
 
 自动 QUIC 要求第一个实际出站符合资格，不跳过开头的 freedom/fragment 去寻找代理。派生 UDP 出站去掉 Mux，保留主出站的服务器、Reality 参数及辅助出站依赖；TCP 主出站保持用户配置。
 
@@ -92,6 +98,8 @@ UDP 业务与 H3 探针 → 派生 agentout-udp，使用客户端 -udp443
 **DNS 劫持**只把 LAN 的 UDP/53 导向本机 dnsmasq，不拦截 DoH/DoT，也不接管 TCP/53。dnsmasq-fastlookup 必须通过配置检查并成功挂载才算生效，详细状态会展示实际结果。
 
 DNS 现场复测先查询 `github.com`，失败后查询 `www.wikipedia.org`，每次最多 5 秒，中间等待 1 秒。目标和预算调整用于减少短时失败影响；不代表已经证明每一次旧版失败都由同一个原因引起。
+
+复测现在区分超时、查询失败、无有效 IPv4、运行代次变化取消及状态发布失败。启动、详细页复测和降级后的受控重试是不同触发源；DNS 正常时不会固定每五分钟重新查询。出口地址与其元数据改从单一运行快照读取，旧字段只用于兼容输出。
 
 **SSH 端口跳过**默认关闭，默认目的 TCP 端口为 22，可设为 1–65535 的单一端口。启用后优先于本插件的代理规则，按端口匹配，不识别 SSH 协议，也不覆盖其他插件的策略。保存后需断开旧连接再重连，已有连接可能保留 conntrack 映射。
 
@@ -103,22 +111,22 @@ DNS 现场复测先查询 `github.com`，失败后查询 `www.wikipedia.org`，�
 | UDP“有流量” | 两次采样之间本插件 TPROXY 计数增加 |
 | QUIC `passed / quic_allowed` | 指定目标 H3 样本通过，UDP443 策略已放行 |
 | DNS `ready` | 本机 DNS 查询样本成功，需结合来源与时间查看 |
+| UDP socket drops | 同一 PID/starttime/inode 下的累计接收丢弃及采样增量，不等于业务端到端丢包率 |
 
 TPROXY 累计计数不证明每个远端 UDP 请求都有应答；H3 探针成功也不能单独证明 LAN 接管正常。应结合详细状态中的核心归属、规则计数和样本时间判断。
 
 ## 已知边界
 
-5.4.5 已在 R7000 的自定义 VLESS + Reality + 普通 Vision 配置下验证 H3 成功、LAN UDP443 接管、DNS 现场查询及出口检测。故障降级、恢复、游戏和长期负载仍需分别验收。
+5.4.5 的 R7000 历史日志支持自定义 VLESS + Reality + 普通 Vision 正常链路连续使用约 13 小时后仍可用；这些日志不能作为 5.4.6 新增异常处理的实机验收。
 
-代码审计确认以下问题尚未全部修补：
+- 5.4.6 修补的 F545-01 至 F545-04 及状态一致性路径已加入定向回归，最终整体验证记录见新报告；历史审计保留原缺陷证据。
+- 重建增加基于旧 LAN 策略的临时保护链及集合副本，覆盖原已选择流量；它不是整个防火墙的原子替换，也不承诺所有外部规则、CTF 或多故障组合下都无法绕过。
+- 明确停止会尝试解除过渡保护；清理失败返回错误并保留恢复文件。安装/卸载遇到停止失败会中止，排除冲突后再重试。
+- H3 探测有调度间隔；TTL 由 worker 执行时检查。守卫无法恢复、规则无法读写或核心不可用时可能保留保护并要求重新应用，不能把异常文案等同实际快速回退。
+- 强制 UDP 故障后的恢复、UDP443 游戏、非 443 Game 连续性、重建时 WAN 流量与长期 CPU/内存负载仍需实机验收。
+- 新增 drops 观察不调整 sysctl、Go GC 或缓冲参数；先关联同 socket 增量与业务现象。本版仍无完整 IPv6 透明代理支持。
 
-- QUIC guard 安装失败、运行中丢失或校验异常时，部分分支仍可能让 UDP443 返回系统转发，不能保证促应用回退 TCP。
-- 普通 Vision 静态回退的部分档位会同时停止黑名单非 443 UDP 代理。
-- `outbounds: []` 与旧 `outbound` 同时存在时，资格检测和实际生成的归一化不一致。
-- DNS 过期样本被丢弃时，诊断可能误写“解析正常”；同代出口 report/meta 也存在短暂不一致窗口。
-- 重建期间尚无全过程阻止绕过的保证；本版没有完整 IPv6 代理及防绕过支持。
-
-触发条件、代码位置、验证方法和修补优先级见 [5.4.5 审计报告](docs/review-5.4.5.md)。这些是条件性边界，不代表正常运行必然触发。
+修复触发条件、当前行为和验收边界见 [5.4.6 报告](docs/review-5.4.6.md)。
 
 本分支已退役订阅与链接导入、本地聚合、HAProxy 负载均衡及旧 UDP 加速组件；保留节点管理、备份恢复、规则和核心更新。不要用旧版说明恢复已退役入口。
 
@@ -149,9 +157,9 @@ python3 tools/build_package.py verify
 打包前准备好与 [来源清单](tools/binary-manifest.json) 对应的本地 Source 输入及固定 AnyTLS 构建产物，再执行：
 
 ```sh
-python3 tools/build_package.py build --output dist/shadowsocks-5.4.5.tar.gz
+python3 tools/build_package.py build --output dist/shadowsocks-5.4.6.tar.gz
 ```
 
 `verify` 只校验；`build` 会同步 `binaries.list` 允许分发的二进制并更新 manifest，再生成离线包及 `.sha256`、`.binaries.json`。工具核验来源、ARM ELF、脚本 LF/无 BOM、归档权限与逐文件内容，拒绝 `bin/` 中未列入分发清单的组件，不下载或改写 Source。
 
-本轮主体回归记录为 **312 通过、1 失败、2 跳过**；失败是旧生成器字符串断言未同步。后续 DNS 增量定向验证 **21/21 通过**。具体快照与限制见审计报告，不能将这些结果理解为所有设备和协议均已通过实机验证。
+5.4.6 最终回归覆盖 **375 项：373 通过、2 跳过、0 失败**；跳过的是 AnyTLS 隔离网络转发测试。三组 UI 检查、33 个 Shell 脚本语法与 LF/无 BOM、26 个二进制来源及离线包逐文件校验通过。分组与证据边界见 [修复与验收报告](docs/review-5.4.6.md)。WSL 未安装 Node 时，可通过 `NODE_BIN` 指定可执行文件供状态 UI 消费测试使用；本地/QEMU 检查不替代路由器实机验证。

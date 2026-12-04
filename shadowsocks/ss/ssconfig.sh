@@ -10,6 +10,7 @@
 . "$(dirname "$0")/../scripts/ss_dns.sh"
 . "$(dirname "$0")/../scripts/ss_lifecycle.sh"
 . "$(dirname "$0")/../scripts/ss_config_snapshot.sh"
+. "$(dirname "$0")/../scripts/ss_quic_guard.sh"
 
 source /koolshare/scripts/base.sh
 source helper.sh
@@ -292,14 +293,10 @@ ss_apply_vision_static_fallback(){
 			else
 				echo_date "当前节点使用普通 xtls-rprx-vision（不支持转发 UDP/443 QUIC）：已自动跳过 QUIC TPROXY，并启用跨模式 UDP/443 filter 守卫促回退 TCP（如需代理 QUIC，请开启【QUIC 优先探测】或在客户端改用 xtls-rprx-vision-udp443，服务端保持普通 xtls-rprx-vision 即可）。"
 			fi
-			SS_UDP_DEGRADE="vision_quic"
-			ss_basic_udp_sync="0"
-			mangle=""
+			# Only exclude 443. Blacklisted non-443 UDP still has a valid Vision path.
 		elif [ "$ss_basic_udp_sync" = "3" ] && type validate_game_ports >/dev/null 2>&1 && [ -z "$(validate_game_ports "$ss_basic_udp_sync_game_port")" ]; then
 			echo_date "当前节点使用普通 xtls-rprx-vision 且未配置有效 Game 端口：已自动跳过 QUIC TPROXY，避免黑洞超时。"
-			SS_UDP_DEGRADE="vision_quic"
-			ss_basic_udp_sync="0"
-			mangle=""
+			# Invalid Game ports do not remove the independent blacklist UDP hook.
 		fi
 	fi
 	return 0
@@ -445,6 +442,13 @@ unset_lock(){
 }
 
 close_in_five(){
+	if [ "${SS_PRESERVE_FIREWALL_ON_ERROR:-0}" = 1 ]; then
+		echo_date "防火墙保护无法完成切换；保留当前核心、接管规则及过渡保护，请修复冲突后重新应用或显式关闭插件。"
+		dbus set ss_runtime_udp_probe=fail >/dev/null 2>&1
+		dbus set ss_runtime_udp_probe_text="防火墙保护切换失败，保留已有接管；请重新应用配置" >/dev/null 2>&1
+		unset_lock
+		exit 1
+	fi
 	echo_date "插件将在5秒后自动关闭！！"
 	sleep 1
 	echo_date 5
@@ -462,8 +466,11 @@ close_in_five(){
 		dbus set ss_basic_enable="0"
 		dbus remove ss_config_apply >/dev/null 2>&1
 	fi
-	disable_ss >/dev/null
-	echo_date "插件已关闭！！"
+	if disable_ss >/dev/null; then
+		echo_date "插件已关闭！！"
+	else
+		echo_date "插件停止未完成，仍有防火墙保护待清理；请修复冲突后再次关闭。"
+	fi
 	echo_date ======================= 梅林固件 - 【科学上网】 ========================
 	unset_lock
 	exit 1
@@ -1241,10 +1248,10 @@ get_function_switch() {
 resolve_node_ip4json(){
 	local node_protocol node_server resolver ok=0
 	local SS_BOOTSTRAP_IP="" SS_BOOTSTRAP_IPS="" SS_BOOTSTRAP_RESOLVER=""
-	node_protocol=$(jq -r '(.outbounds // [] | map(select((.tag // "") != "fragment")) | .[0] // {}).protocol // empty' "$V2RAY_CONFIG_FILE") || return 1
+	node_protocol=$(jq -r '(.outbounds // [] | map(select((.protocol // "") != "freedom" or (.tag // "") != "fragment")) | .[0] // {}).protocol // empty' "$V2RAY_CONFIG_FILE") || return 1
 	case "$node_protocol" in
-		vmess|vless) node_server=$(jq -r '(.outbounds // [] | map(select((.tag // "") != "fragment")) | .[0] // {}).settings.vnext[0].address // empty' "$V2RAY_CONFIG_FILE") ;;
-		socks|trojan|trojan-go|shadowsocks) node_server=$(jq -r '(.outbounds // [] | map(select((.tag // "") != "fragment")) | .[0] // {}).settings.servers[0].address // empty' "$V2RAY_CONFIG_FILE") ;;
+		vmess|vless) node_server=$(jq -r '(.outbounds // [] | map(select((.protocol // "") != "freedom" or (.tag // "") != "fragment")) | .[0] // {}).settings.vnext[0].address // empty' "$V2RAY_CONFIG_FILE") ;;
+		socks|trojan|trojan-go|shadowsocks) node_server=$(jq -r '(.outbounds // [] | map(select((.protocol // "") != "freedom" or (.tag // "") != "fragment")) | .[0] // {}).settings.servers[0].address // empty' "$V2RAY_CONFIG_FILE") ;;
 		*) echo_date "自定义出站无可自动解析的节点，请确保其出口地址已加入白名单。"; return 0 ;;
 	esac
 	resolver=$(get_server_resolver)
@@ -1319,9 +1326,9 @@ ss_xray_assemble_custom(){
 		socks_port=""
 		dns_port="$DNSF_PORT"
 	fi
-	# 1) 统一 OUTBOUNDS 为非空数组（与测速共用 ss_xray_write_custom，避免两份模板漂移）
-	if ! ss_xray_extract_outbounds "$raw_file" >/dev/null 2>&1; then
-		echo_date "自定义JSON缺少有效outbounds配置。"
+	# 1) 统一 OUTBOUNDS 为非空数组，并前置校验主出站结构（避免简式写法停旧核心后才在节点解析失败）
+	if ! ss_xray_validate_custom_outbounds "$raw_file"; then
+		echo_date "${SS_XRAY_CUSTOM_ERR:-自定义JSON缺少有效outbounds配置。}"
 		return 1
 	fi
 	if ! ss_xray_write_custom "$raw_file" "$out_file" "$socks_port" 1 "$mangle" "$dns_port" "${SS_QUIC_AUTO_ACTIVE:-0}" "$SS_QUIC_PROBE_PORT1" "$SS_QUIC_PROBE_PORT2"; then
@@ -2007,9 +2014,13 @@ ss_publish_quic_owner(){
 	local file="${SS_QUIC_OWNER_FILE:-/tmp/ss_quic_probe.owner}" gen="$1" rev="$2"
 	rm -f "$file"
 	[ "${SS_QUIC_AUTO_ACTIVE:-0}" = "1" ] && [ "$mangle" = "1" ] || return 0
-	[ -n "$SS_EXIT_CORE_PID" ] && [ -n "$SS_EXIT_CORE_TIME" ] || return 0
-	(umask 077; printf '%s %s %s %s %s %s\n' "$gen" "$rev" "$SS_EXIT_CORE_PID" "$SS_EXIT_CORE_TIME" \
-		"$SS_QUIC_PROBE_PORT1" "$SS_QUIC_PROBE_PORT2" >"$file.$$") && mv -f "$file.$$" "$file"
+	[ -n "$SS_EXIT_CORE_PID" ] && [ -n "$SS_EXIT_CORE_TIME" ] || return 1
+	if (umask 077; printf '%s %s %s %s %s %s\n' "$gen" "$rev" "$SS_EXIT_CORE_PID" "$SS_EXIT_CORE_TIME" \
+		"$SS_QUIC_PROBE_PORT1" "$SS_QUIC_PROBE_PORT2" >"$file.$$") && mv -f "$file.$$" "$file"; then
+		return 0
+	fi
+	rm -f "$file.$$" >/dev/null 2>&1
+	return 1
 }
 
 start_xray() {
@@ -2200,8 +2211,8 @@ delete_udp_route_rules(){
 	# 完整签名兼容旧版自动分配的优先级。逐条指定 pref 删除；同 pref 有
 	# 外部规则时不猜测内核的删除匹配顺序，保留整组并让启动检测降级。
 	local preserve="$1" rules owned pref group n=0
-	rules=$(ip rule show 2>/dev/null)
-	owned=$(printf '%s\n' "$rules" | awk -v operation=owned -f /koolshare/scripts/ss_udp_policy.awk)
+	rules=$(ip rule show 2>/dev/null) || return 1
+	owned=$(printf '%s\n' "$rules" | awk -v operation=owned -f /koolshare/scripts/ss_udp_policy.awk) || return 1
 	for pref in $(printf '%s\n' "$owned" | cut -d : -f 1); do
 		[ -n "$pref" ] || continue
 		[ "$pref" = "$preserve" ] && continue
@@ -2217,11 +2228,29 @@ delete_udp_route_rules(){
 }
 
 clear_udp_route(){
-	rm -f "${SS_UDP_RULES_FILE:-/tmp/ss_udp_rules.expected}"
+	local rules routes route_rc=0 del_rc=0
+	rm -f "${SS_UDP_RULES_FILE:-/tmp/ss_udp_rules.expected}" "${SS_UDP_RULES_FILE:-/tmp/ss_udp_rules.expected}.txn"
 	rm -f "${SS_UDP_OWNER_FILE:-/tmp/ss_udp_core.owner}"
-	delete_udp_route_rules
-	# 任意策略仍引用 table310 时保留本地路由，包括不能安全删除的同 pref 组。
-	ip rule show 2>/dev/null | grep -qE 'lookup 310( |$)' || ip route del local 0.0.0.0/0 dev lo table 310 >/dev/null 2>&1
+	delete_udp_route_rules || del_rc=1
+	# 任意策略仍引用 table310 或策略读取失败时保留本地路由，包括不能安全删除的同 pref 组。
+	if rules=$(ip rule show 2>/dev/null); then
+		if ! printf '%s\n' "$rules" | grep -qE 'lookup 310( |$)'; then
+			routes=$(ip route show table 310 2>&1) || route_rc=$?
+			if [ "$route_rc" = 0 ]; then
+				if printf '%s\n' "$routes" | grep -qE '^local (default|0\.0\.0\.0/0) dev lo([[:space:]]+scope host)?[[:space:]]*$'; then
+					ip route del local 0.0.0.0/0 dev lo table 310 >/dev/null 2>&1 || del_rc=1
+				fi
+			else
+				case "$routes" in
+					*"FIB table does not exist"*) ;;
+					*) del_rc=1 ;;
+				esac
+			fi
+		fi
+	else
+		del_rc=1
+	fi
+	return "$del_rc"
 }
 
 udp_conflicting_rules(){
@@ -2231,38 +2260,87 @@ udp_conflicting_rules(){
 }
 
 setup_udp_route(){
-	local rules routes foreign added=0
-	rm -f "${SS_UDP_RULES_FILE:-/tmp/ss_udp_rules.expected}"
-	rules=$(ip rule show 2>/dev/null)
+	local rules routes foreign route_rc=0 added_route=0 added_rule=0
+	rm -f "${SS_UDP_RULES_FILE:-/tmp/ss_udp_rules.expected}" "${SS_UDP_RULES_FILE:-/tmp/ss_udp_rules.expected}.txn"
+	rules=$(ip rule show 2>/dev/null) || {
+		echo_date "读取系统策略路由（ip rule show）失败，UDP透明代理降级。"
+		SS_UDP_DEGRADE="route"
+		return 1
+	}
 	foreign=$(printf '%s\n' "$rules" | udp_conflicting_rules) || { SS_UDP_DEGRADE="route"; return 1; }
 	if [ -n "$foreign" ]; then
 		echo_date "UDP策略优先级、fwmark 0x07 或 table310 与其它策略规则冲突，保留外部规则并降级。"
 		SS_UDP_DEGRADE="fwmark"
 		return 1
 	fi
-	routes=$(ip route show table 310 2>/dev/null)
+	routes=$(ip route show table 310 2>&1) || route_rc=$?
+	if [ "$route_rc" != 0 ]; then
+		case "$routes" in
+			*"FIB table does not exist"*) routes="" ;;
+			*)
+				echo_date "读取 table310 路由失败，UDP透明代理降级。"
+				SS_UDP_DEGRADE="route"
+				return 1 ;;
+		esac
+	fi
 	if [ -n "$(printf '%s\n' "$routes" | grep -vE '^$|^local (default|0\.0\.0\.0/0) dev lo([[:space:]]+scope host)?[[:space:]]*$')" ]; then
 		echo_date "table310 中有其它路由，UDP降级以免覆盖现有路由。"
 		SS_UDP_DEGRADE="table310"
 		return 1
 	fi
 	# 先本地路由后策略规则；任何一步失败都不能继续挂接 TPROXY。
-	if [ -z "$routes" ]; then
+	if ! printf '%s\n' "$routes" | grep -qE '^local (default|0\.0\.0\.0/0) dev lo([[:space:]]+scope host)?[[:space:]]*$'; then
 		if ! ip route add local 0.0.0.0/0 dev lo table 310; then
 			SS_UDP_DEGRADE="route"
 			return 1
 		fi
-		added=1
+		added_route=1
 	fi
 	# 先建立明确优先级的新规则，再精确移除旧自动优先级规则。
-	if ! udp_route_rule | grep -q '^100:' && ! ip rule add priority 100 fwmark 0x07 table 310; then
-		[ "$added" == "1" ] && ip route del local 0.0.0.0/0 dev lo table 310 >/dev/null 2>&1
-		SS_UDP_DEGRADE="route"
-		return 1
+	if ! printf '%s\n' "$rules" | awk -v operation=owned -f /koolshare/scripts/ss_udp_policy.awk | grep -q '^100:'; then
+		if ! ip rule add priority 100 fwmark 0x07 table 310; then
+			[ "$added_route" = "1" ] && ip route del local 0.0.0.0/0 dev lo table 310 >/dev/null 2>&1
+			SS_UDP_DEGRADE="route"
+			return 1
+		fi
+		added_rule=1
 	fi
 	if ! delete_udp_route_rules 100; then
 		SS_UDP_DEGRADE="fwmark"
 		clear_udp_route
+		return 1
+	fi
+	# 最终回读核验：确认策略规则、无冲突状态及 table310 本地路由实际落地后才放行 TPROXY。
+	if ! rules=$(ip rule show 2>/dev/null) || ! foreign=$(printf '%s\n' "$rules" | udp_conflicting_rules); then
+		echo_date "UDP策略规则最终回读失败，已回滚并降级。"
+		SS_UDP_DEGRADE="route"
+		clear_udp_route || {
+			[ "$added_rule" = "1" ] && ip rule del priority 100 fwmark 0x07 table 310 >/dev/null 2>&1
+			[ "$added_route" = "1" ] && ip route del local 0.0.0.0/0 dev lo table 310 >/dev/null 2>&1
+		}
+		return 1
+	fi
+	if [ -n "$foreign" ]; then
+		echo_date "UDP策略规则最终回读发现冲突，已回滚并降级。"
+		SS_UDP_DEGRADE="fwmark"
+		clear_udp_route
+		return 1
+	fi
+	if ! printf '%s\n' "$rules" | awk -v operation=owned -f /koolshare/scripts/ss_udp_policy.awk | grep -q '^100:'; then
+		echo_date "UDP策略规则最终回读未确认优先级100条目，已回滚并降级。"
+		SS_UDP_DEGRADE="route"
+		clear_udp_route
+		return 1
+	fi
+	if ! routes=$(ip route show table 310 2>/dev/null) ||
+		! printf '%s\n' "$routes" | grep -qE '^local (default|0\.0\.0\.0/0) dev lo([[:space:]]+scope host)?[[:space:]]*$' ||
+		[ -n "$(printf '%s\n' "$routes" | grep -vE '^$|^local (default|0\.0\.0\.0/0) dev lo([[:space:]]+scope host)?[[:space:]]*$')" ]; then
+		echo_date "table310 路由最终回读校验失败，已回滚并降级。"
+		SS_UDP_DEGRADE="table310"
+		clear_udp_route || {
+			[ "$added_rule" = "1" ] && ip rule del priority 100 fwmark 0x07 table 310 >/dev/null 2>&1
+			[ "$added_route" = "1" ] && ip route del local 0.0.0.0/0 dev lo table 310 >/dev/null 2>&1
+		}
 		return 1
 	fi
 	return 0
@@ -2272,7 +2350,7 @@ save_udp_rules(){
 	local file="${SS_UDP_RULES_FILE:-/tmp/ss_udp_rules.expected}" rules selected
 	# 从实际 -S 输出建立基线，避免 --dport/--dports、掩码等内核规范化差异。
 	# 只保存已连接的主链、ACL及模式链；未使用模式链不参与就绪判断。
-	rm -f "$file"
+	rm -f "$file" "${file}.txn"
 	rules=$(iptables -t mangle -S 2>/dev/null) || return 1
 	selected=$(printf '%s\n' "$rules" | awk -f /koolshare/scripts/ss_udp_rules.awk) || return 1
 	(umask 077; printf '%s\n' "$selected" > "$file.$$") && mv -f "$file.$$" "$file" && return 0
@@ -2288,7 +2366,7 @@ udp_iptables(){
 
 clear_udp_rules(){
 	local entry chain
-	rm -f "${SS_UDP_RULES_FILE:-/tmp/ss_udp_rules.expected}"
+	rm -f "${SS_UDP_RULES_FILE:-/tmp/ss_udp_rules.expected}" "${SS_UDP_RULES_FILE:-/tmp/ss_udp_rules.expected}.txn"
 	# 只拆除跳到插件主链的 hook，保留其它 mangle 规则。
 	for entry in $(iptables -t mangle -nL PREROUTING --line-numbers 2>/dev/null | awk '$2=="SHADOWSOCKS" {print $1}' | sort -rn); do
 		iptables -t mangle -D PREROUTING "$entry" >/dev/null 2>&1
@@ -2302,40 +2380,54 @@ clear_udp_rules(){
 }
 
 flush_nat(){
+	local flush_failed=0 nat_pre_failed=0 mangle_pre_failed=0 dns_pre_failed=0
+	local nat_pre="" nat_indexs="" nat_index="" mangle_pre="" mangle_indexs="" mangle_index=""
+	local dns_pre="" chromecast_nu="" chromecast_index="" VLAN_INDEXS="" VLAN_INDEX="" MCHAIN=""
+	local table_dump=""
 	echo_date 清除iptables规则和ipset...
 	# flush rules and set if any
-	nat_indexs=`iptables -nvL PREROUTING -t nat |sed 1,2d | sed -n '/SHADOWSOCKS/='|sort -rn`
-	for nat_index in $nat_indexs
-	do
-		iptables -t nat -D PREROUTING $nat_index >/dev/null 2>&1
-	done
-	#iptables -t nat -D PREROUTING -p tcp -j SHADOWSOCKS >/dev/null 2>&1
-	
-	iptables -t nat -F SHADOWSOCKS > /dev/null 2>&1 && iptables -t nat -X SHADOWSOCKS > /dev/null 2>&1
-	iptables -t nat -F SHADOWSOCKS_EXT > /dev/null 2>&1
-	iptables -t nat -F SHADOWSOCKS_GFW > /dev/null 2>&1 && iptables -t nat -X SHADOWSOCKS_GFW > /dev/null 2>&1
-	iptables -t nat -F SHADOWSOCKS_CHN > /dev/null 2>&1 && iptables -t nat -X SHADOWSOCKS_CHN > /dev/null 2>&1
-	iptables -t nat -F SHADOWSOCKS_GAM > /dev/null 2>&1 && iptables -t nat -X SHADOWSOCKS_GAM > /dev/null 2>&1
-	iptables -t nat -F SHADOWSOCKS_GLO > /dev/null 2>&1 && iptables -t nat -X SHADOWSOCKS_GLO > /dev/null 2>&1
-	iptables -t nat -F SHADOWSOCKS_HOM > /dev/null 2>&1 && iptables -t nat -X SHADOWSOCKS_HOM > /dev/null 2>&1
+	if nat_pre=$(iptables -nvL PREROUTING -t nat 2>/dev/null); then
+		nat_indexs=$(printf '%s\n' "$nat_pre" | sed 1,2d | sed -n '/SHADOWSOCKS/=' | sort -rn)
+		for nat_index in $nat_indexs
+		do
+			iptables -t nat -D PREROUTING "$nat_index" >/dev/null 2>&1 || { nat_pre_failed=1; flush_failed=1; }
+		done
+	else
+		nat_pre_failed=1
+		flush_failed=1
+	fi
+	if [ "$nat_pre_failed" = 0 ]; then
+		iptables -t nat -F SHADOWSOCKS > /dev/null 2>&1 && iptables -t nat -X SHADOWSOCKS > /dev/null 2>&1
+		iptables -t nat -F SHADOWSOCKS_EXT > /dev/null 2>&1
+		iptables -t nat -F SHADOWSOCKS_GFW > /dev/null 2>&1 && iptables -t nat -X SHADOWSOCKS_GFW > /dev/null 2>&1
+		iptables -t nat -F SHADOWSOCKS_CHN > /dev/null 2>&1 && iptables -t nat -X SHADOWSOCKS_CHN > /dev/null 2>&1
+		iptables -t nat -F SHADOWSOCKS_GAM > /dev/null 2>&1 && iptables -t nat -X SHADOWSOCKS_GAM > /dev/null 2>&1
+		iptables -t nat -F SHADOWSOCKS_GLO > /dev/null 2>&1 && iptables -t nat -X SHADOWSOCKS_GLO > /dev/null 2>&1
+		iptables -t nat -F SHADOWSOCKS_HOM > /dev/null 2>&1 && iptables -t nat -X SHADOWSOCKS_HOM > /dev/null 2>&1
+	fi
 
-	mangle_indexs=`iptables -nvL PREROUTING -t mangle |sed 1,2d | sed -n '/SHADOWSOCKS/='|sort -rn`
-	for mangle_index in $mangle_indexs
-	do
-		iptables -t mangle -D PREROUTING $mangle_index >/dev/null 2>&1
-	done
-	#iptables -t mangle -D PREROUTING -p udp -j SHADOWSOCKS >/dev/null 2>&1
-	
-	iptables -t mangle -F SHADOWSOCKS >/dev/null 2>&1 && iptables -t mangle -X SHADOWSOCKS >/dev/null 2>&1
-	iptables -t mangle -F SS_TPROXY_TEST >/dev/null 2>&1 && iptables -t mangle -X SS_TPROXY_TEST >/dev/null 2>&1
-	# SHADOWSOCKS_QUIC：本版本已不再创建（"仅QUIC"改成用 --dport 443 直接 hook 进 SHADOWSOCKS，
-	# 不再单独建链）。这里【只保留清理】，用于把早期版本残留在路由器上的旧链收干净，
-	# 不要因为"代码里没人建它"就删掉这行，否则升级上来的用户会留一条孤链。
-	iptables -t mangle -F SHADOWSOCKS_QUIC >/dev/null 2>&1 && iptables -t mangle -X SHADOWSOCKS_QUIC >/dev/null 2>&1
-	# 清理全部 mangle 模式 action 链（apply_nat_rules 现在预建全部 5 个）
-	for MCHAIN in SHADOWSOCKS_GFW SHADOWSOCKS_CHN SHADOWSOCKS_GAM SHADOWSOCKS_GLO SHADOWSOCKS_HOM; do
-		iptables -t mangle -F $MCHAIN >/dev/null 2>&1 && iptables -t mangle -X $MCHAIN >/dev/null 2>&1
-	done
+	if mangle_pre=$(iptables -nvL PREROUTING -t mangle 2>/dev/null); then
+		mangle_indexs=$(printf '%s\n' "$mangle_pre" | sed 1,2d | sed -n '/SHADOWSOCKS/=' | sort -rn)
+		for mangle_index in $mangle_indexs
+		do
+			iptables -t mangle -D PREROUTING "$mangle_index" >/dev/null 2>&1 || { mangle_pre_failed=1; flush_failed=1; }
+		done
+	else
+		mangle_pre_failed=1
+		flush_failed=1
+	fi
+	if [ "$mangle_pre_failed" = 0 ]; then
+		iptables -t mangle -F SHADOWSOCKS >/dev/null 2>&1 && iptables -t mangle -X SHADOWSOCKS >/dev/null 2>&1
+		iptables -t mangle -F SS_TPROXY_TEST >/dev/null 2>&1 && iptables -t mangle -X SS_TPROXY_TEST >/dev/null 2>&1
+		# SHADOWSOCKS_QUIC：本版本已不再创建（"仅QUIC"改成用 --dport 443 直接 hook 进 SHADOWSOCKS，
+		# 不再单独建链）。这里【只保留清理】，用于把早期版本残留在路由器上的旧链收干净，
+		# 不要因为"代码里没人建它"就删掉这行，否则升级上来的用户会留一条孤链。
+		iptables -t mangle -F SHADOWSOCKS_QUIC >/dev/null 2>&1 && iptables -t mangle -X SHADOWSOCKS_QUIC >/dev/null 2>&1
+		# 清理全部 mangle 模式 action 链（apply_nat_rules 现在预建全部 5 个）
+		for MCHAIN in SHADOWSOCKS_GFW SHADOWSOCKS_CHN SHADOWSOCKS_GAM SHADOWSOCKS_GLO SHADOWSOCKS_HOM; do
+			iptables -t mangle -F "$MCHAIN" >/dev/null 2>&1 && iptables -t mangle -X "$MCHAIN" >/dev/null 2>&1
+		done
+	fi
 	# 精确删除本插件的 nat/OUTPUT 规则，不再整表 flush OUTPUT（避免误删其他插件/用户的 OUTPUT 规则）
 	iptables -t nat -D OUTPUT -p tcp -m set --match-set router dst -j REDIRECT --to-ports 3333 >/dev/null 2>&1
 	iptables -t nat -D OUTPUT -p tcp -m mark --mark "$ip_prefix_hex" -j SHADOWSOCKS_EXT >/dev/null 2>&1
@@ -2344,25 +2436,39 @@ flush_nat(){
 	iptables -t nat -X SHADOWSOCKS_OUT >/dev/null 2>&1
 	iptables -t nat -F SHADOWSOCKS_EXT > /dev/null 2>&1
 	iptables -t nat -X SHADOWSOCKS_EXT > /dev/null 2>&1
-	#iptables -t nat -D PREROUTING -p udp -s $(get_lan_cidr) --dport 53 -j DNAT --to $lan_ipaddr >/dev/null 2>&1
 	# 清理DNS劫持规则和链
-	chromecast_nu=`iptables -t nat -L PREROUTING -v -n --line-numbers|grep "SHADOWSOCKS_DNS_"|awk '{print $1}'|sort -rn`
-	if [ -n "$chromecast_nu" ]; then
-		for chromecast_index in $chromecast_nu
-		do
-			iptables -t nat -D PREROUTING $chromecast_index >/dev/null 2>&1
-		done
+	if dns_pre=$(iptables -t nat -L PREROUTING -v -n --line-numbers 2>/dev/null); then
+		chromecast_nu=$(printf '%s\n' "$dns_pre" | grep "SHADOWSOCKS_DNS_" | awk '{print $1}' | sort -rn)
+		if [ -n "$chromecast_nu" ]; then
+			for chromecast_index in $chromecast_nu
+			do
+				iptables -t nat -D PREROUTING "$chromecast_index" >/dev/null 2>&1 || { dns_pre_failed=1; flush_failed=1; }
+			done
+		fi
+	else
+		dns_pre_failed=1
+		flush_failed=1
 	fi
-	VLAN_INDEXS=$(ifconfig | grep -E "^br" | awk '{print $1}' | sed 's/^br//g')
-	for VLAN_INDEX in $VLAN_INDEXS
-	do
-		iptables -t nat -F SHADOWSOCKS_DNS_${VLAN_INDEX} >/dev/null 2>&1 && iptables -t nat -X SHADOWSOCKS_DNS_${VLAN_INDEX} >/dev/null 2>&1
-	done
+	if [ "$dns_pre_failed" = 0 ]; then
+		VLAN_INDEXS=$(ifconfig 2>/dev/null | grep -E "^br" | awk '{print $1}' | sed 's/^br//g')
+		for VLAN_INDEX in $VLAN_INDEXS
+		do
+			iptables -t nat -F "SHADOWSOCKS_DNS_${VLAN_INDEX}" >/dev/null 2>&1 && iptables -t nat -X "SHADOWSOCKS_DNS_${VLAN_INDEX}" >/dev/null 2>&1
+		done
+		if table_dump=$(iptables -t nat -S 2>/dev/null); then
+			for VLAN_INDEX in $(printf '%s\n' "$table_dump" | awk '$1=="-N" && $2 ~ /^SHADOWSOCKS_DNS_[0-9]+$/ {print $2}'); do
+				iptables -t nat -F "$VLAN_INDEX" >/dev/null 2>&1 && iptables -t nat -X "$VLAN_INDEX" >/dev/null 2>&1
+			done
+		fi
+	fi
 
 	iptables -t mangle -D QOSO0 -m mark --mark "$ip_prefix_hex" -j RETURN >/dev/null 2>&1
 	# 清理 filter/FORWARD 的兜底 guard 及其 ACL 模式链（IPv4）。
 	clear_forward_guard
 	clear_quic_guard
+	# Failed guard repairs can leave a complete alternate guard attached. Remove
+	# it before flushing its live sets; apply's frozen HOLD owns protection now.
+	ss_guard_clear_namespace SS_QR || flush_failed=1
 	# 升级清理：只拆除旧“全部”档中可证明归属插件的 DNSF、DoT/DoH bypass 与 ss_doh。
 	# 无所有权标记的 PREROUTING DNAT 不能与用户规则可靠区分，由函数内的边界说明处理。
 	clean_legacy_dns_force
@@ -2371,17 +2477,43 @@ flush_nat(){
 		ip6tables -t filter -F SHADOWSOCKS_IPV6 >/dev/null 2>&1
 		ip6tables -t filter -X SHADOWSOCKS_IPV6 >/dev/null 2>&1
 	fi
-	# flush ipset
-	if [ "${1:-}" != "keep_chnroute" ]; then
-		ipset -F chnroute >/dev/null 2>&1 && ipset -X chnroute >/dev/null 2>&1
-		rm -f "${SS_CHNROUTE_MD5_FILE:-/tmp/ss_chnroute.md5}" >/dev/null 2>&1
+	# 最终回读核验：区分“本来不存在”与“存在但删除失败”，捕获任意残留插件入口或链。
+	if ! table_dump=$(iptables -t nat -S 2>/dev/null) ||
+		printf '%s\n' "$table_dump" | awk '
+			$1=="-N" && ($2=="SHADOWSOCKS" || $2 ~ /^SHADOWSOCKS_(EXT|OUT|GFW|CHN|GAM|GLO|HOM)$/ || $2 ~ /^SHADOWSOCKS_DNS_[0-9]+$/) {bad=1}
+			$1=="-A" && ($2=="PREROUTING" || $2=="OUTPUT") && ($NF=="SHADOWSOCKS" || $NF=="SHADOWSOCKS_EXT" || $NF=="SHADOWSOCKS_OUT" || $NF ~ /^SHADOWSOCKS_DNS_[0-9]+$/ || ($2=="OUTPUT" && $0 ~ /--match-set router dst/ && $0 ~ /-j REDIRECT/)) {bad=1}
+			END {exit !bad}'; then
+		flush_failed=1
 	fi
-	ipset -F white_list >/dev/null 2>&1 && ipset -X white_list >/dev/null 2>&1
-	ipset -F black_list >/dev/null 2>&1 && ipset -X black_list >/dev/null 2>&1
-	ipset -F gfwlist >/dev/null 2>&1 && ipset -X gfwlist >/dev/null 2>&1
-	ipset -F router >/dev/null 2>&1 && ipset -X router >/dev/null 2>&1
-	clear_udp_route
-
+	if ! table_dump=$(iptables -t mangle -S 2>/dev/null) ||
+		printf '%s\n' "$table_dump" | awk '
+			$1=="-N" && ($2=="SHADOWSOCKS" || $2=="SS_TPROXY_TEST" || $2=="SHADOWSOCKS_QUIC" || $2 ~ /^SHADOWSOCKS_(GFW|CHN|GAM|GLO|HOM)$/) {bad=1}
+			$1=="-A" && $2=="PREROUTING" && $NF=="SHADOWSOCKS" {bad=1}
+			END {exit !bad}'; then
+		flush_failed=1
+	fi
+	if ! table_dump=$(iptables -t filter -S 2>/dev/null) ||
+		printf '%s\n' "$table_dump" | awk '
+			$1=="-N" && ($2=="SHADOWSOCKS_FWD" || $2 ~ /^SHADOWSOCKS_FWD_(GFW|CHN|GAM|GLO|HOM)$/ || $2=="SHADOWSOCKS_QUIC_GUARD" || $2 ~ /^SHADOWSOCKS_QGUARD_(GFW|CHN|GAM|GLO|HOM)$/ || $2 ~ /^SS_QR_/) {bad=1}
+			$1=="-A" && $2=="FORWARD" && ($NF=="SHADOWSOCKS_FWD" || $NF=="SHADOWSOCKS_QUIC_GUARD" || $NF ~ /^SS_QR_/) {bad=1}
+			END {exit !bad}'; then
+		flush_failed=1
+	fi
+	# 仅在防火墙规则确认无残留时清理 ipset，避免破坏仍在被引用的集合。
+	if [ "$flush_failed" = 0 ]; then
+		if [ "${1:-}" != "keep_chnroute" ]; then
+			ipset -F chnroute >/dev/null 2>&1 && ipset -X chnroute >/dev/null 2>&1
+			rm -f "${SS_CHNROUTE_MD5_FILE:-/tmp/ss_chnroute.md5}" >/dev/null 2>&1
+		fi
+		ipset -F white_list >/dev/null 2>&1 && ipset -X white_list >/dev/null 2>&1
+		ipset -F black_list >/dev/null 2>&1 && ipset -X black_list >/dev/null 2>&1
+		ipset -F gfwlist >/dev/null 2>&1 && ipset -X gfwlist >/dev/null 2>&1
+		ipset -F router >/dev/null 2>&1 && ipset -X router >/dev/null 2>&1
+	fi
+	if [ "$mangle_pre_failed" = 0 ]; then
+		clear_udp_route || flush_failed=1
+	fi
+	[ "$flush_failed" = 0 ]
 }
 
 # 大陆白名单规则基于 IPv4 chnroute。启用 IPv6 时，客户端会绕过全部
@@ -2592,6 +2724,7 @@ clear_quic_guard(){
 		iptables -t filter -X "$chain" >/dev/null 2>&1
 	done
 	QUIC_GUARD_ACTIVE=0
+	rm -f "${SS_QUIC_GUARD_FILE:-/tmp/ss_quic_guard.expected}"
 }
 
 quic_guard_rule(){
@@ -2670,8 +2803,30 @@ apply_quic_guard(){
 		echo_date "跨模式 UDP/443 守卫写入失败，已撤销本次守卫，避免误拦直连流量。"
 		return 1
 	fi
+	if ! ss_quic_guard_capture || ! ss_quic_guard_check; then
+		QUIC_GUARD_ACTIVE=0
+		return 1
+	fi
+	ss_guard_clear_namespace SS_QR || return 1
 	QUIC_GUARD_ACTIVE=1
 	echo_date "跨模式 UDP/443（QUIC）守卫已就绪：未接管应代理 QUIC 时自动拒绝促客户端快速回退 TCP。"
+	return 0
+}
+
+ss_quic_keep_tproxy(){
+	local n=0 rules
+	[ "$mangle" = 1 ] || return 1
+	# Auto's already-started core keeps its derived UDP outbound. Static plain
+	# Vision may reject 443 in userspace, but must not expose system forwarding.
+	while [ "$n" -lt 16 ] && iptables -t mangle -D SHADOWSOCKS -p udp --dport 443 -j RETURN >/dev/null 2>&1; do n=$((n + 1)); done
+	rules=$(iptables -t mangle -S SHADOWSOCKS 2>/dev/null) || return 1
+	printf '%s\n' "$rules" | grep -qE -- '--dport 443 .*RETURN$|--dport 443 -j RETURN$' && return 1
+	rules=$(iptables -t mangle -S PREROUTING 2>/dev/null) || return 1
+	if ! printf '%s\n' "$rules" | grep -qE -- '^-A PREROUTING -i br\+ -p udp( -m udp)? --dport 443 -j SHADOWSOCKS$'; then
+		iptables -t mangle -I PREROUTING 1 -i br+ -p udp --dport 443 -j SHADOWSOCKS >/dev/null 2>&1 || return 1
+	fi
+	save_udp_rules || return 1
+	SS_VISION_NO_UDP443=0
 	return 0
 }
 
@@ -2950,6 +3105,7 @@ ss_udp_state_publish_stop(){
 	dbus set ss_runtime_udp_probe="$probe" >/dev/null 2>&1
 	dbus set ss_runtime_udp_probe_text="$ptext" >/dev/null 2>&1
 	dbus remove ss_runtime_udp_probe_time >/dev/null 2>&1
+	dbus remove ss_runtime_udp_socket_sample >/dev/null 2>&1
 	for key in game_prev game_prev_t tproxy_prev tproxy_prev_t; do
 		dbus remove "ss_runtime_udp_probe_$key" >/dev/null 2>&1
 	done
@@ -2971,6 +3127,7 @@ ss_udp_state_mark_rebuilding(){
 	dbus set ss_runtime_udp_probe="pass" >/dev/null 2>&1
 	dbus remove ss_runtime_udp_probe_text >/dev/null 2>&1
 	dbus remove ss_runtime_udp_probe_time >/dev/null 2>&1
+	dbus remove ss_runtime_udp_socket_sample >/dev/null 2>&1
 	dbus remove ss_runtime_udp_pkts >/dev/null 2>&1
 	dbus remove ss_runtime_udp_game_pkts >/dev/null 2>&1
 	if [ "$locked" = "1" ]; then flock -u 6 2>/dev/null || true; exec 6>&-; fi
@@ -3031,6 +3188,8 @@ write_udp_runtime_state(){
 			2)
 				if [ "${SS_QUIC_AUTO_ACTIVE:-0}" = "1" ]; then
 					st="quic"; txt="仅代理QUIC（自动探测回退模式：TCP保留原流控，UDP使用客户端 -udp443 出站；先测HTTP/3再放行QUIC，失败自动回退TCP）"
+				elif [ "${SS_VISION_NO_UDP443:-0}" = "1" ]; then
+					st="quic"; txt="普通 Vision：UDP/443 由守卫拒绝促回退 TCP；黑名单非443 UDP 保持按模式和ACL代理"
 				else
 					st="quic"; txt="仅代理QUIC：UDP/443及黑名单目标UDP按当前模式和ACL分流，其余UDP直连"
 				fi
@@ -3046,12 +3205,17 @@ write_udp_runtime_state(){
 				else
 					if [ "${SS_QUIC_AUTO_ACTIVE:-0}" = "1" ]; then
 						st="quic"; txt="仅代理QUIC（QUIC自动探测回退模式；Game端口未配置或无效，本次仅对QUIC与黑名单目标UDP生效）"
+					elif [ "${SS_VISION_NO_UDP443:-0}" = "1" ]; then
+						st="quic"; txt="普通 Vision：Game端口未配置或无效；UDP/443 由守卫拒绝促回退 TCP，黑名单非443 UDP 保持代理"
 					else
 						st="quic"; txt="仅代理QUIC：Game端口未配置或语法检查未通过，本次仅将UDP/443及黑名单目标UDP按模式和ACL分流，详见日志"
 					fi
 				fi ;;
 			*) st="off"; txt="关闭：UDP不走代理"; init_probe="off" ;;
 		esac
+	fi
+	if [ "${SS_QUIC_AUTO_REASON:-}" = guard_failed ] && [ "$mangle" = 1 ]; then
+		txt="$txt；QUIC守卫不可用，已停用自动回退并保留UDP/443接管，普通Vision可能等待客户端超时回退"
 	fi
 	# 用独立短发布锁原子写入档位、新代际 token 并清空上一代探针样本，随后立刻释放，避免与同步调用的 cru/udp.sh 死锁。
 	lock=$(ss_udp_state_lock_file)
@@ -3067,6 +3231,7 @@ write_udp_runtime_state(){
 	dbus set ss_runtime_udp_probe="$init_probe" >/dev/null 2>&1
 	dbus remove ss_runtime_udp_probe_text >/dev/null 2>&1
 	dbus remove ss_runtime_udp_probe_time >/dev/null 2>&1
+	dbus remove ss_runtime_udp_socket_sample >/dev/null 2>&1
 	# 规则重建后旧累计值不可作为本次流量基线。
 	for key in game_prev game_prev_t tproxy_prev tproxy_prev_t; do
 		dbus remove "ss_runtime_udp_probe_$key" >/dev/null 2>&1
@@ -3078,7 +3243,7 @@ write_udp_runtime_state(){
 	# 探测逻辑只有 cru/udp.sh 一份实现（本函数管"配置层档位"，它管"此刻立起来了没有"），
 	# 不在这里复制一遍，避免两处判据漂移。
 	rm -f "${SS_UDP_PROBE_STAMP:-/tmp/ss_udp_probe.last}" >/dev/null 2>&1
-	[ -f /koolshare/ss/cru/udp.sh ] && sh /koolshare/ss/cru/udp.sh 8>&- >/dev/null 2>&1
+	[ -f /koolshare/ss/cru/udp.sh ] && SS_UDP_SKIP_DNS_RECHECK=1 sh /koolshare/ss/cru/udp.sh 8>&- >/dev/null 2>&1
 }
 
 apply_nat_rules(){
@@ -3302,37 +3467,14 @@ apply_nat_rules(){
 	fi
 	apply_forward_guard
 	if ! apply_quic_guard; then
-		if [ "${SS_QUIC_AUTO_ACTIVE:-0}" = "1" ]; then
-			echo_date "！！！跨模式 UDP/443 守卫未就绪，无法保证 QUIC 回退时零直连泄漏，已停用本次 QUIC 优先探测。"
-			SS_QUIC_AUTO_ACTIVE=0
-			SS_QUIC_AUTO_REASON="guard_failed"
-			if [ "$mangle" == "1" ]; then
-				if [ "${SS_VISION_ORIG_PLAIN:-0}" = "1" ]; then
-					if [ "$ss_basic_udp_sync" == "3" ] && [ -n "$GAME_PORTS" ]; then
-						local _qg_del=0
-						while [ "$_qg_del" -lt 16 ] && iptables -t mangle -D PREROUTING -i br+ -p udp --dport 443 -j SHADOWSOCKS >/dev/null 2>&1; do
-							_qg_del=$((_qg_del + 1))
-						done
-						SS_VISION_NO_UDP443=1
-						save_udp_rules >/dev/null 2>&1 || :
-					else
-						clear_udp_rules
-						clear_udp_route
-						mangle=""
-						GAME_PORTS=""
-						SS_VISION_NO_UDP443=1
-						SS_UDP_DEGRADE="rules"
-					fi
-				else
-					# 原节点本身为 -udp443：移除初始 443 RETURN，回归其固定 TPROXY 策略，避免无守卫的 mangle RETURN。
-					local _qg_del=0
-					while [ "$_qg_del" -lt 16 ] && iptables -t mangle -D SHADOWSOCKS -p udp --dport 443 -j RETURN >/dev/null 2>&1; do
-						_qg_del=$((_qg_del + 1))
-					done
-					save_udp_rules >/dev/null 2>&1 || :
-				fi
-			fi
+		SS_QUIC_AUTO_ACTIVE=0
+		SS_QUIC_AUTO_REASON="guard_failed"
+		if ! ss_quic_keep_tproxy; then
+			SS_PRESERVE_FIREWALL_ON_ERROR=1
+			echo_date "QUIC守卫失败且无法验证UDP接管；保留现有防火墙和核心，停止后续切换。"
+			return 1
 		fi
+		echo_date "QUIC守卫不可用：已停用自动回退，保留UDP/443 TPROXY与Game/黑名单接管，避免放回系统转发。"
 	fi
 	apply_ipv6_leak_guard
 	# QOS开启的情况下
@@ -3741,6 +3883,7 @@ disable_ss(){
 	dbus remove ss_runtime_exit_generation >/dev/null 2>&1
 	dbus remove ss_runtime_exit_report >/dev/null 2>&1
 	dbus remove ss_runtime_exit_meta >/dev/null 2>&1
+	dbus remove ss_runtime_exit_snapshot >/dev/null 2>&1
 	dbus remove ss_runtime_quic_state >/dev/null 2>&1
 	dbus remove ss_runtime_quic_policy >/dev/null 2>&1
 	dbus remove ss_runtime_quic_meta >/dev/null 2>&1
@@ -3757,7 +3900,14 @@ disable_ss(){
 	restore_conf
 	# 先清空劫持/转发规则再动dnsmasq：若先卸载重启dnsmasq，DNS劫持规则仍把全网:53指向
 	# 换血中的本机dnsmasq，会造成关闭插件瞬间的DNS中断窗口。
-	flush_nat
+	if ! flush_nat; then
+		echo_date "旧防火墙保护未能完整清理，保留过渡保护；请排除规则冲突后再次关闭。"
+		return 1
+	fi
+	if [ "${SS_APPLY_IN_PROGRESS:-0}" != 1 ] && ! ss_firewall_hold_end; then
+		echo_date "过渡防火墙保护未能完整清理；请修复冲突后再次关闭。"
+		return 1
+	fi
 	ss_stage_elapsed "关闭进程与撤销路由"
 	umount_dnsmasq_now
 	restart_dnsmasq
@@ -3769,6 +3919,8 @@ disable_ss(){
 	dbus set ss_runtime_dns_query_state="off" >/dev/null 2>&1
 	dbus remove ss_runtime_dns_query_time >/dev/null 2>&1
 	dbus remove ss_runtime_dns_query_source >/dev/null 2>&1
+	dbus remove ss_runtime_dns_query_reason >/dev/null 2>&1
+	dbus remove ss_runtime_dns_snapshot >/dev/null 2>&1
 	rm -f "${SS_DNS_RECHECK_STAMP:-/tmp/ss_dns_recheck.last}" >/dev/null 2>&1
 	# fastlookup 状态也要复位：上面已经卸载，界面不能继续显示已挂载。
 	dbus set ss_runtime_dns_fastlookup="off" >/dev/null 2>&1
@@ -3838,9 +3990,17 @@ apply_ss(){
 			return 1
 		fi
 	fi
+	if ! ss_firewall_hold_begin; then
+		SS_START_ABORTED=1
+		SS_XRAY_BIN_MD5_CACHE=0
+		echo_date "无法冻结当前防火墙保护，已保留旧核心和规则，未执行切换。"
+		return 1
+	fi
+	SS_APPLY_IN_PROGRESS=1
 	dbus remove ss_runtime_exit_generation >/dev/null 2>&1
 	dbus remove ss_runtime_exit_report >/dev/null 2>&1
 	dbus remove ss_runtime_exit_meta >/dev/null 2>&1
+	dbus remove ss_runtime_exit_snapshot >/dev/null 2>&1
 	dbus remove ss_runtime_quic_state >/dev/null 2>&1
 	dbus remove ss_runtime_quic_policy >/dev/null 2>&1
 	dbus remove ss_runtime_quic_meta >/dev/null 2>&1
@@ -3848,6 +4008,8 @@ apply_ss(){
 	dbus remove ss_runtime_dns_query_state >/dev/null 2>&1
 	dbus remove ss_runtime_dns_query_time >/dev/null 2>&1
 	dbus remove ss_runtime_dns_query_source >/dev/null 2>&1
+	dbus remove ss_runtime_dns_query_reason >/dev/null 2>&1
+	dbus remove ss_runtime_dns_snapshot >/dev/null 2>&1
 	rm -f "${SS_DNS_RECHECK_STAMP:-/tmp/ss_dns_recheck.last}" >/dev/null 2>&1
 	ss_udp_state_mark_rebuilding
 	ss_pre_stop
@@ -3870,7 +4032,7 @@ apply_ss(){
 		echo_date "！！！$retired_node_reason，请改选普通节点。"
 		echo_date "！！！为避免流量送入失效配置或不存在的进程，已跳过全部启动与规则下发。"
 		echo_date "！！！请到【节点设置】改选SS/V2Ray/Xray/Trojan/Hysteria2/AnyTLS等其它类型节点后重新应用。"
-		flush_nat
+		flush_nat || { SS_PRESERVE_FIREWALL_ON_ERROR=1; close_in_five; }
 		umount_dnsmasq_now
 		restart_dnsmasq
 		kill_cron_job
@@ -3882,6 +4044,8 @@ apply_ss(){
 		dbus set ss_runtime_dns_query_state="off" >/dev/null 2>&1
 		dbus remove ss_runtime_dns_query_time >/dev/null 2>&1
 		dbus remove ss_runtime_dns_query_source >/dev/null 2>&1
+		dbus remove ss_runtime_dns_query_reason >/dev/null 2>&1
+		dbus remove ss_runtime_dns_snapshot >/dev/null 2>&1
 		SS_START_ABORTED=1
 		SS_XRAY_BIN_MD5_CACHE=0
 		echo_date ------------------------ 【科学上网】 未启动 ------------------------
@@ -3892,7 +4056,7 @@ apply_ss(){
 	if [ "${SS_DNS_CONFIG_REMOVED:-1}" = 1 ] || ! pidof dnsmasq >/dev/null 2>&1; then
 		restart_dnsmasq || close_in_five
 	fi
-	flush_nat keep_chnroute
+	flush_nat keep_chnroute || { SS_PRESERVE_FIREWALL_ON_ERROR=1; close_in_five; }
 	kill_cron_job
 	ss_stage_elapsed "清理旧进程、DNS 与路由规则"
 	#echo_date ------------------------ 【科学上网】已关闭 ----------------------------
@@ -3945,6 +4109,14 @@ apply_ss(){
 	ss_stage_elapsed "DNS 进程与 dnsmasq 重载"
 	#===load nat start===
 	load_nat || close_in_five
+	if ! ss_firewall_hold_end; then
+		# 新核心与新规则已接管，保留分支下仍同步当前运行身份，避免界面滞留在旧节点。
+		dbus set "ss_runtime_config_revision=$SS_CONFIG_REVISION" >/dev/null 2>&1
+		dbus set "ss_runtime_active_node=${ssconf_basic_node:-0}" >/dev/null 2>&1
+		SS_PRESERVE_FIREWALL_ON_ERROR=1
+		close_in_five
+	fi
+	SS_APPLY_IN_PROGRESS=0
 	ss_stage_elapsed "名单预解析与防火墙"
 	#===load nat end===
 	dbus set "ss_runtime_config_revision=$SS_CONFIG_REVISION" >/dev/null 2>&1
@@ -3952,6 +4124,8 @@ apply_ss(){
 	dbus remove ss_runtime_dns_query_state >/dev/null 2>&1
 	dbus remove ss_runtime_dns_query_time >/dev/null 2>&1
 	dbus remove ss_runtime_dns_query_source >/dev/null 2>&1
+	dbus remove ss_runtime_dns_query_reason >/dev/null 2>&1
+	dbus remove ss_runtime_dns_snapshot >/dev/null 2>&1
 	rm -f "${SS_DNS_RECHECK_STAMP:-/tmp/ss_dns_recheck.last}" >/dev/null 2>&1
 	auto_start
 	write_cron_job
@@ -3961,14 +4135,29 @@ apply_ss(){
 	ss_post_start
 	# Publish a fresh generation after the new rules and listeners are live. The
 	# network requests run outside the apply lock and the command log.
-	local exit_generation="$(date +%s)-$$"
+	local exit_generation="$(date +%s)-$$" quic_owner_ok=0 qnow="" q_up=0
 	ss_publish_exit_owner "$exit_generation"
-	ss_publish_quic_owner "$exit_generation" "$SS_CONFIG_REVISION"
 	if [ "${SS_QUIC_AUTO_ACTIVE:-0}" = "1" ] && [ "$mangle" = "1" ]; then
-		local qnow=$(date '+%H:%M:%S' 2>/dev/null || echo '--:--:--')
-		dbus set ss_runtime_quic_policy="prefer_tcp" >/dev/null 2>&1
-		dbus set ss_runtime_quic_state="pending" >/dev/null 2>&1
-		dbus set ss_runtime_quic_meta="gen=$exit_generation rev=$SS_CONFIG_REVISION state=pending policy=prefer_tcp reason=init time=$qnow fail=0 pass=0 degraded=0 ok_up=0" >/dev/null 2>&1
+		if ss_publish_quic_owner "$exit_generation" "$SS_CONFIG_REVISION" || ss_publish_quic_owner "$exit_generation" "$SS_CONFIG_REVISION"; then
+			quic_owner_ok=1
+		fi
+	else
+		ss_publish_quic_owner "$exit_generation" "$SS_CONFIG_REVISION" >/dev/null 2>&1 || :
+	fi
+	q_up=$(cut -d. -f1 /proc/uptime 2>/dev/null)
+	case "$q_up" in ''|*[!0-9]*) q_up=0 ;; esac
+	if [ "${SS_QUIC_AUTO_ACTIVE:-0}" = "1" ] && [ "$mangle" = "1" ]; then
+		qnow=$(date '+%H:%M:%S' 2>/dev/null || echo '--:--:--')
+		if [ "$quic_owner_ok" = "1" ]; then
+			dbus set ss_runtime_quic_policy="prefer_tcp" >/dev/null 2>&1
+			dbus set ss_runtime_quic_state="pending" >/dev/null 2>&1
+			dbus set ss_runtime_quic_meta="gen=$exit_generation rev=$SS_CONFIG_REVISION state=pending policy=prefer_tcp reason=init time=$qnow sample_up=$q_up fail=0 pass=0 degraded=0 ok_up=0" >/dev/null 2>&1
+		else
+			echo_date "警告：QUIC 探针所有权文件发布失败，自动探测暂不可用，当前保持优先 TCP（可重新应用配置恢复）。"
+			dbus set ss_runtime_quic_policy="prefer_tcp" >/dev/null 2>&1
+			dbus set ss_runtime_quic_state="probe_error" >/dev/null 2>&1
+			dbus set ss_runtime_quic_meta="gen=$exit_generation rev=$SS_CONFIG_REVISION state=probe_error policy=prefer_tcp target=owner ver=0 code=0 ms=0 reason=owner_publish_failed time=$qnow sample_up=$q_up fail=0 pass=0 degraded=0 ok_up=0" >/dev/null 2>&1
+		fi
 	elif [ "${ss_basic_quic_auto:-0}" = "1" ]; then
 		dbus set ss_runtime_quic_policy="unavailable" >/dev/null 2>&1
 		dbus set ss_runtime_quic_state="unsupported" >/dev/null 2>&1
@@ -3983,7 +4172,7 @@ apply_ss(){
 		# DNS 实测放在后台异步运行，避免代理冷握手或高延迟链路阻塞启停主流程；
 		# 带当前 revision + generation 校验，确保旧启动或同配置二次重启不会覆盖新状态。
 		ss_dns_verify_runtime "$SS_CONFIG_REVISION" "$exit_generation" 8>&- </dev/null >/dev/null 2>&1 &
-		if [ "${SS_QUIC_AUTO_ACTIVE:-0}" = "1" ] && [ "$mangle" = "1" ]; then
+		if [ "${SS_QUIC_AUTO_ACTIVE:-0}" = "1" ] && [ "$mangle" = "1" ] && [ "$quic_owner_ok" = "1" ]; then
 			sh /koolshare/scripts/ss_quic_probe.sh "$exit_generation" 8>&- </dev/null >/dev/null 2>&1 &
 		fi
 	fi
@@ -4048,13 +4237,19 @@ stop)
 	set_lock
 	ss_pre_stop
 	disable_ss
+	SS_STOP_STATUS=$?
 	echo_date
-	echo_date 你已经成功关闭shadowsocks服务~
-	echo_date See you again!
+	if [ "$SS_STOP_STATUS" = 0 ]; then
+		echo_date 你已经成功关闭shadowsocks服务~
+		echo_date See you again!
+	else
+		echo_date "停止未完成，现有防火墙保护与恢复文件已保留，请排除冲突后重试。"
+	fi
 	echo_date
 	echo_date ======================= 梅林固件 - 【科学上网】 ========================
 	#get_status >> /tmp/ss_start.txt
 	unset_lock
+	exit "$SS_STOP_STATUS"
 	;;
 restart)
 	set_lock
@@ -4067,6 +4262,7 @@ restart)
 	else
 		ss_pre_stop
 		disable_ss
+		SS_START_STATUS=$?
 	fi
 	ss_clear_consumed_apply_record
 	echo_date
@@ -4080,7 +4276,9 @@ restart)
 flush_nat)
 	set_lock
 	flush_nat
+	SS_FLUSH_STATUS=$?
 	unset_lock
+	exit "$SS_FLUSH_STATUS"
 	;;
 *)
 	set_lock

@@ -70,7 +70,7 @@ fi
 
 LEGACY_DNS_FORCE_OWNED=0
 legacy_dns_force_marker_present && LEGACY_DNS_FORCE_OWNED=1
-if [ "$ss_basic_enable" == "1" ] && [ -f /koolshare/ss/ssconfig.sh ];then
+if [ -f /koolshare/ss/ssconfig.sh ] && { [ "$ss_basic_enable" == "1" ] || [ -s /tmp/ss_firewall_hold.active ]; };then
 	echo_date 先关闭科学上网插件，保证文件更新成功!
 	# 必须使用待安装包内的新 stop：旧版 stop 的无界 DNS DNAT 清理无法区分第三方规则。
 	if ! (cd /tmp/shadowsocks/ss && sh ./ssconfig.sh stop);then
@@ -190,6 +190,9 @@ dbus remove ss_runtime_dns_fallback >/dev/null 2>&1
 # 新版探测使用计数增量，升级后丢弃上次运行的基线。
 for key in game_prev game_prev_t tproxy_prev tproxy_prev_t; do
 	dbus remove "ss_runtime_udp_probe_$key" >/dev/null 2>&1
+done
+for key in ss_runtime_exit_snapshot ss_runtime_dns_query_reason ss_runtime_udp_socket_sample; do
+	dbus remove "$key" >/dev/null 2>&1
 done
 # Hysteria2 的透明UDP入站已在 5.3.0 结构性下线（本固件内核 2.6.36.4 的 xt_TPROXY 不做
 # UDP established 接管，hysteria 的 udpTProxy 会退化成一包一会话，见 README）。

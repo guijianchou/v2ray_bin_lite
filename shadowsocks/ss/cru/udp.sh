@@ -16,12 +16,14 @@ LOCK_FILE="${SS_UDP_PROBE_LOCK:-/var/lock/koolss_udp_probe.lock}"
 if ! ( : >> "$LOCK_FILE" ) 2>/dev/null; then
 	LOCK_FILE="/tmp/koolss_udp_probe.lock"
 fi
+PROBE_LOCKED=0
 if type flock >/dev/null 2>&1 && ( : >> "$LOCK_FILE" ) 2>/dev/null; then
 	exec 9>> "$LOCK_FILE"
 	if [ "$MIN_INTERVAL" -gt 0 ]; then
 		flock -n 9 2>/dev/null || exit 0
+		PROBE_LOCKED=1
 	else
-		flock -x 9 2>/dev/null || true
+		flock -x 9 2>/dev/null && PROBE_LOCKED=1
 	fi
 fi
 if [ "$MIN_INTERVAL" -gt 0 ] && [ -r "$STAMP_FILE" ]; then
@@ -62,8 +64,9 @@ NEW_TP_PREV=""
 NEW_TP_PREV_T=""
 NEW_GAME_PREV=""
 NEW_GAME_PREV_T=""
+SOCKET_SAMPLE=""
 write_out(){
-	local stamp_now cur_enable cur_state cur_token locked=0 dns_script compat_script
+	local stamp_now cur_enable cur_state cur_token locked=0 dns_script compat_script dns_snap="" dns_state=""
 	if type flock >/dev/null 2>&1 && ( : >> "$STATE_LOCK_FILE" ) 2>/dev/null; then
 		exec 6>> "$STATE_LOCK_FILE"
 		flock -x 6 2>/dev/null && locked=1
@@ -80,6 +83,11 @@ write_out(){
 	dbus set ss_runtime_udp_probe_token="$TOKEN" >/dev/null 2>&1
 	dbus set ss_runtime_udp_probe_text="$PTEXT" >/dev/null 2>&1
 	dbus set ss_runtime_udp_probe_time="$(date '+%H:%M:%S')" >/dev/null 2>&1
+	if [ -n "$SOCKET_SAMPLE" ]; then
+		dbus set ss_runtime_udp_socket_sample="$SOCKET_SAMPLE" >/dev/null 2>&1
+	else
+		dbus remove ss_runtime_udp_socket_sample >/dev/null 2>&1
+	fi
 	if [ -n "$UDP_PKTS" ]; then
 		dbus set ss_runtime_udp_pkts="$UDP_PKTS" >/dev/null 2>&1
 	else
@@ -99,14 +107,25 @@ write_out(){
 		dbus set ss_runtime_udp_probe_game_prev_t="$NEW_GAME_PREV_T" >/dev/null 2>&1
 	fi
 	if [ "$locked" = "1" ]; then flock -u 6 2>/dev/null || true; exec 6>&-; fi
-	# If startup DNS verification left a transient degraded state, run a rate-limited guarded recheck.
-	dns_script="${SS_DNS_SCRIPT:-/koolshare/scripts/ss_dns.sh}"
-	compat_script="${SS_COMPAT_SCRIPT:-/koolshare/scripts/ss_compat.sh}"
-	if [ "$ENABLE" = "1" ] && [ -r "$dns_script" ] && type nslookup >/dev/null 2>&1; then
-		if [ "$(dbus get ss_runtime_dns_query_state 2>/dev/null)" = "degraded" ]; then
-			type ss_private_dir >/dev/null 2>&1 || { [ -r "$compat_script" ] && . "$compat_script"; }
-			. "$dns_script"
-			ss_dns_recheck_runtime 60 >/dev/null 2>&1 || true
+	# Release the UDP probe lock before any DNS recheck that acquires koolss.lock (fd8).
+	# Strict lock DAG: koolss.lock (fd8) -> koolss_udp_probe.lock (fd9) -> koolss_udp_state.lock (fd6).
+	if [ "$PROBE_LOCKED" = "1" ]; then flock -u 9 2>/dev/null || true; exec 9>&-; PROBE_LOCKED=0; fi
+	# If startup DNS verification left a transient degraded/unknown state, run a rate-limited guarded recheck.
+	if [ "${SS_UDP_SKIP_DNS_RECHECK:-0}" != "1" ]; then
+		dns_script="${SS_DNS_SCRIPT:-/koolshare/scripts/ss_dns.sh}"
+		compat_script="${SS_COMPAT_SCRIPT:-/koolshare/scripts/ss_compat.sh}"
+		if [ "$ENABLE" = "1" ] && [ -r "$dns_script" ] && type nslookup >/dev/null 2>&1; then
+			dns_snap=$(dbus get ss_runtime_dns_snapshot 2>/dev/null)
+			if [ -n "$dns_snap" ]; then
+				dns_state=$(printf '%s\n' "$dns_snap" | awk '{v="";s="";for(i=1;i<=NF;i++){split($i,a,"=");if(a[1]=="v")v=a[2];if(a[1]=="state")s=a[2]}if(v=="1" && (s=="ready"||s=="degraded"||s=="off"||s=="unknown"))print s; else print "unknown"}')
+			else
+				dns_state=$(dbus get ss_runtime_dns_query_state 2>/dev/null)
+			fi
+			if [ "$dns_state" = "degraded" ] || [ "$dns_state" = "unknown" ]; then
+				type ss_private_dir >/dev/null 2>&1 || { [ -r "$compat_script" ] && . "$compat_script"; }
+				. "$dns_script"
+				ss_dns_recheck_runtime 60 >/dev/null 2>&1 || true
+			fi
 		fi
 	fi
 	exit 0
@@ -137,21 +156,31 @@ while [ "$i" -lt 4 ]; do
 	[ "$i" -lt 4 ] && sleep 1
 done
 [ "$udp3333_ok" = "1" ] || add_miss "本次核心未持有可接收LAN流量的UDP/3333监听（身份或绑定地址不符）"
-POLICY_RULES=$(ip rule show 2>/dev/null)
-if ! printf '%s\n' "$POLICY_RULES" | grep -qE '^100:[[:space:]]+from all fwmark (0x0*7|7)(/0xffffffff)? lookup 310[[:space:]]*$'; then
-	add_miss "缺少优先级100的fwmark 0x07到table310策略规则，请重新应用配置"
+POLICY_RULES_RC=0
+POLICY_RULES=$(ip rule show 2>/dev/null) || POLICY_RULES_RC=$?
+if [ "$POLICY_RULES_RC" != "0" ]; then
+	add_miss "无法读取系统策略规则（ip rule show 失败）"
+else
+	if ! printf '%s\n' "$POLICY_RULES" | grep -qE '^100:[[:space:]]+from all fwmark (0x0*7|7)(/0xffffffff)? lookup 310[[:space:]]*$'; then
+		add_miss "缺少优先级100的fwmark 0x07到table310策略规则，请重新应用配置"
+	fi
+	if ! POLICY_CONFLICTS=$(printf '%s\n' "$POLICY_RULES" | udp_probe_conflicting_rules); then
+		add_miss "无法检查UDP策略优先级"
+	elif [ -n "$POLICY_CONFLICTS" ]; then
+		add_miss "优先级100之前或同级存在其它策略规则冲突，或fwmark 0x07/table310被占用"
+	fi
 fi
-if ! POLICY_CONFLICTS=$(printf '%s\n' "$POLICY_RULES" | udp_probe_conflicting_rules); then
-	add_miss "无法检查UDP策略优先级"
-elif [ -n "$POLICY_CONFLICTS" ]; then
-	add_miss "优先级100之前或同级存在其它策略规则冲突，或fwmark 0x07/table310被占用"
-fi
-LOCAL_ROUTES=$(ip route show table 310 2>/dev/null)
-if ! printf '%s\n' "$LOCAL_ROUTES" | grep -qE '^local (default|0\.0\.0\.0/0) dev lo([[:space:]]+scope host)?[[:space:]]*$'; then
-	add_miss "缺少table310本机默认路由"
-fi
-if [ -n "$(printf '%s\n' "$LOCAL_ROUTES" | grep -vE '^$|^local (default|0\.0\.0\.0/0) dev lo([[:space:]]+scope host)?[[:space:]]*$')" ]; then
-	add_miss "table310中存在其它路由"
+LOCAL_ROUTES_RC=0
+LOCAL_ROUTES=$(ip route show table 310 2>/dev/null) || LOCAL_ROUTES_RC=$?
+if [ "$LOCAL_ROUTES_RC" != "0" ]; then
+	add_miss "无法读取table310路由（ip route show失败）"
+else
+	if ! printf '%s\n' "$LOCAL_ROUTES" | grep -qE '^local (default|0\.0\.0\.0/0) dev lo([[:space:]]+scope host)?[[:space:]]*$'; then
+		add_miss "缺少table310本机默认路由"
+	fi
+	if [ -n "$(printf '%s\n' "$LOCAL_ROUTES" | grep -vE '^$|^local (default|0\.0\.0\.0/0) dev lo([[:space:]]+scope host)?[[:space:]]*$')" ]; then
+		add_miss "table310中存在其它路由"
+	fi
 fi
 HOOKS=$(iptables -t mangle -S PREROUTING 2>/dev/null)
 if ! printf '%s\n' "$HOOKS" | grep -qE '^-A PREROUTING .* -j SHADOWSOCKS$'; then
@@ -228,6 +257,8 @@ read_fwd_tail_pkts(){
 }
 NOW_T=$(date +%s 2>/dev/null)
 case "$NOW_T" in ''|*[!0-9]*) NOW_T=0 ;; esac
+SOCKET_UP=$(cut -d. -f1 /proc/uptime 2>/dev/null)
+SOCKET_SAMPLE=$(ss_udp_drops_sample "$(dbus get ss_runtime_udp_socket_sample 2>/dev/null)" "$SOCKET_UP" 2>/dev/null) || SOCKET_SAMPLE=""
 # 规则重建时 ssconfig 清空基线；这里还处理计数器回绕及损坏的历史值。
 # 基线写入延迟到 write_out 短锁内提交，防止过期探针覆盖新代际基线。
 measure_delta(){

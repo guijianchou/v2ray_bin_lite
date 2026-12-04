@@ -22,7 +22,8 @@ ss_xray_trim(){
 	printf '%s' "$1" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
 }
 
-# Extract non-empty outbounds array from a decoded custom Xray JSON file.
+# Extract the effective non-empty outbounds array from a decoded custom Xray JSON
+# file (or stdin). Detection and generation share this legacy fallback contract.
 # Both runtime and webtest enforce the same outbounds-only contract (dropping
 # arbitrary top-level routing/dns/policy/stats/observatory fields).
 ss_xray_extract_outbounds(){
@@ -34,15 +35,51 @@ ss_xray_extract_outbounds(){
 	else
 		empty
 	end
-	' "$1" 2>/dev/null
+	' "$@" 2>/dev/null
 }
 
-# Returns 0 when the effective primary (non-fragment) outbound uses ordinary
+# Validate that the primary proxy outbound uses the standard vnext/servers address
+# layout supported by plugin bootstrap/reboot helpers (not Xray 26.x simplified
+# settings.address shorthand). Skips only a helper freedom outbound tagged "fragment".
+ss_xray_validate_custom_outbounds(){
+	local outbounds status
+	SS_XRAY_CUSTOM_ERR=""
+	outbounds=$(ss_xray_extract_outbounds "$@") || { SS_XRAY_CUSTOM_ERR="自定义JSON缺少有效outbounds配置。"; return 1; }
+	status=$(printf '%s\n' "$outbounds" | jq -r '
+		(map(select((.protocol // "") != "freedom" or (.tag // "") != "fragment")) | .[0] // {}) as $o
+		| ($o.protocol // "") as $p
+		| ($o.settings | if type == "object" then . else {} end) as $s
+		| if ($p == "vmess" or $p == "vless") then
+			if (($s.vnext | type) == "array" and ($s.vnext | length) > 0
+			    and (($s.vnext[0] | if type == "object" then .address else null end) | type == "string" and length > 0)) then "OK"
+			else "BAD_VNEXT:" + $p end
+		  elif ($p == "socks" or $p == "trojan" or $p == "trojan-go" or $p == "shadowsocks") then
+			if (($s.servers | type) == "array" and ($s.servers | length) > 0
+			    and (($s.servers[0] | if type == "object" then .address else null end) | type == "string" and length > 0)) then "OK"
+			else "BAD_SERVERS:" + $p end
+		  else "OK" end
+	' 2>/dev/null) || { SS_XRAY_CUSTOM_ERR="自定义JSON出站结构解析失败。"; return 1; }
+	case "$status" in
+		OK) return 0 ;;
+		BAD_VNEXT:*)
+			SS_XRAY_CUSTOM_ERR="自定义JSON的 ${status#BAD_VNEXT:} 主出站缺少标准 settings.vnext[0].address 结构（本插件暂不支持简式 settings.address 写法），请改用标准 vnext/users 结构。"
+			return 1 ;;
+		BAD_SERVERS:*)
+			SS_XRAY_CUSTOM_ERR="自定义JSON的 ${status#BAD_SERVERS:} 主出站缺少标准 settings.servers[0].address 结构（本插件暂不支持简式 settings.address 写法），请改用标准 servers 结构。"
+			return 1 ;;
+		*)
+			SS_XRAY_CUSTOM_ERR="自定义JSON出站结构无效。"
+			return 1 ;;
+	esac
+}
+
+# Returns 0 when the actual default outbound (index 0) uses ordinary
 # xtls-rprx-vision (which Xray unconditionally rejects for UDP/443 QUIC traffic).
 ss_xray_is_plain_vision_stdin(){
-	jq -e '
-		((.outbounds // (if .outbound then [.outbound] else [] end))
-		 | map(select((.tag // "") != "fragment")) | .[0] // {}) as $o
+	local outbounds
+	outbounds=$(ss_xray_extract_outbounds) || return 1
+	printf '%s\n' "$outbounds" | jq -e '
+		(.[0] // {}) as $o
 		| ($o.protocol == "vless") and (($o.settings.vnext[0].users[0].flow // "") == "xtls-rprx-vision")
 	' >/dev/null 2>&1
 }
@@ -68,9 +105,10 @@ ss_xray_quic_auto_eligible(){
 # (outbounds[0] itself — never skipping a leading fragment/freedom outbound) that is
 # single-target VLESS + TCP (non-HTTP) + TLS/REALITY + Vision with no colliding agentout-udp tag.
 ss_xray_custom_quic_auto_eligible_stdin(){
-	jq -e '
-		((.outbounds // (if .outbound then [.outbound] else [] end))
-		 | if type == "array" then . else [] end) as $outs
+	local outbounds
+	outbounds=$(ss_xray_extract_outbounds) || return 1
+	printf '%s\n' "$outbounds" | jq -e '
+		. as $outs
 		| ($outs | length > 0)
 		  and ($outs | all(.[]; (.tag // "") != "agentout-udp"))
 		  and (($outs[0] // {}) as $o
@@ -281,6 +319,7 @@ ss_xray_write_custom(){
 	local raw_file="$1" output="$2" socks_port="$3" redir="$4" udp="$5" dns_port="$6"
 	local quic_auto="${7:-0}" qport1="${8:-23461}" qport2="${9:-23462}"
 	local sniffing="${ss_basic_xray_sniffing:-0}" outbounds
+	ss_xray_validate_custom_outbounds "$raw_file" || return 1
 	outbounds=$(ss_xray_extract_outbounds "$raw_file") || return 1
 	if [ "$quic_auto" = "1" ] && [ "$udp" = "1" ]; then
 		case "$qport1:$qport2" in

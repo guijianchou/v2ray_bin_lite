@@ -170,6 +170,34 @@ ss_udp_core_ready(){
 	[ "$(ss_process_start_time "$pid")" = "$identity" ]
 }
 
+# Linux UDP proc row: inode is field 10, cumulative sk_drops is field 13.
+# Publish a single identity-bound sample; '-' delta means first/reset/unknown,
+# never zero inferred from an unavailable field or a different socket.
+ss_udp_drops_sample(){
+	local previous="$1" now="$2" pid identity fd inode extra drops="" table part target
+	ss_udp_core_ready || return 1
+	read -r pid identity fd inode extra < "${SS_UDP_OWNER_FILE:-/tmp/ss_udp_core.owner}" || return 1
+	[ -z "$extra" ] && [ -n "$inode" ] || return 1
+	case "$now:$inode:$fd" in *[!0-9:]*|:*|*::*) return 1 ;; esac
+	target=$(readlink "/proc/$pid/fd/$fd" 2>/dev/null) || return 1
+	[ "$target" = "socket:[$inode]" ] || return 1
+	for table in "${SS_PROC_UDP_TABLE:-/proc/net/udp}" "${SS_PROC_UDP6_TABLE:-/proc/net/udp6}"; do
+		[ -r "$table" ] || continue
+		part=$(awk -v inode="$inode" 'NF==13 && $10==inode && $13 ~ /^[0-9]+$/ {print $13; exit}' "$table" 2>/dev/null) || return 1
+		if [ -n "$part" ]; then drops="$part"; break; fi
+	done
+	[ -n "$drops" ] && [ "$(ss_process_start_time "$pid")" = "$identity" ] || return 1
+	[ "$(readlink "/proc/$pid/fd/$fd" 2>/dev/null)" = "socket:[$inode]" ] || return 1
+	printf '%s\n' "$previous" | awk -v pid="$pid" -v start="$identity" -v inode="$inode" -v drops="$drops" -v now="$now" '
+		BEGIN {delta="-"; seconds="-"}
+		$1==pid && $2==start && $3==inode && $4~/^[0-9]+$/ && $5~/^[0-9]+$/ {
+			if ((drops+0)>=($4+0) && (now+0)>=($5+0)) {
+				delta=sprintf("%.0f", (drops+0)-($4+0)); seconds=sprintf("%.0f", (now+0)-($5+0))
+			}
+		}
+		END {printf "%s %s %s %s %s %s %s\n",pid,start,inode,drops,now,delta,seconds}'
+}
+
 # 参数1是前台核心的 $!，或由守护核心新建的 PID 文件。最长10次采样；连续两次
 # 存活且监听完整才成功，正常增加约1秒。这里只证明本机就绪，不验证远端可达。
 ss_wait_core_ready(){

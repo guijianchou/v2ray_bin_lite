@@ -10,6 +10,8 @@ scripts=$(dirname "$0")
 . "$scripts/ss_compat.sh"
 . "$scripts/ss_socket.sh"
 . "$scripts/ss_egress_socks.sh"
+GUARD_HELPER="${SS_QUIC_GUARD_HELPER:-$scripts/ss_quic_guard.sh}"
+[ ! -r "$GUARD_HELPER" ] || . "$GUARD_HELPER"
 
 OWNER_FILE="${SS_QUIC_OWNER_FILE:-/tmp/ss_quic_probe.owner}"
 LOCK_FILE="${SS_QUIC_PROBE_LOCK:-/var/lock/koolss-quic-probe.lock}"
@@ -52,10 +54,10 @@ fi
 if ! ( : >> "$LOCK_FILE" ) 2>/dev/null; then
 	LOCK_FILE="/tmp/koolss-quic-probe.lock"
 fi
-if ss_has_cmd flock && ( : >> "$LOCK_FILE" ) 2>/dev/null; then
-	exec 7>> "$LOCK_FILE"
-	flock -n 7 || exit 0
-fi
+# Concurrent rule writers require a real lock; unavailable locking is not success.
+ss_has_cmd flock && ( : >> "$LOCK_FILE" ) 2>/dev/null || exit 1
+exec 7>> "$LOCK_FILE"
+flock -n 7 || exit 0
 
 work=$(ss_private_dir /tmp/ss-quic-probe) || exit 1
 trap 'ss_egress_close_socks; rm -rf "$work"' EXIT
@@ -90,18 +92,16 @@ select_h3_curl(){
 }
 
 mangle_has_udp443_return(){
-	iptables -t mangle -S SHADOWSOCKS 2>/dev/null | awk '
-		$1 == "-A" && $2 == "SHADOWSOCKS" {
-			p=0; d=0; r=0
-			for (i=3; i<=NF; i++) {
-				if ($i == "-p" && $(i+1) == "udp") p=1
-				if ($i == "--dport" && $(i+1) == "443") d=1
-				if ($i == "-j" && $(i+1) == "RETURN") r=1
-			}
-			if (p && d && r) { found=1; exit }
-		}
-		END { exit !found }
-	'
+	local rules
+	rules=$(iptables -t mangle -S SHADOWSOCKS 2>/dev/null) || return 2
+	[ -n "$rules" ] || return 2
+	printf '%s\n' "$rules" | awk '
+		/^-A SHADOWSOCKS -p udp( -m udp)? --dport 443 -j RETURN$/ {found=1}
+		END {exit !found}'
+}
+
+without_quic_gate(){
+	awk '!/^-A SHADOWSOCKS -p udp( -m udp)? --dport 443 -j RETURN$/'
 }
 
 probe_h3_target(){
@@ -147,22 +147,23 @@ probe_h3_target(){
 		return 0
 	fi
 	case "$rc" in
-		2|3)  PROBE_CLASS="probe_error"; PROBE_REASON="${label}:curl_${rc}_unsupported" ;;
-		22)   PROBE_CLASS="site_error";  PROBE_REASON="${label}:http_${code}" ;;
-		60)   PROBE_CLASS="probe_error"; PROBE_REASON="${label}:curl_60_cert" ;;
-		51)   PROBE_CLASS="probe_error"; PROBE_REASON="${label}:curl_51_peer" ;;
-		77)   PROBE_CLASS="probe_error"; PROBE_REASON="${label}:curl_77_cafile" ;;
-		28)   PROBE_CLASS="path_failed"; PROBE_REASON="${label}:curl_28_timeout" ;;
-		7)    PROBE_CLASS="path_failed"; PROBE_REASON="${label}:curl_7_connect" ;;
-		35)   PROBE_CLASS="path_failed"; PROBE_REASON="${label}:curl_35_tls" ;;
-		*)    PROBE_CLASS="path_failed"; PROBE_REASON="${label}:curl_${rc}" ;;
+		2|3)  PROBE_CLASS="probe_error";       PROBE_REASON="${label}:curl_${rc}_unsupported" ;;
+		22)   PROBE_CLASS="site_error";        PROBE_REASON="${label}:http_${code}" ;;
+		27)   PROBE_CLASS="resource_pressure"; PROBE_REASON="${label}:curl_27_oom" ;;
+		60)   PROBE_CLASS="probe_error";       PROBE_REASON="${label}:curl_60_cert" ;;
+		51)   PROBE_CLASS="probe_error";       PROBE_REASON="${label}:curl_51_peer" ;;
+		77)   PROBE_CLASS="probe_error";       PROBE_REASON="${label}:curl_77_cafile" ;;
+		28)   PROBE_CLASS="path_failed";       PROBE_REASON="${label}:curl_28_timeout" ;;
+		7)    PROBE_CLASS="path_failed";       PROBE_REASON="${label}:curl_7_connect" ;;
+		35)   PROBE_CLASS="path_failed";       PROBE_REASON="${label}:curl_35_tls" ;;
+		*)    PROBE_CLASS="path_failed";       PROBE_REASON="${label}:curl_${rc}" ;;
 	esac
 	return 1
 }
 
 is_non_path_class(){
 	case "$1" in
-		probe_error|site_error) return 0 ;;
+		probe_error|site_error|resource_pressure) return 0 ;;
 		*) return 1 ;;
 	esac
 }
@@ -191,7 +192,9 @@ run_h3_round(){
 	c2="$PROBE_CLASS"; e2="$PROBE_REASON"
 	PROBE_REASON="${e1}+${e2}"
 	if is_non_path_class "$c1" && is_non_path_class "$c2"; then
-		if [ "$c1" = "site_error" ] && [ "$c2" = "site_error" ]; then
+		if [ "$c1" = "resource_pressure" ] || [ "$c2" = "resource_pressure" ]; then
+			PROBE_CLASS="resource_pressure"
+		elif [ "$c1" = "site_error" ] && [ "$c2" = "site_error" ]; then
 			PROBE_CLASS="site_error"
 		else
 			PROBE_CLASS="probe_error"
@@ -224,94 +227,158 @@ set_udp443_bypass(){
 }
 
 quic_guard_present(){
-	local fwd=""
-	fwd=$(iptables -t filter -S FORWARD 2>/dev/null) || return 0
-	[ -n "$fwd" ] || return 0
-	printf '%s\n' "$fwd" | grep -Fq -- '-j SHADOWSOCKS_QUIC_GUARD'
+	type ss_quic_guard_ensure >/dev/null 2>&1 && ss_quic_guard_ensure
 }
 
 commit_result(){
 	local new_state="$1" new_policy="$2" reason="$3" fail_n="$4" pass_n="$5" degraded_flag="$6" ok_up="$7"
-	local l_locked=0 s_locked=0 orig_bypass=0 has_bypass=0 want_bypass=1
-	local pre_rules="" pre_rc=0 expected_rules="" post_rules="" post_rc=0 now_time=""
+	local orig_bypass=0 has_bypass=0 want_bypass=1 guard_ok=0 safety_repair=0 gate_rc=0 publish_rc=0 gate_recovery=0
+	local pre_rules="" raw_rules="" pre_rc=0 expected_rules="" post_rules="" post_rc=0 now_time="" baseline_ok=1
+	local txn_file="${SS_QUIC_GATE_TXN_FILE:-${RULES_FILE}.txn}" txn_line="" txn_expect="" rb_rc=0
 	if ! ( : >> "$LIFECYCLE_LOCK" ) 2>/dev/null; then LIFECYCLE_LOCK="/tmp/koolss.lock"; fi
 	if ! ( : >> "$STATE_LOCK" ) 2>/dev/null; then STATE_LOCK="/tmp/koolss_udp_state.lock"; fi
-	if ss_has_cmd flock; then
-		exec 8>> "$LIFECYCLE_LOCK"
-		flock -x 8 2>/dev/null && l_locked=1
-		exec 6>> "$STATE_LOCK"
-		flock -x 6 2>/dev/null && s_locked=1
-	fi
-	if ! identity_ok; then
-		[ "$s_locked" = 1 ] && { flock -u 6 2>/dev/null || :; exec 6>&-; }
-		[ "$l_locked" = 1 ] && { flock -u 8 2>/dev/null || :; exec 8>&-; }
-		exit 0
-	fi
+	ss_has_cmd flock || exit 1
+	exec 8>> "$LIFECYCLE_LOCK"
+	flock -x 8 2>/dev/null || exit 1
+	exec 6>> "$STATE_LOCK"
+	flock -x 6 2>/dev/null || exit 1
+	identity_ok || exit 0
 	[ "$new_policy" = "quic_allowed" ] && want_bypass=0 || want_bypass=1
-	mangle_has_udp443_return && orig_bypass=1 || orig_bypass=0
+	mangle_has_udp443_return || gate_rc=$?
+	case "$gate_rc" in 0) orig_bypass=1 ;; 1) orig_bypass=0 ;; *) orig_bypass=unknown ;; esac
 	has_bypass="$orig_bypass"
 
-	# Always validate mangle baseline (even when gate does not change) so missing
-	# baselines or externally injected PREROUTING/SHADOWSOCKS drift are never masked.
-	local baseline_ok=1
-	if [ -r "$RULES_AWK" ]; then
-		if [ ! -s "$RULES_FILE" ]; then
-			baseline_ok=0
-			reason="missing_baseline(${reason})"
-			new_state="probe_error"
-		else
-			expected_rules=$(cat "$RULES_FILE" 2>/dev/null)
-			pre_rules=$(iptables -t mangle -S 2>/dev/null | awk -f "$RULES_AWK") || pre_rc=$?
-			if [ "$pre_rc" != 0 ] || [ -z "$pre_rules" ] || [ "$pre_rules" != "$expected_rules" ]; then
-				baseline_ok=0
-				reason="rule_drift_abort(${reason})"
-				new_state="probe_error"
+	# A missing validator, failed iptables query or missing baseline must never
+	# authorize a toggle. Read the command separately: a pipeline hides its rc.
+	if [ ! -r "$RULES_AWK" ]; then
+		baseline_ok=0; reason="missing_validator(${reason})"
+	elif [ ! -s "$RULES_FILE" ]; then
+		baseline_ok=0; reason="missing_baseline(${reason})"
+	else
+		expected_rules=$(cat "$RULES_FILE" 2>/dev/null) || pre_rc=$?
+		raw_rules=$(iptables -t mangle -S 2>/dev/null) || pre_rc=$?
+		if [ "$pre_rc" = 0 ]; then
+			pre_rules=$(printf '%s\n' "$raw_rules" | awk -f "$RULES_AWK") || pre_rc=$?
+		fi
+		if [ "$pre_rc" = 0 ] && [ -n "$pre_rules" ] && [ "$pre_rules" != "$expected_rules" ] &&
+			[ "$orig_bypass" = 0 ] &&
+			[ "$(printf '%s\n' "$expected_rules" | without_quic_gate)" != "$expected_rules" ] &&
+			[ "$(printf '%s\n' "$pre_rules" | without_quic_gate)" = "$(printf '%s\n' "$expected_rules" | without_quic_gate)" ]; then
+			# A previous safety removal may survive a failed baseline write. Only
+			# this exact missing-gate difference can be reconciled after guard repair.
+			baseline_ok=0; gate_recovery=1
+		elif [ "$pre_rc" = 0 ] && [ -n "$pre_rules" ] && [ "$pre_rules" != "$expected_rules" ] &&
+			[ "$orig_bypass" = 1 ] &&
+			[ "$(printf '%s\n' "$expected_rules" | without_quic_gate)" = "$expected_rules" ] &&
+			[ "$(printf '%s\n' "$pre_rules" | without_quic_gate)" = "$(printf '%s\n' "$expected_rules" | without_quic_gate)" ] &&
+			[ -r "$txn_file" ]; then
+			# Reverse double-failure recovery: only reconcile an uncommitted gate
+			# insertion when our own owner/generation-bound transaction journal matches.
+			IFS= read -r txn_line < "$txn_file" 2>/dev/null || txn_line=""
+			txn_expect="gen=$O_GEN rev=$O_REV core_pid=${CORE_PID:-0} core_time=${CORE_TIME:-0} want=1"
+			if [ "$txn_line" = "$txn_expect" ]; then
+				baseline_ok=0; gate_recovery=1
+			else
+				baseline_ok=0; reason="rule_drift_abort(${reason})"
 			fi
+		elif [ "$pre_rc" != 0 ] || [ -z "$pre_rules" ] || [ "$pre_rules" != "$expected_rules" ]; then
+			baseline_ok=0; reason="rule_drift_abort(${reason})"
 		fi
 	fi
+	if [ "$orig_bypass" = unknown ]; then
+		baseline_ok=0; reason="gate_query_failed(${reason})"
+	fi
 
-	if [ "$baseline_ok" = 0 ]; then
-		[ "$has_bypass" = 0 ] && new_policy="quic_allowed" || new_policy="prefer_tcp"
-	elif [ "$has_bypass" != "$want_bypass" ]; then
-		if [ "$want_bypass" = 1 ] && ! quic_guard_present; then
-			[ "$has_bypass" = 0 ] && new_policy="quic_allowed" || new_policy="prefer_tcp"
-			new_state="probe_error"
-			reason="guard_missing(${reason})"
+	# Repair owned filter rules from their saved policy before any RETURN can
+	# expose forwarding. This is also required when already in prefer_tcp.
+	quic_guard_present && guard_ok=1
+	if [ "$guard_ok" = 1 ] && [ "$gate_recovery" = 1 ]; then
+		if ( (umask 077; printf '%s\n' "$pre_rules" > "${RULES_FILE}.$$") && mv -f "${RULES_FILE}.$$" "$RULES_FILE" 2>/dev/null ); then
+			rm -f "$txn_file" 2>/dev/null
+			baseline_ok=1
 		else
-			set_udp443_bypass "$want_bypass"
-			mangle_has_udp443_return && has_bypass=1 || has_bypass=0
-			if [ "$has_bypass" != "$want_bypass" ]; then
-				set_udp443_bypass "$orig_bypass"
-				mangle_has_udp443_return && has_bypass=1 || has_bypass=0
-				[ "$has_bypass" = 0 ] && new_policy="quic_allowed" || new_policy="prefer_tcp"
-				new_state="probe_error"
-				reason="rule_toggle_fail(${reason})"
-			elif [ -r "$RULES_AWK" ]; then
-				post_rc=0
-				post_rules=$(iptables -t mangle -S 2>/dev/null | awk -f "$RULES_AWK") || post_rc=$?
-				if [ "$post_rc" != 0 ] || [ -z "$post_rules" ] ||
-					! ( (umask 077; printf '%s\n' "$post_rules" > "${RULES_FILE}.$$") && mv -f "${RULES_FILE}.$$" "$RULES_FILE" 2>/dev/null ); then
-					rm -f "${RULES_FILE}.$$" 2>/dev/null
-					# Roll back gate change so iptables and disk baseline stay strictly synchronized.
-					set_udp443_bypass "$orig_bypass"
-					mangle_has_udp443_return && has_bypass=1 || has_bypass=0
-					[ "$has_bypass" = 0 ] && new_policy="quic_allowed" || new_policy="prefer_tcp"
-					new_state="probe_error"
-					reason="baseline_save_fail(${reason})"
-				fi
-			fi
+			rm -f "${RULES_FILE}.$$" 2>/dev/null
+			reason="baseline_recovery_fail(${reason})"
 		fi
-	elif [ "$want_bypass" = 1 ] && ! quic_guard_present; then
+	fi
+	if [ "$guard_ok" != 1 ]; then
 		new_state="probe_error"
 		reason="guard_missing(${reason})"
+		want_bypass=0
+		[ "$orig_bypass" = 1 ] && safety_repair=1
+	fi
+	if [ "$baseline_ok" != 1 ]; then
+		new_state="probe_error"
+		# Revoking our own exact bypass is safe even when the broader baseline
+		# cannot be trusted. Never insert a gate or absorb unrelated drift here.
+		if [ "$safety_repair" = 1 ]; then
+			set_udp443_bypass 0
+			gate_rc=0
+			mangle_has_udp443_return || gate_rc=$?
+			if [ "$gate_rc" = 1 ]; then
+				[ "$(printf '%s\n' "$expected_rules" | without_quic_gate)" = "$expected_rules" ] && rm -f "$txn_file" 2>/dev/null
+			else
+				reason="rule_toggle_fail(${reason})"
+			fi
+		fi
+	elif [ "$has_bypass" != "$want_bypass" ]; then
+		# Record the owner-bound gate intent before mutating mangle so a double
+		# failure (baseline save + rollback) can be safely reconciled once healthy.
+		(umask 077; printf 'gen=%s rev=%s core_pid=%s core_time=%s want=%s\n' \
+			"$O_GEN" "$O_REV" "${CORE_PID:-0}" "${CORE_TIME:-0}" "$want_bypass" > "$txn_file") 2>/dev/null || :
+		set_udp443_bypass "$want_bypass"
+		gate_rc=0
+		mangle_has_udp443_return || gate_rc=$?
+		case "$gate_rc" in 0) has_bypass=1 ;; 1) has_bypass=0 ;; *) has_bypass=unknown ;; esac
+		if [ "$has_bypass" != "$want_bypass" ]; then
+			# Never restore an unsafe RETURN after guard loss.
+			[ "$safety_repair" = 1 ] || set_udp443_bypass "$orig_bypass"
+			rb_rc=0; mangle_has_udp443_return || rb_rc=$?
+			if { [ "$orig_bypass" = 1 ] && [ "$rb_rc" = 0 ]; } || { [ "$orig_bypass" = 0 ] && [ "$rb_rc" = 1 ]; }; then
+				rm -f "$txn_file" 2>/dev/null
+			fi
+			new_state="probe_error"; reason="rule_toggle_fail(${reason})"
+		else
+			post_rc=0
+			raw_rules=$(iptables -t mangle -S 2>/dev/null) || post_rc=$?
+			if [ "$post_rc" = 0 ]; then
+				post_rules=$(printf '%s\n' "$raw_rules" | awk -f "$RULES_AWK") || post_rc=$?
+			fi
+			# Only our exact gate may change; unrelated drift is not a new baseline.
+			if [ "$post_rc" != 0 ] || [ -z "$post_rules" ] ||
+				[ "$(printf '%s\n' "$pre_rules" | without_quic_gate)" != "$(printf '%s\n' "$post_rules" | without_quic_gate)" ] ||
+				! ( (umask 077; printf '%s\n' "$post_rules" > "${RULES_FILE}.$$") && mv -f "${RULES_FILE}.$$" "$RULES_FILE" 2>/dev/null ); then
+				rm -f "${RULES_FILE}.$$" 2>/dev/null
+				[ "$safety_repair" = 1 ] || set_udp443_bypass "$orig_bypass"
+				rb_rc=0; mangle_has_udp443_return || rb_rc=$?
+				if { [ "$orig_bypass" = 1 ] && [ "$rb_rc" = 0 ]; } || { [ "$orig_bypass" = 0 ] && [ "$rb_rc" = 1 ]; }; then
+					rm -f "$txn_file" 2>/dev/null
+				fi
+				new_state="probe_error"; reason="baseline_save_fail(${reason})"
+			else
+				rm -f "$txn_file" 2>/dev/null
+			fi
+		fi
+	else
+		rm -f "$txn_file" 2>/dev/null
 	fi
 
+	# Publish what is verifiable now, not the requested policy. In particular a
+	# retained gate without a working guard is unavailable, never "prefer_tcp".
+	gate_rc=0
+	mangle_has_udp443_return || gate_rc=$?
+	case "$gate_rc" in
+		0) if [ "$guard_ok" = 1 ]; then new_policy="prefer_tcp"; else new_policy="unavailable"; fi ;;
+		1) new_policy="quic_allowed" ;;
+		*) new_policy="unavailable"; new_state="probe_error"; reason="gate_query_failed(${reason})" ;;
+	esac
 	now_time=$(date '+%H:%M:%S' 2>/dev/null || echo '--:--:--')
-	dbus set ss_runtime_quic_policy="$new_policy" >/dev/null 2>&1
-	dbus set ss_runtime_quic_state="$new_state" >/dev/null 2>&1
-	dbus set ss_runtime_quic_meta="gen=$O_GEN rev=$O_REV state=$new_state policy=$new_policy target=${PROBE_TARGET:-none} ver=${PROBE_VER:-0} code=${PROBE_CODE:-0} ms=${PROBE_MS:-0} reason=$reason time=$now_time fail=$fail_n pass=$pass_n degraded=$degraded_flag ok_up=$ok_up" >/dev/null 2>&1
-	[ "$s_locked" = 1 ] && { flock -u 6 2>/dev/null || :; exec 6>&-; }
-	[ "$l_locked" = 1 ] && { flock -u 8 2>/dev/null || :; exec 8>&-; }
+	dbus set ss_runtime_quic_policy="$new_policy" >/dev/null 2>&1 || publish_rc=1
+	dbus set ss_runtime_quic_state="$new_state" >/dev/null 2>&1 || publish_rc=1
+	dbus set ss_runtime_quic_meta="gen=$O_GEN rev=$O_REV state=$new_state policy=$new_policy target=${PROBE_TARGET:-none} ver=${PROBE_VER:-0} code=${PROBE_CODE:-0} ms=${PROBE_MS:-0} reason=$reason time=$now_time sample_up=$(monotonic_now) fail=$fail_n pass=$pass_n degraded=$degraded_flag ok_up=$ok_up" >/dev/null 2>&1 || publish_rc=1
+	flock -u 6 2>/dev/null || :; exec 6>&-
+	flock -u 8 2>/dev/null || :; exec 8>&-
+	[ "$publish_rc" = 0 ] || exit 1
 }
 
 commit_non_path_error(){

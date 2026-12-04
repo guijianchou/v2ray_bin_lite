@@ -336,6 +336,21 @@ class StartupFlowReadinessTests(unittest.TestCase):
             helpers = "\n".join(f"{item}(){{ :; }}" for item in inert)
             helpers += r'''
 echo_date(){ printf '%s\n' "$*" >> "$LOG"; }
+# This fixture starts with no old plugin ingress. Run the real HOLD helper,
+# but expose only empty built-in tables; any unexpected mutation must fail.
+# Frozen running-policy behavior is covered by test_546_udp_guard.py.
+iptables(){
+    case "$*" in
+        '-t nat -S') printf '%s\n' '-P PREROUTING ACCEPT' '-P INPUT ACCEPT' '-P OUTPUT ACCEPT' '-P POSTROUTING ACCEPT' ;;
+        '-t mangle -S') printf '%s\n' '-P PREROUTING ACCEPT' '-P INPUT ACCEPT' '-P FORWARD ACCEPT' '-P OUTPUT ACCEPT' '-P POSTROUTING ACCEPT' ;;
+        '-t filter -S') printf '%s\n' '-P INPUT ACCEPT' '-P FORWARD ACCEPT' '-P OUTPUT ACCEPT' ;;
+        *) printf 'unexpected fixture iptables: %s\n' "$*" >&2; return 97 ;;
+    esac
+}
+ipset(){
+    case "$*" in '-X ss_hold_'*) return 0 ;; esac
+    printf 'unexpected fixture ipset: %s\n' "$*" >&2; return 97
+}
 ps(){ :; }
 nvram(){ :; }
 ss_arg(){ :; }
@@ -359,12 +374,15 @@ sleep(){ command sleep "$@"; }
                       "ss_basic_server": "example.com", "ss_basic_port": "443", "ss_basic_enable": "1",
                       "ss_foreign_dns": dns, "DNSF_PORT": dnsport, "mangle": "1" if udp_enabled else "",
                       "ACTION": action, "CONFIG_FILE": str(directory / "unused.json"),
+                      "SS_FIREWALL_HOLD_FILE": str(directory / "hold.expected"),
                       "V2RAY_CONFIG_FILE": str(directory / "unused.json"),
                       "NAIVE_CONFIG_FILE": str(directory / "unused.json"), "HY2_CONFIG_FILE": str(directory / "unused.json")}
             assignments = "\n".join(f"{key}={shlex.quote(str(value))}" for key, value in values.items())
             # Skip only the cosmetic shutdown countdown; readiness keeps real waits.
             close = function("close_in_five").replace("\tsleep 1", "\t:")
-            script = "\n".join((functions, MOCKS, close, f'. {shlex.quote(str(HELPER))}', helpers,
+            guard_helper = ROOT / "shadowsocks/scripts/ss_quic_guard.sh"
+            script = "\n".join((functions, MOCKS, close, f'. {shlex.quote(str(HELPER))}',
+                                f'. {shlex.quote(str(guard_helper))}', helpers,
                                 assignments, SOURCE[SOURCE.index("case $ACTION in\n"):]))
             env = {**os.environ, "CORE_MODE": mode, "CORE_PORTS": json.dumps({"tcp": tcp_ports, "udp": udp_ports}),
                    "CORE_PIDS": str(directory / "children")}

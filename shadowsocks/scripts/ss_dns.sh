@@ -52,7 +52,7 @@ ss_dns_answer_ipv4(){
 
 ss_dns_deadline(){
 	# The caller owns all listed children and waits for them before returning.
-	local seconds="$1" children="$2" sleeper child identity identities="" token
+	local seconds="$1" children="$2" marker="${3:-}" sleeper child identity identities="" token
 	for child in $children; do
 		identity=$(ss_dns_process_identity "$child") || continue
 		identities="$identities $child:$identity"
@@ -62,7 +62,10 @@ ss_dns_deadline(){
 	wait "$sleeper"
 	for token in $identities; do
 		child=${token%%:*}; identity=${token#*:}
-		[ "$(ss_dns_process_identity "$child")" = "$identity" ] && kill -9 "$child" 2>/dev/null
+		if [ "$(ss_dns_process_identity "$child")" = "$identity" ]; then
+			[ -z "$marker" ] || : > "$marker"
+			kill -9 "$child" 2>/dev/null
+		fi
 	done
 }
 
@@ -77,17 +80,28 @@ ss_dns_now(){
 
 ss_dns_query_ipv4(){
 	local domain="$1" resolver="$2" seconds="${3:-2}" folder query guard status=1
+	SS_DNS_QUERY_REASON="invalid_domain"
 	case "$seconds" in 1|2|3|4|5|6|7|8) ;; *) seconds=2 ;; esac
 	[ "$(printf '%s\n' "$domain" | ss_dns_normalize_domains)" = "$domain" ] || return 1
-	folder=$(ss_private_dir /tmp/ss-dns-query) || return 1
+	folder=$(ss_private_dir /tmp/ss-dns-query) || { SS_DNS_QUERY_REASON="temp_failed"; return 1; }
 	nslookup "$domain" "$resolver" >"$folder/answer" 2>/dev/null & query=$!
-	ss_dns_deadline "$seconds" "$query" >/dev/null 2>&1 & guard=$!
+	ss_dns_deadline "$seconds" "$query" "$folder/timed_out" >/dev/null 2>&1 & guard=$!
 	wait "$query" 2>/dev/null && status=0
 	kill "$guard" 2>/dev/null
 	wait "$guard" 2>/dev/null
 	if [ "$status" = 0 ]; then
 		ss_dns_answer_ipv4 <"$folder/answer" >"$folder/ips"
-		[ -s "$folder/ips" ] && cat "$folder/ips" || status=1
+		if [ -s "$folder/ips" ]; then
+			cat "$folder/ips"
+			SS_DNS_QUERY_REASON="ipv4_ok"
+		else
+			status=1
+			SS_DNS_QUERY_REASON="no_ipv4"
+		fi
+	elif [ -f "$folder/timed_out" ]; then
+		SS_DNS_QUERY_REASON="timeout"
+	else
+		SS_DNS_QUERY_REASON="query_failed"
 	fi
 	rm -rf "$folder"
 	return "$status"
@@ -215,36 +229,63 @@ ss_dns_runtime_guard(){
 
 ss_dns_publish_runtime_state(){
 	local state="$1" source="$2" revision="$3" generation="$4" require_both="$5"
-	local lock="${SS_LIFECYCLE_LOCK:-/var/lock/koolss.lock}" locked=0 now_time=""
-	if [ -n "$revision$generation" ] && type flock >/dev/null 2>&1; then
+	local reason="${6:-unknown}" lock="${SS_LIFECYCLE_LOCK:-/var/lock/koolss.lock}" locked=0 now_time="" rc=0
+	local clean_reason="" snapshot=""
+	if [ -n "$revision$generation" ]; then
+		type flock >/dev/null 2>&1 || return 4
 		if ! ( : >> "$lock" ) 2>/dev/null; then
 			lock="/tmp/koolss.lock"
 		fi
-		if ( : >> "$lock" ) 2>/dev/null; then
-			exec 8>> "$lock"
-			flock -x 8 2>/dev/null && locked=1
-		fi
+		( : >> "$lock" ) 2>/dev/null || return 4
+		exec 8>> "$lock" || return 4
+		flock -x 8 2>/dev/null || { exec 8>&-; return 4; }
+		locked=1
 	fi
 	if ! ss_dns_runtime_guard "$revision" "$generation" "$require_both"; then
 		[ "$locked" = "1" ] && { flock -u 8 2>/dev/null || :; exec 8>&-; }
 		return 2
 	fi
 	now_time=$(date '+%H:%M:%S' 2>/dev/null)
-	dbus set ss_runtime_dns_query_state="$state" >/dev/null 2>&1
-	dbus set ss_runtime_dns_query_source="$source" >/dev/null 2>&1
-	[ -n "$now_time" ] && dbus set ss_runtime_dns_query_time="$now_time" >/dev/null 2>&1
+	clean_reason=$(printf '%s' "$reason" | tr -s ' \t\r\n|' '_')
+	[ -n "$clean_reason" ] || clean_reason="unknown"
+	snapshot="v=1 state=$state source=$source time=${now_time:--} reason=$clean_reason rev=${revision:--} gen=${generation:--}"
+	# Commit the single-key authority first. Modern UI, diagnostics and periodic recovery
+	# read this snapshot exclusively so partial mirror writes can never splice old state + new time.
+	if ! dbus set "ss_runtime_dns_snapshot=$snapshot" >/dev/null 2>&1; then
+		dbus remove ss_runtime_dns_snapshot >/dev/null 2>&1 || :
+		dbus set ss_runtime_dns_query_state="unknown" >/dev/null 2>&1 || :
+		dbus remove ss_runtime_dns_query_time >/dev/null 2>&1 || :
+		dbus remove ss_runtime_dns_query_source >/dev/null 2>&1 || :
+		dbus remove ss_runtime_dns_query_reason >/dev/null 2>&1 || :
+		[ "$locked" = "1" ] && { flock -u 8 2>/dev/null || :; exec 8>&-; }
+		return 4
+	fi
+	dbus set ss_runtime_dns_query_source="$source" >/dev/null 2>&1 || rc=4
+	dbus set ss_runtime_dns_query_reason="$clean_reason" >/dev/null 2>&1 || rc=4
+	[ -z "$now_time" ] || dbus set ss_runtime_dns_query_time="$now_time" >/dev/null 2>&1 || rc=4
+	dbus set ss_runtime_dns_query_state="$state" >/dev/null 2>&1 || rc=4
 	[ "$locked" = "1" ] && { flock -u 8 2>/dev/null || :; exec 8>&-; }
-	return 0
+	return "$rc"
+}
+
+ss_dns_discard_runtime(){
+	SS_DNS_VERIFY_REASON="cancelled"
+	# Background startup checks are advisory; interactive rechecks must distinguish cancellation.
+	[ "$1" = "startup" ] && return 0
+	return 2
 }
 
 # Called after dnsmasq and routing are applied. A remote failure is degraded,
 # unlike a missing local DNS process/listener, which aborts startup.
 # Optional revision/generation prevent an async background check from overwriting a newer apply.
-# Uses low-record foreign domains (github.com -> www.wikipedia.org, both in gfwlist and absent
-# from cdn.txt) so BusyBox 1.17 nslookup's sequential reverse-PTR pass finishes well within 5s.
+# Probe bundled foreign-list domains; record timeout/failure/no-IPv4 separately without
+# assuming that a particular resolver's delay is caused by reverse-PTR lookups.
+# Recheck returns 0=published success, 1=published failure, 2=cancelled, 4=publication error.
 ss_dns_verify_runtime(){
 	local revision="${1:-}" generation="${2:-}" source="${3:-startup}"
 	local attempt=0 max_attempts=2 query_timeout=5 retry_delay=2 wait_53=0 require_both=0 pub_rc=0 probe_domain=""
+	local query_reason="" reasons=""
+	SS_DNS_VERIFY_REASON=""
 	if [ "$source" = "recheck" ]; then
 		max_attempts=2
 		query_timeout=5
@@ -254,30 +295,38 @@ ss_dns_verify_runtime(){
 		source="startup"
 		# service restart_dnsmasq on Merlin 380 may finish asynchronously; wait boundedly for UDP/53.
 		while [ "$wait_53" -lt 3 ]; do
-			ss_dns_runtime_guard "$revision" "$generation" "$require_both" || return 0
+			ss_dns_runtime_guard "$revision" "$generation" "$require_both" || { ss_dns_discard_runtime "$source"; return $?; }
 			ss_dns_local_53_ready && break
 			wait_53=$((wait_53 + 1))
 			sleep 1
 		done
 	fi
 	while [ "$attempt" -lt "$max_attempts" ]; do
-		ss_dns_runtime_guard "$revision" "$generation" "$require_both" || return 0
+		ss_dns_runtime_guard "$revision" "$generation" "$require_both" || { ss_dns_discard_runtime "$source"; return $?; }
 		if [ "$attempt" = "0" ]; then
 			probe_domain="github.com"
 		else
 			probe_domain="www.wikipedia.org"
 		fi
+		SS_DNS_QUERY_REASON="query_failed"
 		if ss_dns_query_ipv4 "$probe_domain" 127.0.0.1 "$query_timeout" >/dev/null; then
 			pub_rc=0
-			ss_dns_publish_runtime_state ready "$source" "$revision" "$generation" "$require_both" || pub_rc=$?
-			return 0
+			SS_DNS_VERIFY_REASON="${reasons}${probe_domain}:ipv4_ok"
+			ss_dns_publish_runtime_state ready "$source" "$revision" "$generation" "$require_both" "$SS_DNS_VERIFY_REASON" || pub_rc=$?
+			[ "$pub_rc" != 2 ] || { ss_dns_discard_runtime "$source"; return $?; }
+			[ "$pub_rc" = 0 ] || SS_DNS_VERIFY_REASON="publish_failed"
+			return "$pub_rc"
 		fi
+		case "$SS_DNS_QUERY_REASON" in timeout|no_ipv4|temp_failed|invalid_domain) query_reason="$SS_DNS_QUERY_REASON" ;; *) query_reason="query_failed" ;; esac
+		reasons="${reasons}${probe_domain}:${query_reason},"
 		attempt=$((attempt + 1))
 		[ "$attempt" -lt "$max_attempts" ] && sleep "$retry_delay"
 	done
 	pub_rc=0
-	ss_dns_publish_runtime_state degraded "$source" "$revision" "$generation" "$require_both" || pub_rc=$?
-	[ "$pub_rc" = "2" ] && return 0
+	SS_DNS_VERIFY_REASON="${reasons%,}"
+	ss_dns_publish_runtime_state degraded "$source" "$revision" "$generation" "$require_both" "$SS_DNS_VERIFY_REASON" || pub_rc=$?
+	[ "$pub_rc" != 2 ] || { ss_dns_discard_runtime "$source"; return $?; }
+	[ "$pub_rc" = 0 ] || { SS_DNS_VERIFY_REASON="publish_failed"; return "$pub_rc"; }
 	[ "$source" = "startup" ] && echo_date "DNS实际查询未成功：本地服务已启动，但上游或网络暂不可达；代理继续运行。"
 	return 1
 }
@@ -286,19 +335,23 @@ ss_dns_verify_runtime(){
 ss_dns_recheck_runtime(){
 	local min_interval="${1:-0}" stamp="${SS_DNS_RECHECK_STAMP:-/tmp/ss_dns_recheck.last}"
 	local rev gen udp_token last_run now_s
-	[ "$(dbus get ss_basic_enable 2>/dev/null)" = "1" ] || return 0
+	SS_DNS_VERIFY_REASON="cancelled"
+	[ "$(dbus get ss_basic_enable 2>/dev/null)" = "1" ] || return 2
 	udp_token=$(dbus get ss_runtime_udp_token 2>/dev/null)
-	case "$udp_token" in rebuilding-*) return 0 ;; esac
+	case "$udp_token" in rebuilding-*) return 2 ;; esac
 	rev=$(dbus get ss_runtime_config_revision 2>/dev/null)
 	gen=$(dbus get ss_runtime_exit_generation 2>/dev/null)
-	[ -n "$rev" ] && [ -n "$gen" ] || return 0
+	[ -n "$rev" ] && [ -n "$gen" ] || return 2
 	case "$min_interval" in ''|*[!0-9]*) min_interval=0 ;; esac
 	if [ "$min_interval" -gt 0 ] && [ -r "$stamp" ]; then
 		last_run=$(cat "$stamp" 2>/dev/null)
 		now_s=$(date +%s 2>/dev/null)
 		case "$last_run" in ''|*[!0-9]*) last_run=0 ;; esac
 		case "$now_s" in ''|*[!0-9]*) now_s=0 ;; esac
-		[ "$last_run" -gt 0 ] && [ "$now_s" -ge "$last_run" ] && [ $((now_s - last_run)) -lt "$min_interval" ] && return 0
+		if [ "$last_run" -gt 0 ] && [ "$now_s" -ge "$last_run" ] && [ $((now_s - last_run)) -lt "$min_interval" ]; then
+			SS_DNS_VERIFY_REASON="rate_limited"
+			return 3
+		fi
 	fi
 	now_s=$(date +%s 2>/dev/null)
 	case "$now_s" in ''|*[!0-9]*) ;; *) printf '%s\n' "$now_s" > "$stamp" 2>/dev/null ;; esac

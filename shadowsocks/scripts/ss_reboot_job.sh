@@ -132,7 +132,7 @@ check_ip(){
 	# record to that new node, even if the DBus snapshot stays stable during DNS.
 	current_server=$(dbus get ss_basic_server)
 	if [ "$(dbus get ss_basic_type)" = 3 ] && [ "$(dbus get ss_basic_v2ray_use_json)" = 1 ]; then
-		current_server=$(dbus get ss_basic_v2ray_json | base64_decode | jq -r '((.outbounds // (if .outbound then [.outbound] else [] end)) | map(select((.tag // "") != "fragment")) | .[0] // {}).settings | .vnext[0].address // .servers[0].address // empty' 2>/dev/null)
+		current_server=$(dbus get ss_basic_v2ray_json | base64_decode | jq -r '((if (.outbounds? | type) == "array" and (.outbounds | length) > 0 then .outbounds elif (.outbound? | type) == "object" then [.outbound] else [] end) | map(select((.protocol // "") != "freedom" or (.tag // "") != "fragment")) | .[0] // {}).settings | .vnext[0].address // .servers[0].address // empty' 2>/dev/null)
 	fi
 	[ "$(printf '%s\n' "$current_server" | ss_dns_normalize_domains)" = "$host" ] || exit 0
 	ss_basic_server_resolver=$(dbus get ss_basic_server_resolver)

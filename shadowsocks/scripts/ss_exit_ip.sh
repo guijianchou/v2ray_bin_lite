@@ -191,9 +191,8 @@ while valid_generation "$generation"; do
 			retry_delay="${SS_EXIT_RETRY_DELAY:-1}"
 			case "$retry_delay" in ''|*[!0-9]*) retry_delay=0 ;; esac
 			if [ "$retry_delay" -gt 0 ] && transient_foreign_failure "$fg_reason"; then
-				prev_peek=$(dbus get ss_runtime_exit_report 2>/dev/null || :)
-				set -- $prev_peek
-				if [ "${1:-}" != "$generation" ] || ! ss_dns_valid_ipv4 "${3:-}"; then
+				prev_peek=$(dbus get ss_runtime_exit_snapshot 2>/dev/null || :)
+				if [ "$(meta_field "$prev_peek" gen 2>/dev/null)" != "$generation" ] || ! ss_dns_valid_ipv4 "$(meta_field "$prev_peek" fg_ip 2>/dev/null)"; then
 					sleep "$retry_delay"
 					current=$(dbus get ss_runtime_exit_generation 2>/dev/null) || current=""
 					if [ "$current" = "$generation" ] && ss_egress_socks_alive; then
@@ -213,11 +212,18 @@ while valid_generation "$generation"; do
 	flock -x 8 || exit 1
 	current=$(dbus get ss_runtime_exit_generation) || exit 1
 	if [ "$generation" = "$current" ]; then
-		prev_report=$(dbus get ss_runtime_exit_report 2>/dev/null || :)
-		prev_meta=$(dbus get ss_runtime_exit_meta 2>/dev/null || :)
+		# One DBus value is the authority for both addresses and their evidence.
+		# Legacy fields remain output-only compatibility mirrors, never a mixed input snapshot.
+		prev_snapshot=$(dbus get ss_runtime_exit_snapshot 2>/dev/null || :)
+		prev_report=""; prev_meta=""
 		prev_gen=""; prev_cn=""; prev_fg=""
-		set -- $prev_report
-		[ "$#" -eq 3 ] && { prev_gen="$1"; prev_cn="$2"; prev_fg="$3"; }
+		if [ "$(meta_field "$prev_snapshot" v 2>/dev/null)" = 1 ]; then
+			prev_meta="$prev_snapshot"
+			prev_gen=$(meta_field "$prev_snapshot" gen 2>/dev/null || :)
+			prev_cn=$(meta_field "$prev_snapshot" cn_ip 2>/dev/null || :)
+			prev_fg=$(meta_field "$prev_snapshot" fg_ip 2>/dev/null || :)
+			prev_report="$prev_gen $prev_cn $prev_fg"
+		fi
 		prev_meta_gen=$(meta_field "$prev_meta" gen 2>/dev/null || :)
 		prev_fg_fail=0
 		if [ "$prev_meta_gen" = "$generation" ]; then
@@ -254,18 +260,21 @@ while valid_generation "$generation"; do
 		now_time=$(date '+%H:%M:%S' 2>/dev/null || echo '--:--:--')
 		meta="gen=$generation time=$now_time tool=$CURL_TOOL cn=$cn_reason fg=$fg_reason fg_fail=$fg_fail"
 		result=0
-		# Persist meta before report; if buffering depends on advancing fg_fail and
-		# meta write fails, fail closed by clearing the cached foreign IP so the
-		# 3-failure ceiling can never be bypassed.
-		if [ "$prev_meta" != "$meta" ]; then
-			if ! dbus set "ss_runtime_exit_meta=$meta" >/dev/null 2>&1; then
-				result=1
-				if [ "$buffered" = "1" ]; then
-					foreign=-
-				fi
-			fi
+		# Keep the prior meta-write failure contract for compatibility consumers.
+		# Modern consumers read only the single authoritative value committed below.
+		if ! dbus set "ss_runtime_exit_meta=$meta" >/dev/null 2>&1; then
+			result=1
+			if [ "$buffered" = "1" ]; then foreign=-; fi
 		fi
 		report="$generation $domestic $foreign"
+		snapshot="v=1 cn_ip=$domestic fg_ip=$foreign $meta"
+		if ! dbus set "ss_runtime_exit_snapshot=$snapshot" >/dev/null 2>&1; then
+			# Invalidate the old authority if publication failed; never silently retain
+			# an old good address after a hard verdict or an unrecorded failure streak.
+			dbus set "ss_runtime_exit_report=$generation $domestic -" >/dev/null 2>&1 || :
+			dbus remove ss_runtime_exit_snapshot >/dev/null 2>&1 || :
+			exit 1
+		fi
 		if [ "$prev_report" != "$report" ]; then
 			dbus set "ss_runtime_exit_report=$report" || result=$?
 		fi

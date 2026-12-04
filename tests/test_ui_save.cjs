@@ -1108,6 +1108,7 @@ test('Exit IPv4 values attach to the correct path and reject stale and malformed
   c.showExitAddresses({
     ss_runtime_exit_generation:'21-2',
     ss_runtime_exit_report:'21-2 1.2.3.4 -',
+    ss_runtime_exit_snapshot:'v=1 gen=21-2 cn_ip=1.2.3.4 fg_ip=- time=20:15:00 tool=ss-curl cn=bili:ok fg=cf1:curl_60_ca fg_fail=1',
     ss_runtime_exit_meta:'gen=21-2 time=20:15:00 tool=ss-curl cn=bili:ok fg=cf1:curl_60_ca fg_fail=1'
   });
   assert(dom.innerHTML.includes('1.2.3.4') && dom.title.includes('ss-curl'));
@@ -1116,6 +1117,7 @@ test('Exit IPv4 values attach to the correct path and reject stale and malformed
   c.showExitAddresses({
     ss_runtime_exit_generation:'21-2',
     ss_runtime_exit_report:'21-2 1.2.3.4 5.6.7.8',
+    ss_runtime_exit_snapshot:'v=1 gen=21-2 cn_ip=1.2.3.4 fg_ip=5.6.7.8 time=20:15:01 tool=ss-curl cn=bilibili:ok fg=dual:ok fg_fail=0',
     ss_runtime_exit_meta:'gen=21-2 time=20:15:01 tool=ss-curl cn=bilibili:ok fg=1.1.1.1:curl_28_timeout fg_fail=1'
   });
   assert(foreign.innerHTML.includes('5.6.7.8') && !foreign.title.includes('探测超时'));

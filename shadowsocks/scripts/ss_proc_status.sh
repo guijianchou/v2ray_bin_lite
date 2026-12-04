@@ -5,6 +5,28 @@
 
 . "$(dirname "$0")/ss_compat.sh"
 [ -r "$(dirname "$0")/ss_dns.sh" ] && . "$(dirname "$0")/ss_dns.sh"
+[ -r "$(dirname "$0")/ss_socket.sh" ] && . "$(dirname "$0")/ss_socket.sh"
+
+ss_status_udp_socket_sample(){
+	local owner="${SS_UDP_OWNER_FILE:-/tmp/ss_udp_core.owner}" before pid start fd inode extra sample now detail
+	ss_has_cmd ss_udp_core_ready && ss_udp_core_ready || { echo "  UDP socket drops 样本：不可用（当前监听所有权未确认）"; return; }
+	before=$(cat "$owner" 2>/dev/null)
+	read -r pid start fd inode extra < "$owner" || { echo "  UDP socket drops 样本：不可用（所有权记录读取失败）"; return; }
+	sample=$(dbus get ss_runtime_udp_socket_sample 2>/dev/null)
+	now=$(cut -d. -f1 "${SS_UPTIME_FILE:-/proc/uptime}" 2>/dev/null)
+	detail=$(printf '%s\n' "$sample" | awk -v pid="$pid" -v start="$start" -v inode="$inode" -v now="$now" '
+		NF==7 && $1==pid && $2==start && $3==inode && $4~/^[0-9]+$/ && $5~/^[0-9]+$/ && now~/^[0-9]+$/ && (now+0)>=($5+0) {
+			if ($6=="-" && $7=="-") change="增量未知（首次、换socket或计数/时间重置）";
+			else if ($6~/^[0-9]+$/ && $7~/^[0-9]+$/) change="最近 " $7 " 秒新增 " $6;
+			else next;
+			printf "累计 drops=%s；%s；采样年龄 %.0f 秒",$4,change,(now+0)-($5+0)
+		}')
+	if [ -z "$extra" ] && [ -n "$detail" ] && [ "$before" = "$(cat "$owner" 2>/dev/null)" ] && ss_udp_core_ready; then
+		echo "  UDP socket drops 样本：$detail"
+	else
+		echo "  UDP socket drops 样本：不可用（无有效样本、所有权不同或时间无效）"
+	fi
+}
 
 get_mode_name() {
 	case "$1" in
@@ -392,20 +414,65 @@ check_status(){
 				*)
 					dns_rc=0
 					ss_dns_recheck_runtime 0 >/dev/null 2>&1 || dns_rc=$?
-					if [ "$dns_rc" = "0" ]; then
-						dns_recheck_status="已执行（解析正常）"
-					else
-						dns_recheck_status="已执行（解析超时或失败）"
-					fi
+					case "$dns_rc" in
+						0) dns_recheck_status="已执行（解析正常）" ;;
+						1) dns_recheck_status="已执行（解析超时、失败或未获得IPv4）" ;;
+						2) dns_recheck_status="已取消（运行代次变化，未发布旧结果）" ;;
+						3) dns_recheck_status="跳过（复测间隔未到）" ;;
+						*) dns_recheck_status="未确认（检测或状态发布失败）" ;;
+					esac
 					;;
 			esac
 		fi
 	fi
+	local dns_snap dns_rt_state="" dns_rt_source="" dns_rt_time="" dns_rt_reason="" dns_cur_rev dns_cur_gen dns_parsed
+	dns_cur_rev=$(dbus get ss_runtime_config_revision 2>/dev/null)
+	dns_cur_gen=$(dbus get ss_runtime_exit_generation 2>/dev/null)
+	dns_snap=$(dbus get ss_runtime_dns_snapshot 2>/dev/null)
+	if [ -n "$dns_snap" ]; then
+		dns_parsed=$(printf '%s\n' "$dns_snap" | awk -v crev="$dns_cur_rev" -v cgen="$dns_cur_gen" '
+			{
+				v=s=src=t=rsn=rv=gn=""
+				for(i=1;i<=NF;i++){
+					p=index($i,"="); if(p<=1) continue
+					k=substr($i,1,p-1); val=substr($i,p+1)
+					if(k=="v") v=val
+					else if(k=="state") s=val
+					else if(k=="source") src=val
+					else if(k=="time") t=val
+					else if(k=="reason") rsn=val
+					else if(k=="rev") rv=val
+					else if(k=="gen") gn=val
+				}
+				if(v!="1" || (s!="ready" && s!="degraded" && s!="off" && s!="unknown")){
+					print "unknown|||invalid_snapshot"; exit
+				}
+				if(crev!="" && rv!="" && rv!="-" && rv!=crev){
+					print "unknown|||stale_snapshot"; exit
+				}
+				if(cgen!="" && gn!="" && gn!="-" && gn!=cgen){
+					print "unknown|||stale_snapshot"; exit
+				}
+				if(t=="-") t=""
+				if(src=="-") src=""
+				if(rsn=="-") rsn=""
+				printf "%s|%s|%s|%s\n", s, src, t, rsn
+			}')
+		IFS='|' read -r dns_rt_state dns_rt_source dns_rt_time dns_rt_reason <<EOF
+$dns_parsed
+EOF
+	else
+		dns_rt_state=$(dbus get ss_runtime_dns_query_state 2>/dev/null)
+		dns_rt_source=$(dbus get ss_runtime_dns_query_source 2>/dev/null)
+		dns_rt_time=$(dbus get ss_runtime_dns_query_time 2>/dev/null)
+		dns_rt_reason=$(dbus get ss_runtime_dns_query_reason 2>/dev/null)
+	fi
 	echo "ss_basic_dns_hijack = [$ss_basic_dns_hijack]  (0=关闭 / 1=默认仅UDP53)  <- 用户请求值"
 	echo "ss_runtime_dns_state = [$(dbus get ss_runtime_dns_state)]  <- 实际生效值"
 	echo "ss_runtime_dns_text  = [$(dbus get ss_runtime_dns_text)]"
-	echo "ss_runtime_dns_query_state = [$(dbus get ss_runtime_dns_query_state)]  (ready=探测成功 / degraded=上游暂不可达；本次现场复测：${dns_recheck_status})"
-	echo "ss_runtime_dns_query_meta  = [source=$(dbus get ss_runtime_dns_query_source) time=$(dbus get ss_runtime_dns_query_time)]"
+	echo "ss_runtime_dns_query_state = [$dns_rt_state]  (ready=探测成功 / degraded=查询失败或未取得IPv4；本次现场复测：${dns_recheck_status})"
+	echo "ss_runtime_dns_query_meta  = [source=$dns_rt_source time=$dns_rt_time]"
+	echo "ss_runtime_dns_query_reason = [$dns_rt_reason]  (timeout=超时 / no_ipv4=无有效IPv4 / query_failed=查询失败)"
 	echo "ss_runtime_config_revision = [$(dbus get ss_runtime_config_revision)]"
 	local active_node saved_node
 	active_node=$(dbus get ss_runtime_active_node 2>/dev/null)
@@ -433,9 +500,21 @@ check_status(){
 	iptables -t nat -S PREROUTING 2>/dev/null | grep -E "dport 53|SHADOWSOCKS_DNS_"
 	echo
 	echo ------------------------------------------------------ 出口 IPv4 探测状态 -------------------------------------------------------
-	echo "ss_runtime_exit_generation = [$(dbus get ss_runtime_exit_generation 2>/dev/null)]"
-	echo "ss_runtime_exit_report     = [$(dbus get ss_runtime_exit_report 2>/dev/null)]"
-	echo "ss_runtime_exit_meta       = [$(dbus get ss_runtime_exit_meta 2>/dev/null)]"
+	local exit_gen exit_snapshot exit_report exit_meta
+	exit_gen=$(dbus get ss_runtime_exit_generation 2>/dev/null)
+	exit_snapshot=$(dbus get ss_runtime_exit_snapshot 2>/dev/null)
+	exit_report=""; exit_meta=""
+	if [ -n "$exit_snapshot" ]; then
+		exit_report=$(printf '%s\n' "$exit_snapshot" | awk '{for(i=1;i<=NF;i++){split($i,a,"=");if(a[1]=="v")v=a[2];if(a[1]=="gen")g=a[2];if(a[1]=="cn_ip")c=a[2];if(a[1]=="fg_ip")f=a[2]}if(v=="1" && g!="" && c!="" && f!="")print g" "c" "f}')
+		exit_meta="$exit_snapshot"
+	else
+		# Upgrade compatibility: legacy address row only, never combine it with separate metadata.
+		exit_report=$(dbus get ss_runtime_exit_report 2>/dev/null)
+		exit_meta="legacy_report_only"
+	fi
+	echo "ss_runtime_exit_generation = [$exit_gen]"
+	echo "ss_runtime_exit_report     = [$exit_report]"
+	echo "ss_runtime_exit_meta       = [$exit_meta]"
 	if [ -r /tmp/ss_exit_socks.owner ]; then
 		echo "SOCKS 所有权记录 (/tmp/ss_exit_socks.owner 首行)：$(sed -n '1p' /tmp/ss_exit_socks.owner 2>/dev/null)"
 	else
@@ -461,7 +540,7 @@ check_status(){
 	# 只有 UDP/3333 确实没监听时才会走到 cru/udp.sh 里最多 3 秒的重试循环，
 	# 而那种情况本来就该等——它正在区分"核心还没绑上"和"核心根本没绑"。
 	if [ -f /koolshare/ss/cru/udp.sh ]; then
-		sh /koolshare/ss/cru/udp.sh >/dev/null 2>&1
+		SS_UDP_SKIP_DNS_RECHECK=1 sh /koolshare/ss/cru/udp.sh >/dev/null 2>&1
 		echo "（以下 probe 为打开本页时【现场重新采样】的结果，不是状态栏那份5分钟缓存）"
 	fi
 	echo "档位(配置层) ss_runtime_udp_state = [$(dbus get ss_runtime_udp_state)]"
@@ -516,16 +595,24 @@ check_status(){
 		[ -n "$L" ] && { echo "$L"; PROC_HIT=1; }
 	done
 	[ -n "$PROC_HIT" ] || echo "（/proc/net/udp{,6} 里没有 :0D05 —— 核心确实没在 UDP/3333 上监听）"
+	[ -z "$PROC_HIT" ] || echo "  行末 drops 为该 socket 生命周期内累计接收丢弃记账；需在同一 owner/inode 下比较增量，不能当作业务端到端丢包率，也不能据此确定原因。"
+	ss_status_udp_socket_sample
 	echo "  [对照] netstat -unl（busybox 的 -l 对无连接的 UDP 语义依编译而异，仅供参考）："
 	netstat -unl 2>/dev/null | grep -E "[:.]3333[[:space:]]" || echo "  （netstat 无输出或不可用）"
 	echo
 	echo "-- QUIC 优先探测与自动回退状态 --"
-	local qauto_sw
+	local qauto_sw qmeta qsample qup qage
 	qauto_sw=$(dbus get ss_basic_quic_auto 2>/dev/null)
 	echo "  开关 ss_basic_quic_auto    = [${qauto_sw:-0}]"
 	echo "  策略 ss_runtime_quic_policy = [$(dbus get ss_runtime_quic_policy 2>/dev/null)]  (quic_allowed=放行QUIC / prefer_tcp=优先TCP / unavailable=不适用 / off=关闭)"
 	echo "  样本 ss_runtime_quic_state  = [$(dbus get ss_runtime_quic_state 2>/dev/null)]"
-	echo "  明细 ss_runtime_quic_meta   = [$(dbus get ss_runtime_quic_meta 2>/dev/null)]"
+	qmeta=$(dbus get ss_runtime_quic_meta 2>/dev/null)
+	echo "  明细 ss_runtime_quic_meta   = [$qmeta]"
+	qsample=$(printf '%s\n' "$qmeta" | awk '{for(i=1;i<=NF;i++)if($i~/^sample_up=/){sub(/^sample_up=/,"",$i);print $i;exit}}')
+	qup=$(cut -d. -f1 /proc/uptime 2>/dev/null)
+	qage="未知"
+	case "$qsample:$qup" in ''|:*|*:|*[!0-9:]*) ;; *) [ "$qup" -lt "$qsample" ] || qage="$((qup - qsample)) 秒" ;; esac
+	echo "  QUIC 样本年龄：$qage（sample_up 为样本发布时间；ok_up 仅为最近成功时刻）"
 	if [ -r /tmp/ss_quic_probe.owner ]; then
 		echo "  探针桥所有权 (/tmp/ss_quic_probe.owner)：$(sed -n '1p' /tmp/ss_quic_probe.owner 2>/dev/null)"
 	else

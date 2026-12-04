@@ -332,7 +332,7 @@ printf 'REB=%s|%s|%s|%s\\n' "${DB[ss_runtime_udp_probe]}" "${DB[ss_runtime_udp_p
             self.assertNotIn("Xray 错误日志", res_hy2.stdout)
 
     def test_scheme_a_plain_vision_auto_skips_udp443_in_quic_and_game_modes_but_preserves_udp443_flow(self):
-        # 1) Plain xtls-rprx-vision + udp_sync=2 (QUIC only) -> degrades cleanly (mangle="" + SS_UDP_DEGRADE=vision_quic).
+        # 1) Static plain Vision excludes 443 while retaining blacklist UDP.
         script_quic = '''
 ss_basic_type=3
 ss_basic_v2ray_use_json=0
@@ -348,9 +348,10 @@ initialize_runtime
 printf 'VISION=%s MANGLE=%s DEGRADE=%s SYNC=%s\\n' "$SS_VISION_NO_UDP443" "$mangle" "$SS_UDP_DEGRADE" "$ss_basic_udp_sync"
 '''
         out_q, _ = routing.run_shell(script_quic)
-        self.assertIn("VISION=1 MANGLE= DEGRADE=vision_quic SYNC=0", out_q)
+        self.assertIn("VISION=1 MANGLE=1 DEGRADE= SYNC=2", out_q)
 
-        # 2) Plain xtls-rprx-vision + custom JSON + udp_sync=2 -> ALSO degrades cleanly.
+        # 2) A freedom-first custom JSON has freedom as its actual default;
+        # later Vision outbounds must not activate static Vision policy.
         custom_vision = b64(json.dumps({
             "outbounds": [
                 {"tag": "fragment", "protocol": "freedom"},
@@ -369,7 +370,7 @@ initialize_runtime
 printf 'CUSTOM_VISION=%s MANGLE=%s DEGRADE=%s\\n' "$SS_VISION_NO_UDP443" "$mangle" "$SS_UDP_DEGRADE"
 '''
         out_c, _ = routing.run_shell(script_custom)
-        self.assertIn("CUSTOM_VISION=1 MANGLE= DEGRADE=vision_quic", out_c)
+        self.assertIn("CUSTOM_VISION=0 MANGLE=1 DEGRADE=", out_c)
 
         # 3) xtls-rprx-vision-udp443 + udp_sync=2 -> keeps mangle=1 (QUIC proxied via TPROXY!).
         script_udp443 = '''
@@ -411,16 +412,12 @@ ip_prefix_hex=0xc0a80100/0xffffff00
 initialize_runtime
 load_tproxy(){{ return 0; }}
 setup_udp_route(){{ return 0; }}
-save_udp_rules(){{ return 0; }}
 apply_forward_guard(){{ FORWARD_GUARD_ACTIVE=1; }}
 apply_ipv6_leak_guard(){{ return 0; }}
 write_udp_runtime_state(){{ return 0; }}
-lan_acess_control(){{ return 0; }}
-iptables(){{ printf '%s\\n' "$*" >> {shlex.quote(str(ipt_log))}; return 0; }}
 apply_nat_rules || exit 1
 '''
-            routing.run_shell(script_game)
-            rules = ipt_log.read_text()
+            _, rules = routing.run_shell(script_game)
             self.assertIn("-t mangle -A SHADOWSOCKS -p udp --dport 443 -j RETURN", rules)
             self.assertNotIn("-t mangle -I PREROUTING 1 -i br+ -p udp --dport 443 -j SHADOWSOCKS", rules)
             self.assertIn("-t mangle -I PREROUTING 1 -i br+ -p udp -m multiport --dports 7777:7778 -j SHADOWSOCKS", rules)

@@ -947,9 +947,34 @@ function readXrayForm(prefix) {
 				v2ray_use_json: "0", v2ray_json: ""};
 		}
 		var config = JSON.parse(text);
-		if (!config || typeof config != "object" || Array.isArray(config) ||
-			!(config.outbound || (Array.isArray(config.outbounds) && config.outbounds.length))) {
-			throw new Error("自定义 JSON 必须包含 outbound 或非空 outbounds 配置。");
+		var outs = (config && typeof config == "object" && !Array.isArray(config)) ?
+			((Array.isArray(config.outbounds) && config.outbounds.length) ? config.outbounds :
+			 (config.outbound && typeof config.outbound == "object" && !Array.isArray(config.outbound) ? [config.outbound] : null)) : null;
+		if (!outs) {
+			throw new Error("自定义 JSON 必须包含 outbound 对象或非空 outbounds 数组配置。");
+		}
+		var primary = null;
+		for (var oi = 0; oi < outs.length; oi++) {
+			var ob = outs[oi];
+			if (!ob || typeof ob != "object" || Array.isArray(ob)) continue;
+			if (ob.protocol === "freedom" && ob.tag === "fragment") continue;
+			primary = ob;
+			break;
+		}
+		if (primary) {
+			var pProto = primary.protocol || "";
+			var pSet = (primary.settings && typeof primary.settings == "object" && !Array.isArray(primary.settings)) ? primary.settings : {};
+			if (pProto === "vless" || pProto === "vmess") {
+				var vnext0 = (Array.isArray(pSet.vnext) && pSet.vnext.length && pSet.vnext[0] && typeof pSet.vnext[0] == "object") ? pSet.vnext[0] : null;
+				if (!vnext0 || typeof vnext0.address != "string" || !$.trim(vnext0.address)) {
+					throw new Error("自定义 JSON 的 " + pProto + " 主出站缺少标准 settings.vnext[0].address 结构（暂不支持简式 settings.address 写法），请改用标准 vnext/users 结构。");
+				}
+			} else if (pProto === "socks" || pProto === "trojan" || pProto === "trojan-go" || pProto === "shadowsocks") {
+				var srv0 = (Array.isArray(pSet.servers) && pSet.servers.length && pSet.servers[0] && typeof pSet.servers[0] == "object") ? pSet.servers[0] : null;
+				if (!srv0 || typeof srv0.address != "string" || !$.trim(srv0.address)) {
+					throw new Error("自定义 JSON 的 " + pProto + " 主出站缺少标准 settings.servers[0].address 结构（暂不支持简式 settings.address 写法），请改用标准 servers 结构。");
+				}
+			}
 		}
 		return {v2ray_use_json: "1", v2ray_json: Base64.encode(JSON.stringify(config))};
 	} catch (error) {
@@ -1344,10 +1369,13 @@ function showExitAddresses(snapshot) {
 		observedExitGeneration = generation;
 		exitWaitingSince = Date.now();
 	}
-	var fields = String(snapshot && snapshot.ss_runtime_exit_report || "").split(" ");
+	var authority = snapshot && snapshot.ss_runtime_exit_snapshot;
+	var meta = parseRuntimeMeta(authority);
+	var fields = authority ? (meta.v === "1" ? [meta.gen, meta.cn_ip, meta.fg_ip] : []) :
+		String(snapshot && snapshot.ss_runtime_exit_report || "").split(" ");
 	var matched = /^\d+-\d+$/.test(generation) && generation !== previousExitGeneration &&
 		fields.length === 3 && fields[0] === generation;
-	var meta = parseRuntimeMeta(snapshot && snapshot.ss_runtime_exit_meta);
+	// Old installations may expose only a report row. Never combine it with a separate meta read.
 	var metaMatched = matched && meta.gen === generation;
 	exitPending = !off && !matched && Date.now() - exitWaitingSince < 30000;
 	function set(id, address, metaKey) {
@@ -1456,12 +1484,14 @@ function update_udp_indicator() {
 		html += local ? statusChip(local[0], local[1]) : statusChip("skip", "等待检测");
 		if (qPolicy === "quic_allowed") {
 			if (qState === "suspect") html += statusChip("warn", "QUIC 复核中");
+			else if (qState === "resource_pressure") html += statusChip("warn", "QUIC 已放行 · 本机内存不足");
 			else if (qState === "probe_error") html += statusChip("warn", "QUIC 已放行 · 探测/控制异常");
 			else html += statusChip("ok", "QUIC 已放行");
 		} else if (qPolicy === "prefer_tcp") {
 			if (qState === "pending") html += statusChip("skip", "QUIC 探测中 · 暂优先 TCP");
 			else if (qState === "recovering") html += statusChip("skip", "QUIC 恢复复核 · 暂优先 TCP");
 			else if (qState === "node_down") html += statusChip("crit", "节点暂不可达");
+			else if (qState === "resource_pressure") html += statusChip("warn", "本机内存不足 · 暂优先 TCP");
 			else if (qState === "probe_error" || qState === "stale" || qState === "site_error") html += statusChip("warn", "QUIC 探测异常 · 暂优先 TCP");
 			else html += statusChip("warn", "QUIC 失败 · 已回退 TCP");
 		} else if (qPolicy === "unavailable" && qState === "unsupported") {
@@ -1496,8 +1526,31 @@ function update_udp_indicator() {
 
 function update_dns_indicator() {
 	var state = udp_rt("ss_runtime_dns_state"), detail = udp_rt("ss_runtime_dns_text") || "";
-	var fast = udp_rt("ss_runtime_dns_fastlookup"), query = udp_rt("ss_runtime_dns_query_state");
-	var queryTime = udp_rt("ss_runtime_dns_query_time"), querySource = udp_rt("ss_runtime_dns_query_source");
+	var fast = udp_rt("ss_runtime_dns_fastlookup");
+	var dnsSnap = udp_rt("ss_runtime_dns_snapshot");
+	var query = "", queryTime = "", querySource = "", queryReason = "";
+	if (dnsSnap) {
+		var m = parseRuntimeMeta(dnsSnap);
+		var curRev = udp_rt("ss_runtime_config_revision") || "";
+		var curGen = udp_rt("ss_runtime_exit_generation") || "";
+		var validState = m.state === "ready" || m.state === "degraded" || m.state === "off" || m.state === "unknown";
+		var revOk = !curRev || !m.rev || m.rev === "-" || m.rev === curRev;
+		var genOk = !curGen || !m.gen || m.gen === "-" || m.gen === curGen;
+		if (m.v === "1" && validState && revOk && genOk) {
+			query = m.state;
+			queryTime = (m.time && m.time !== "-") ? m.time : "";
+			querySource = (m.source && m.source !== "-") ? m.source : "";
+			queryReason = (m.reason && m.reason !== "-") ? m.reason : "";
+		} else {
+			// Invalid or stale snapshot must never fall back to separate legacy keys.
+			query = "unknown";
+		}
+	} else {
+		query = udp_rt("ss_runtime_dns_query_state");
+		queryTime = udp_rt("ss_runtime_dns_query_time");
+		querySource = udp_rt("ss_runtime_dns_query_source");
+		queryReason = udp_rt("ss_runtime_dns_query_reason");
+	}
 	var sourceLabel = querySource === "recheck" ? "复测" : (querySource === "startup" ? "启动检测" : "");
 	var metaText = (sourceLabel && queryTime) ? (sourceLabel + " " + queryTime) : (sourceLabel || queryTime || "");
 	var states = {off: ["idle", "关闭"], default: ["ok", "接管 UDP/53"], fail: ["crit", "规则异常"]};
@@ -1511,11 +1564,15 @@ function update_dns_indicator() {
 	}
 	if (query === "degraded") {
 		html += statusChip("warn", "DNS 查询超时或失败");
-		detail += "\n本地 DNS 服务已启动，" + (sourceLabel ? sourceLabel + "时的" : "最近") + "实际解析超时或失败" + (queryTime ? "（" + queryTime + "）" : "") + "。";
+		detail += "\n本地 DNS 服务已启动，" + (sourceLabel ? sourceLabel + "时的" : "最近") + "实际解析超时、失败或未获得 IPv4" + (queryTime ? "（" + queryTime + "）" : "") + "。";
+	} else if (query === "unknown") {
+		html += statusChip("warn", "DNS 状态未确认");
+		detail += "\n最近一次 DNS 检测状态发布失败或快照无效，等待重新检测。";
 	} else if (query === "ready" && metaText) {
 		detail += "\n实际 DNS 解析正常（" + metaText + "）。";
 	}
-	runtimeIndicator("ss_state5", html, detail, state === "off" && fast !== "want_but_off" && fast !== "on" && query !== "degraded");
+	if (queryReason && (query === "ready" || query === "degraded")) detail += "\nDNS 探测结果：" + queryReason;
+	runtimeIndicator("ss_state5", html, detail, state === "off" && fast !== "want_but_off" && fast !== "on" && query !== "degraded" && query !== "unknown");
 }
 
 function is_retired_koolgame_node(node) {

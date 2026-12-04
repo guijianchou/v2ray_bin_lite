@@ -1,7 +1,8 @@
 """Run on Linux/WSL: retired nodes must stop before generating or loading rules.
 
-Only the production predicate and startup function are executed. Router commands
-and every startup/cleanup helper are mocked; no router or host firewall is used.
+Production predicates, startup and the shared HOLD helper are executed. Router
+commands expose an empty cold-start ruleset; mutations and new core startup are
+forbidden. Cleanup helpers are mocked; no router or host firewall is used.
 """
 import base64
 import json
@@ -44,7 +45,7 @@ STARTUP = (
     "start_xray_core", "start_trojango", "start_naiveproxy", "start_hy2",
     "start_anytls", "start_dns", "mount_dnsmasq_now", "load_nat",
     "ss_dns_verify_runtime", "auto_start", "write_cron_job", "set_ss_reboot_job",
-    "set_ss_trigger_job", "ss_post_start", "iptables", "ip6tables", "ipset", "ip",
+    "set_ss_trigger_job", "ss_post_start", "ip6tables", "ipset", "ip",
 )
 MOCKS = r'''
 declare -A DB
@@ -52,7 +53,19 @@ echo_date(){ :; }
 base64_decode(){ base64 -d; }
 ps(){ :; }
 nvram(){ :; }
-grep(){ return 1; }
+iptables(){
+  # The real HOLD helper may inspect an explicitly empty router at cold start.
+  # No firewall mutation is allowed in this retired-node fixture.
+  case "$*" in
+    '-t nat -S'|'-t mangle -S')
+      printf 'FW_READ=%s\n' "$*" >> "$FW_LOG"
+      printf '%s\n' '-P PREROUTING ACCEPT' ;;
+    '-t filter -S')
+      printf 'FW_READ=%s\n' "$*" >> "$FW_LOG"
+      printf '%s\n' '-P FORWARD ACCEPT' ;;
+    *) printf 'FORBIDDEN=iptables %s\n' "$*"; exit 96 ;;
+  esac
+}
 dbus(){
   case "$1" in
     get) printf '%s' "${DB[$2]}" ;;
@@ -82,10 +95,15 @@ def run_shell(body, *, node_type="0", server="127.0.0.1", port="1090", lb_port="
         f'{name}(){{ printf "FORBIDDEN={name}\\n"; exit 96; }}' for name in STARTUP
     )
     if wan_action:
-        helpers += "\nps(){ echo '/bin/sh /jffs/scripts/wan-start'; }; grep(){ command grep \"$@\"; }\n"
+        helpers += "\nps(){ echo '/bin/sh /jffs/scripts/wan-start'; }\n"
     shared = (ROOT / "shadowsocks/scripts/ss_xray_config.sh").read_text(encoding="utf-8")
-    script = "\n".join((shared, PREDICATE, APPLY, MOCKS, helpers, assignments, body))
-    result = subprocess.run(["bash"], input=script, text=True, capture_output=True, timeout=10)
+    shared += "\n. " + shlex.quote(str(ROOT / "shadowsocks/scripts/ss_quic_guard.sh")) + "\n"
+    with tempfile.TemporaryDirectory() as temporary:
+        assignments += f"\nSS_FIREWALL_HOLD_FILE={shlex.quote(str(Path(temporary) / 'hold.expected'))}\n"
+        assignments += f"FW_LOG={shlex.quote(str(Path(temporary) / 'reads'))}\n"
+        script = "\n".join((shared, PREDICATE, APPLY, MOCKS, helpers, assignments, body))
+        script += '\n[ ! -f "$FW_LOG" ] || cat "$FW_LOG"\n'
+        result = subprocess.run(["bash"], input=script, text=True, capture_output=True, timeout=10)
     if result.returncode:
         raise AssertionError(f"shell exit {result.returncode}: {result.stderr}\n{result.stdout}")
     if result.stderr:
@@ -127,6 +145,9 @@ printf 'REASON=%s\n' "${DB[ss_runtime_udp_text]}"
         self.assertIn("PROBE=fail", lines)
         self.assertIn("DNS=off", lines)
         self.assertIn("REASON=插件未启动：" + reason, lines)
+        self.assertEqual([line for line in lines if line.startswith("FW_READ=")], [
+            "FW_READ=-t nat -S", "FW_READ=-t mangle -S", "FW_READ=-t filter -S",
+        ])
         self.assertFalse(any(line.startswith("FORBIDDEN=") for line in lines))
 
     def test_retired_haproxy_stops_before_generating_or_loading_rules(self):

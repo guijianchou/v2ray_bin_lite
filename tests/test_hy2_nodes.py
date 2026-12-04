@@ -19,6 +19,23 @@ WEB = (ROOT / "shadowsocks/scripts/ss_webtest.sh").read_text()
 LEGACY = ("global_json", "cc_mode", "fast_open", "lazy")
 DEFAULT = {"bandwidth": {"up": "100 mbps", "down": "200 mbps"}}
 
+# These configuration-generation fixtures have no prior plugin ingress. Real
+# HOLD entry/exit reads empty built-in tables and never calls the host firewall.
+COLD_FIREWALL = r'''
+iptables(){
+  case "$*" in
+    '-t nat -S') printf '%s\n' '-P PREROUTING ACCEPT' '-P INPUT ACCEPT' '-P OUTPUT ACCEPT' '-P POSTROUTING ACCEPT' ;;
+    '-t mangle -S') printf '%s\n' '-P PREROUTING ACCEPT' '-P INPUT ACCEPT' '-P FORWARD ACCEPT' '-P OUTPUT ACCEPT' '-P POSTROUTING ACCEPT' ;;
+    '-t filter -S') printf '%s\n' '-P INPUT ACCEPT' '-P FORWARD ACCEPT' '-P OUTPUT ACCEPT' ;;
+    *) printf 'unexpected fixture iptables: %s\n' "$*" >&2; return 97 ;;
+  esac
+}
+ipset(){
+  case "$*" in '-X ss_hold_'*) return 0 ;; esac
+  printf 'unexpected fixture ipset: %s\n' "$*" >&2; return 97
+}
+'''
+
 
 def encoded(value):
     return base64.b64encode(json.dumps(value, separators=(",", ":")).encode()).decode()
@@ -236,7 +253,7 @@ for nu in 1 2 3 1; do
             config.write_text('{"server":"stale-node.example:443"}')
             inert = set(CLEANUP + STARTUP) - {"create_hy2_json", "hy2_prepare_current_profile"}
             helpers = "\n".join(f"{name}(){{ :; }}" for name in inert)
-            body = helpers + '''
+            body = helpers + COLD_FIREWALL + '''
 ps(){ echo '/bin/sh /jffs/scripts/wan-start'; }
 nvram(){ :; }
 is_retired_haproxy_node(){ return 1; }
@@ -244,9 +261,11 @@ is_retired_xray_aggregate_node(){ return 1; }
 close_in_five(){ exit 9; }
 ss_basic_type=4; ss_basic_trojan_binary=Hysteria2; ss_basic_port=443; ss_basic_password=current-auth
 '''
+            body += f'SS_FIREWALL_HOLD_FILE={shlex.quote(str(folder / "hold.expected"))}\n'
             body += f'HY2_CONFIG_FILE={shlex.quote(str(config))}\nHY2_GLOBAL_CONFIG_FILE={shlex.quote(str(folder / "options.json"))}\napply_ss || exit 1\n'
+            sources = definitions(MAIN) + f'\n. {shlex.quote(str(ROOT / "shadowsocks/scripts/ss_quic_guard.sh"))}\n'
             self.run_script({**node(2, {}, "bbr", "0", "0"), **endpoint(2, "current-node.example"), "ssconf_basic_node": "2", "ss_basic_server": "stale.example"},
-                            body, sources=definitions(MAIN), folder=folder)
+                            body, sources=sources, folder=folder)
             current = json.loads(config.read_text())
             self.assertEqual(current["server"], "current-node.example:443")
             self.assertFalse(current["fastOpen"])
@@ -346,7 +365,7 @@ printf '%s|%s|%s|%s|%s' "$HY2_PROFILE_SERVER" "$HY2_PROFILE_PORT" "$HY2_PROFILE_
             folder = Path(temporary)
             inert = set(CLEANUP + STARTUP) - {"create_hy2_json", "hy2_prepare_current_profile", "resolv_server_ip"}
             helpers = "\n".join(f"{name}(){{ :; }}" for name in inert)
-            body = helpers + '''
+            body = helpers + COLD_FIREWALL + '''
 ps(){ :; }; nvram(){ :; }
 is_retired_haproxy_node(){ return 1; }; is_retired_xray_aggregate_node(){ return 1; }
 close_in_five(){ exit 9; }
@@ -358,9 +377,11 @@ resolv_server_ip(){
 }
 ss_basic_type=4; ss_basic_trojan_binary=Hysteria2; ss_basic_server=stale.example
 '''
+            body += f'SS_FIREWALL_HOLD_FILE={shlex.quote(str(folder / "hold.expected"))}\n'
             body += f'HY2_CONFIG_FILE={shlex.quote(str(folder / "runtime.json"))}\nHY2_GLOBAL_CONFIG_FILE={shlex.quote(str(folder / "options.json"))}\napply_ss || exit 1\n'
+            sources = definitions(MAIN) + f'\n. {shlex.quote(str(ROOT / "shadowsocks/scripts/ss_quic_guard.sh"))}\n'
             self.run_script({**node(1), **endpoint(1), **node(2, {}, "bbr"), **endpoint(2), "ssconf_basic_node": "1"},
-                            body, sources=definitions(MAIN), folder=folder)
+                            body, sources=sources, folder=folder)
             self.assertEqual((folder / "dns-target").read_text(), "node-1.example")
             config = json.loads((folder / "runtime.json").read_text())
             self.assertEqual(config["server"], "node-1.example:443")

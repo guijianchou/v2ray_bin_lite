@@ -4,6 +4,8 @@ No host firewall or router is modified. These tests verify rule generation, orde
 failure rollback and runtime diagnostics; they cannot prove ARM/kernel/network behavior.
 """
 from pathlib import Path
+import json
+import os
 import re
 import shlex
 import subprocess
@@ -32,12 +34,15 @@ ss_config_list(){ dbus list "$1"; }
 iptables(){
   printf 'iptables %s\n' "$*" >> "$LOG"
   [[ -n "$FAIL_RULE" && "$*" == *"$FAIL_RULE"* ]] && return 1
-  if [[ "$1 $2" == '-t mangle' ]]; then
-    case "$3" in
-      -A) MANGLE_RULES+=("${*:3}") ;;
-      -I) MANGLE_RULES=("-A $4 ${*:6}" "${MANGLE_RULES[@]}") ;;
-      -F) local -a kept=(); local row; for row in "${MANGLE_RULES[@]}"; do [[ "$row" == "-A $4 "* ]] || kept+=("$row"); done; MANGLE_RULES=("${kept[@]}") ;;
-    esac
+  case " $* " in
+    *' -nvL '*|*' -nL '*|*' -L '*) python3 "$FIREWALL_MODEL" iptables "$@"; return $? ;;
+  esac
+  if [[ "$1" == '-t' ]]; then
+    if [[ "$3" == -S && "$2" == mangle ]]; then
+      if [[ "$4" == PREROUTING && ${HOOKS+x} ]]; then printf '%s\n' "$HOOKS"; return 0; fi
+      if [[ ${TP_RULES+x} ]]; then printf '%s\n' "$TP_RULES"; return 0; fi
+    fi
+    case "$3" in -N|-A|-I|-D|-F|-X|-S) python3 "$FIREWALL_MODEL" iptables "$@"; return $? ;; esac
   fi
   case " $* " in
     *' -D '*) return 1 ;;
@@ -52,7 +57,7 @@ iptables(){
   esac
   return 0
 }
-ip6tables(){ printf 'ip6tables %s\n' "$*" >> "$LOG"; return 0; }
+ip6tables(){ printf 'ip6tables %s\n' "$*" >> "$LOG"; [[ " $* " != *' -D '* ]]; }
 ip(){
   printf 'ip %s\n' "$*" >> "$LOG"
   case "$*" in
@@ -65,7 +70,7 @@ ip(){
   esac
   return 0
 }
-ipset(){ echo '1.0.0.0/8'; }
+ipset(){ python3 "$FIREWALL_MODEL" ipset "$@"; }
 nvram(){ [[ "$2" == ipv6_service ]] && echo "${IPV6:-disabled}"; }
 load_tproxy(){ [[ "$FAIL_TPROXY" != 1 ]]; }
 close_in_five(){ exit 90; }
@@ -74,18 +79,24 @@ date(){ [[ "$1" == +%s ]] && echo "${NOW:-1000}" || echo '12:00:00'; }
 '''
 
 
-def run_shell(body, *, db=None, values=None):
+def run_shell(body, *, db=None, values=None, timeout=60):
     with tempfile.TemporaryDirectory() as tmp:
         log = Path(tmp) / "commands"
         assignments = f"LOG={shlex.quote(str(log))}\n"
+        assignments += f"export FIREWALL_STATE={shlex.quote(str(Path(tmp) / 'firewall.json'))}\n"
+        assignments += f"FIREWALL_MODEL={shlex.quote(str(ROOT / 'tests/router_firewall_model.py'))}\n"
+        assignments += f"SS_QUIC_GUARD_FILE={shlex.quote(str(Path(tmp) / 'guard.expected'))}\n"
+        assignments += f"SS_FIREWALL_HOLD_FILE={shlex.quote(str(Path(tmp) / 'hold.expected'))}\n"
         assignments += f"SS_UDP_RULES_FILE={shlex.quote(str(Path(tmp) / 'udp.expected'))}\n"
         assignments += "\n".join(f"{k}={shlex.quote(str(v))}" for k, v in (values or {}).items())
         assignments += "\n" + "\n".join(f"DB[{shlex.quote(k)}]={shlex.quote(str(v))}" for k, v in (db or {}).items())
         body = body.replace("/koolshare/scripts/ss_udp_", str(ROOT / "shadowsocks/scripts/ss_udp_"))
         body = body.replace("/koolshare/scripts/ss_socket.sh", str(ROOT / "shadowsocks/scripts/ss_socket.sh"))
         xray_helper = f". {shlex.quote(str(ROOT / 'shadowsocks/scripts/ss_xray_config.sh'))}\n"
+        xray_helper += f". {shlex.quote(str(ROOT / 'shadowsocks/scripts/ss_compat.sh'))}\n"
+        xray_helper += f". {shlex.quote(str(ROOT / 'shadowsocks/scripts/ss_quic_guard.sh'))}\n"
         script = xray_helper + FUNCTIONS + "\n" + MOCKS + "\n" + assignments + "\n" + body
-        result = subprocess.run(["bash"], input=script, text=True, capture_output=True, timeout=10)
+        result = subprocess.run(["bash"], input=script, text=True, capture_output=True, timeout=timeout)
         if result.returncode:
             raise AssertionError(f"shell exit {result.returncode}: {result.stderr}\n{result.stdout}")
         return result.stdout, log.read_text() if log.exists() else ""
@@ -211,13 +222,24 @@ class RoutingTests(unittest.TestCase):
         self.assertNotIn("ip route del", log)
 
     def test_aggregate_generation_removed(self):
-        xray_helper = (ROOT / "shadowsocks/scripts/ss_xray_config.sh").read_text(encoding="utf-8")
-        self.assertNotRegex(SOURCE, r'["\']?observatory["\']?\s*:')
-        self.assertNotRegex(SOURCE, r'["\']?balancers["\']?\s*:')
-        self.assertNotRegex(xray_helper, r'["\']?observatory["\']?\s*:')
-        self.assertNotRegex(xray_helper, r'["\']?balancers["\']?\s*:')
-        self.assertIn("ss_xray_write_custom", SOURCE)
-        self.assertIn(". + {outbounds: $outbounds}", xray_helper)
+        outbounds = [{"tag": "proxy", "protocol": "freedom"}]
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = Path(tmp) / "raw.json"
+            generated = Path(tmp) / "generated.json"
+            raw.write_text(json.dumps({
+                "outbounds": outbounds,
+                "routing": {"balancers": [{"tag": "old", "selector": ["proxy"]}]},
+                "observatory": {"subjectSelector": ["proxy"]},
+            }))
+            run_shell(
+                f"ss_xray_write_custom {shlex.quote(str(raw))} "
+                f"{shlex.quote(str(generated))} 23458 0 '' '' || exit 1\n"
+            )
+            config = json.loads(generated.read_text())
+        self.assertEqual(config["outbounds"], outbounds)
+        self.assertNotIn("routing", config)
+        self.assertNotIn("observatory", config)
+        self.assertEqual([i["tag"] for i in config["inbounds"]], ["in-socks"])
 
     def test_hysteria_preamble_forces_saved_udp_off(self):
         preamble = SOURCE[:SOURCE.index("# SSH 跳过匹配目的 TCP 端口")]

@@ -73,7 +73,8 @@ def cleanup(action, nat, mangle, *, hidden_verbose_dns=False):
         setup += f"HIDE_VERBOSE_DNS={int(hidden_verbose_dns)}\nss_basic_dns_hijack=0\n"
         setup += "nat_rules=(" + " ".join(map(shlex.quote, nat)) + ")\n"
         setup += "mangle_rules=(" + " ".join(map(shlex.quote, mangle)) + ")\n"
-        script = FUNCTIONS + "\n" + MOCKS + "\n" + setup + action + "\n"
+        helper = f". {shlex.quote(str(ROOT / 'shadowsocks/scripts/ss_quic_guard.sh'))}\n"
+        script = helper + FUNCTIONS + "\n" + MOCKS + "\n" + setup + action + "\n"
         script += 'printf "NAT=%s\\nMANGLE=%s\\n" "${nat_rules[*]}" "${mangle_rules[*]}"\n'
         result = subprocess.run(["bash"], input=script, text=True, capture_output=True, timeout=10)
         if result.returncode:

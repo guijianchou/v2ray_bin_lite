@@ -39,8 +39,11 @@ case "$1:$2" in
 get:ss_runtime_exit_generation) cat "$DATA/generation";;
 get:ss_runtime_exit_report) tail -n 1 "$DATA/reports" 2>/dev/null || :;;
 get:ss_runtime_exit_meta) tail -n 1 "$DATA/metas" 2>/dev/null || :;;
+get:ss_runtime_exit_snapshot) cat "$DATA/snapshot" 2>/dev/null || :;;
 set:ss_runtime_exit_report=*) echo "${2#*=}" >> "$DATA/reports";;
 set:ss_runtime_exit_meta=*) echo "${2#*=}" >> "$DATA/metas";;
+set:ss_runtime_exit_snapshot=*) printf '%s' "${2#*=}" > "$DATA/snapshot";;
+remove:ss_runtime_exit_snapshot) rm -f "$DATA/snapshot";;
 *) exit 1;;
 esac
 """,
@@ -220,8 +223,11 @@ case "$1:$2" in
 get:ss_runtime_exit_generation) cat "$DATA/generation";;
 get:ss_runtime_exit_report) tail -n 1 "$DATA/reports" 2>/dev/null || :;;
 get:ss_runtime_exit_meta) tail -n 1 "$DATA/metas" 2>/dev/null || :;;
+get:ss_runtime_exit_snapshot) cat "$DATA/snapshot" 2>/dev/null || :;;
 set:ss_runtime_exit_report=*) echo "${2#*=}" >> "$DATA/reports";;
 set:ss_runtime_exit_meta=*) exit 1;;
+set:ss_runtime_exit_snapshot=*) printf '%s' "${2#*=}" > "$DATA/snapshot";;
+remove:ss_runtime_exit_snapshot) rm -f "$DATA/snapshot";;
 *) exit 1;;
 esac
 """)
