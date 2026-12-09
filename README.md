@@ -1,6 +1,6 @@
-# Shadowsocks for koolshare Merlin 380 ARM（v2ray_bin_lite 稳定版分支）
+# Shadowsocks for koolshare Merlin 380 ARM
 
-面向 **网件 R7000 / koolshare 梅林 380 / ARMv7 / Linux 2.6.36.4** 的代理插件，重点维护 Xray、UDP 分流、DNS 和旧固件兼容性。本仓库是 v2ray_bin_lite 的**稳定版分支**：插件本体沿用 koolshare 软件中心的 `shadowsocks` 包名，上游来源见下方“功能与适配”末尾。
+面向 **网件 R7000 / koolshare 梅林 380 / ARMv7 / Linux 2.6.36.4** 的代理插件，重点维护 Xray、UDP 分流、DNS 和旧固件兼容性。本仓库是 v2ray_bin_lite 的稳定版分支，插件本体沿用 koolshare 软件中心的 `shadowsocks` 包名发布；上游来源见下方“功能与适配”末尾。
 
 [![版本](https://img.shields.io/badge/version-5.4.6-blue)](CHANGELOG.md)
 ![平台](https://img.shields.io/badge/platform-R7000%20%2F%20Merlin%20380%20ARMv7-green)
