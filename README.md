@@ -1,12 +1,23 @@
-# Shadowsocks for koolshare Merlin 380 ARM
+# Shadowsocks for koolshare Merlin 380 ARM（v2ray_bin_lite 稳定版分支）
 
-面向 **网件 R7000 / koolshare 梅林 380 / ARMv7 / Linux 2.6.36.4** 的代理插件，重点维护 Xray、UDP 分流、DNS 和旧固件兼容性。
+面向 **网件 R7000 / koolshare 梅林 380 / ARMv7 / Linux 2.6.36.4** 的代理插件，重点维护 Xray、UDP 分流、DNS 和旧固件兼容性。本仓库是 v2ray_bin_lite 的**稳定版分支**：插件本体沿用 koolshare 软件中心的 `shadowsocks` 包名，上游来源见下方“功能与适配”末尾。
 
-当前版本：**5.4.6** · 当前支持范围：**IPv4**
+[![版本](https://img.shields.io/badge/version-5.4.6-blue)](CHANGELOG.md)
+![平台](https://img.shields.io/badge/platform-R7000%20%2F%20Merlin%20380%20ARMv7-green)
+![内核](https://img.shields.io/badge/kernel-Linux%202.6.36.4-lightgrey)
+![支持范围](https://img.shields.io/badge/network-IPv4-orange)
 
-[5.4.6 变更记录](CHANGELOG.md) · [5.4.6 修复与验收报告](docs/review-5.4.6.md) · [5.4.5 历史审计](docs/review-5.4.5.md) · [二进制来源清单](tools/binary-manifest.json)
+| 项目 | 当前状态 |
+|---|---|
+| 当前版本 | **5.4.6**（[变更记录](CHANGELOG.md) · [修复与验收报告](docs/review-5.4.6.md)） |
+| 主要验证设备 | 网件 R7000（同为 380 平台的其他机型、固件版本不代表已实测） |
+| 支持范围 | IPv4；本版仍无完整 IPv6 透明代理支持 |
+| 包内核心 | Xray 26.6.1、Hysteria2 2.14.0、shadowsocks-libev 3.3.6、Trojan-Go 0.10.10、AnyTLS 0.0.13-merlin.1、ss-curl 8.10.1（共 26 个二进制，[来源与 SHA-256 清单](tools/binary-manifest.json)） |
+| 本版要点 | 修复 QUIC 守卫异常处置、自定义 JSON 出站归一化、DNS/出口单键权威快照与 UDP/DNS 并发锁序等问题；代理核心二进制沿用既有来源，本轮没有升级 Xray。细节见变更记录与验收报告，不在此复述 |
 
-5.4.6 重点修补 QUIC 守卫异常处置、普通 Vision 的黑名单非 443 UDP、自定义 JSON 出站归一化与前置结构校验、DNS/出口单键权威快照、UDP/DNS 并发锁序、HOLD 部分清理恢复、策略路由读取核验与 NAT 清理错误传播；增加 socket drops 增量和采样年龄。代理核心二进制沿用既有来源，本轮没有升级 Xray。
+**目录：** [功能与适配](#功能与适配) · [安装与升级](#安装与升级) · [VLESS + Reality 的 UDP 使用方式](#vless--reality-的-udp-使用方式) · [DNS、SSH 与状态解读](#dnsssh-与状态解读) · [已知边界](#已知边界) · [已退役功能](#已退役功能) · [开发与打包](#开发与打包)
+
+> ⚠️ 升级前先看[已退役功能](#已退役功能)：订阅与链接导入、本地聚合、HAProxy 负载均衡等已退役；整包升级请使用本项目离线包，不要用上游整包直接覆盖。
 
 ## 功能与适配
 
@@ -127,6 +138,9 @@ TPROXY 累计计数不证明每个远端 UDP 请求都有应答；H3 探针成�
 - 新增 drops 观察不调整 sysctl、Go GC 或缓冲参数；先关联同 socket 增量与业务现象。本版仍无完整 IPv6 透明代理支持。
 
 修复触发条件、当前行为和验收边界见 [5.4.6 报告](docs/review-5.4.6.md)。
+
+
+## 已退役功能
 
 本分支已退役订阅与链接导入、本地聚合、HAProxy 负载均衡及旧 UDP 加速组件；保留节点管理、备份恢复、规则和核心更新。不要用旧版说明恢复已退役入口。
 
