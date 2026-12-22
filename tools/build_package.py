@@ -18,6 +18,7 @@ import json
 import re
 import shutil
 import struct
+import sys
 import tarfile
 from pathlib import Path
 
@@ -81,6 +82,40 @@ def latest_directory(component):
     return result, version
 
 
+def source_path(name):
+    """Where a distributed binary must be pulled from in the Source tree."""
+    if name in VERSIONED:
+        folder, version = latest_directory(VERSIONED[name])
+        return folder / name, version
+    if name == "ss-curl":
+        folder, version = latest_directory("curl")
+        return folder / "curl", version
+    if name == "obfs-local":
+        return SOURCE / "380_armv5/simple-obfs/obfs-local", "source-package"
+    return SOURCE / "shadowsocks/bin" / name, "source-package"
+
+
+def missing_source_binaries(names):
+    """Preflight: every Source binary must be pulled before sync/verify/build.
+
+    AnyTLS is pinned by tools/anytls/build-lock.json instead of Source.
+    Returns the sorted names whose Source file is absent or unresolvable,
+    so a partial pull is reported in full instead of one binary at a time.
+    """
+    missing = []
+    for name in sorted(names):
+        if name == "anytls":
+            continue
+        try:
+            path, _version = source_path(name)
+        except (OSError, ValueError):
+            missing.append(name)
+            continue
+        if not path.is_file() or path.is_symlink():
+            missing.append(name)
+    return missing
+
+
 def source_binary(name):
     # AnyTLS upstream's sample client skips TLS verification. This pinned,
     # reproducible overlay is intentionally not overwritten by Source sync.
@@ -93,17 +128,7 @@ def source_binary(name):
         if not path.is_file() or digest(path) != lock["binary_sha256"]:
             raise ValueError("Verified-TLS AnyTLS missing or stale; run tools/build_anytls.py")
         return path, lock["version"], None
-    version = "source-package"
-    if name in VERSIONED:
-        folder, version = latest_directory(VERSIONED[name])
-        path = folder / name
-    elif name == "ss-curl":
-        folder, version = latest_directory("curl")
-        path = folder / "curl"
-    elif name == "obfs-local":
-        path = SOURCE / "380_armv5/simple-obfs/obfs-local"
-    else:
-        path = SOURCE / "shadowsocks/bin" / name
+    path, version = source_path(name)
     if not path.is_file() or path.is_symlink():
         raise ValueError(f"Missing regular source binary: {path}")
     check = path.parent / "md5sum.txt"
@@ -131,6 +156,12 @@ def distributed_binaries():
 def binaries(sync=False):
     rows = []
     names = distributed_binaries()
+    missing = missing_source_binaries(names)
+    if missing:
+        raise ValueError(
+            "Source binaries not pulled yet (%d missing: %s); pull only each "
+            "binary's folder from the upstream tree into %s first"
+            % (len(missing), ", ".join(missing), SOURCE))
     for existing in (PACKAGE / "bin").iterdir():
         if existing.name not in names:
             raise ValueError(f"Packaged binary is not in binaries.list: {existing}")
@@ -236,13 +267,22 @@ def main():
     args = parser.parse_args()
     if args.action == "build" and args.output is None:
         parser.error("build requires --output")
-    manifest = binaries(sync=args.action in ("sync", "build"))
-    if args.action in ("sync", "build"):
-        write_json(MANIFEST, manifest)
-    print(f"Verified {len(manifest['binaries'])} binaries against Source and pinned AnyTLS provenance")
-    if args.action == "build":
-        build(args.output.resolve(), manifest)
+    try:
+        manifest = binaries(sync=args.action in ("sync", "build"))
+        if args.action in ("sync", "build"):
+            write_json(MANIFEST, manifest)
+        print(f"Verified {len(manifest['binaries'])} binaries against Source and pinned AnyTLS provenance")
+        if args.action == "build":
+            build(args.output.resolve(), manifest)
+    except ValueError as error:
+        print(f"error: {error}", file=sys.stderr)
+        if not SOURCE.is_dir():
+            print("hint: prepare the local upstream tree at Source/v2ray_bin-main "
+                  "(from https://github.com/cary-sas/v2ray_bin) before running "
+                  "sync/verify/build", file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

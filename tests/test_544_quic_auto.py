@@ -655,19 +655,24 @@ sys.exit(1)
 
                 # 6b) R2: baseline save failure rolls back iptables gate so next run is NOT deadlocked.
                 # Force pass 2 to open, but place rules_file in a read-only directory so mv fails.
-                ro_dir = base / "ro_rules"
-                ro_dir.mkdir()
-                ro_rules = ro_dir / "ss_udp_rules.expected"
-                ro_rules.write_text(saved_baseline)
-                ro_dir.chmod(0o555)
-                try:
-                    db, mangle = run_probe(extra_env={"SS_UDP_RULES_FILE": str(ro_rules)})
-                    self.assertEqual(db["ss_runtime_quic_policy"], "prefer_tcp")
-                    self.assertEqual(db["ss_runtime_quic_state"], "probe_error")
-                    self.assertIn("baseline_save_fail", db["ss_runtime_quic_meta"])
-                    self.assertIn("-A SHADOWSOCKS -p udp --dport 443 -j RETURN", mangle)
-                finally:
-                    ro_dir.chmod(0o755)
+                # Root ignores directory write permission, so this sub-case cannot
+                # force a save failure when the suite runs as root; the state left
+                # by step 6 (prefer_tcp/probe_error, clean mangle) is what 6c/6d
+                # already expect, so skipping the probe keeps the flow intact.
+                if os.geteuid() != 0:
+                    ro_dir = base / "ro_rules"
+                    ro_dir.mkdir()
+                    ro_rules = ro_dir / "ss_udp_rules.expected"
+                    ro_rules.write_text(saved_baseline)
+                    ro_dir.chmod(0o555)
+                    try:
+                        db, mangle = run_probe(extra_env={"SS_UDP_RULES_FILE": str(ro_rules)})
+                        self.assertEqual(db["ss_runtime_quic_policy"], "prefer_tcp")
+                        self.assertEqual(db["ss_runtime_quic_state"], "probe_error")
+                        self.assertIn("baseline_save_fail", db["ss_runtime_quic_meta"])
+                        self.assertIn("-A SHADOWSOCKS -p udp --dport 443 -j RETURN", mangle)
+                    finally:
+                        ro_dir.chmod(0o755)
 
                 # 6c) R2: missing baseline is rejected (never blindly treated as clean).
                 db, mangle = run_probe(extra_env={"SS_UDP_RULES_FILE": str(base / "nonexistent.expected")})
