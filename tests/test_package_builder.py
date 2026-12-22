@@ -112,6 +112,23 @@ class PackageContractTests(unittest.TestCase):
             builder.binaries(sync=True)
         self.assertEqual(destination.read_bytes(), self.binary)
 
+    def test_missing_source_binaries_are_reported_before_packaging(self):
+        # Preflight must list every unpulled Source binary at once, before
+        # any sync/copy happens, instead of failing on the first one.
+        (builder.PACKAGE / "ss/binaries.list").write_text("hysteria\nbase64_encode\n")
+        (builder.PACKAGE / "bin/base64_encode").write_bytes(self.binary)
+        self.source.unlink()
+        with self.assertRaisesRegex(
+                ValueError, r"Source binaries not pulled yet \(2 missing: base64_encode, hysteria\)"):
+            builder.binaries(sync=True)
+        self.assertEqual((builder.PACKAGE / "bin/hysteria").read_bytes(), self.binary)
+        self.assertEqual((builder.PACKAGE / "bin/base64_encode").read_bytes(), self.binary)
+        # Pulling the missing folders makes the same call pass.
+        self.source.write_bytes(self.binary)
+        (builder.SOURCE / "shadowsocks/bin/base64_encode").write_bytes(self.binary)
+        rows = builder.binaries(sync=True)["binaries"]
+        self.assertEqual([row["name"] for row in rows], ["base64_encode", "hysteria"])
+
     def test_source_legacy_and_new_binaries_are_not_redistributed(self):
         for name in ("haproxy", "udp2raw", "speederv1", "speederv2", "client_linux_arm5", "koolgame", "pdu", "new-tool"):
             (builder.SOURCE / "shadowsocks/bin" / name).write_bytes(self.binary)

@@ -175,6 +175,11 @@ class UDPPolicyNamespaceTests(unittest.TestCase):
         available = subprocess.run(["unshare", "-Urn", "true"], capture_output=True)
         if available.returncode:
             self.skipTest("unprivileged user/network namespaces unavailable")
+        dummy = subprocess.run(
+            ["unshare", "-Urn", "bash", "-c", "ip link add dummyprobe0 type dummy"],
+            capture_output=True)
+        if dummy.returncode:
+            self.skipTest("kernel dummy device type unavailable")
         setup = """
 ip link set lo up
 sysctl -w net.ipv4.ip_forward=1 >/dev/null

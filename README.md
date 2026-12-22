@@ -180,12 +180,41 @@ python3 -m unittest discover -s tests -v
 node tests/test_ui.cjs
 node tests/test_ui_save.cjs
 node tests/test_ui_socks5.cjs
-python3 tools/build_package.py verify
 ```
 
-打包前准备好与 [来源清单](tools/binary-manifest.json) 对应的本地 Source 输入及固定 AnyTLS 构建产物，再执行：
+回归请串行运行：用例大量反复生成规则，慢机器上并行跑多个模块会因子进程超时误报。`verify`/`sync`/`build` 都依赖本地 Source 输入（见下），干净克隆里没有 `Source/` 时 `verify` 会直接报错，这不是包内二进制损坏。
+
+打包前先准备与 [来源清单](tools/binary-manifest.json) 对应的本地 Source 输入。拉取上游 [cary-sas/v2ray_bin](https://github.com/cary-sas/v2ray_bin) 时只拉清单中每个 binary 所在的文件夹，不必全量克隆：`380_armv5/` 下对应组件的版本目录（含 `latest.txt` 与 `md5sum.txt`），以及 `shadowsocks/bin/` 中清单列出的 16 个文件（base64_encode、cdns、chinadns、chinadns-ng、chinadns1、dns2socks、dnsmasq、haveged、httping、https_dns_proxy、jq、koolbox、resolveip、rss-local、rss-redir、smartdns）。版本以清单 `source` 字段为准，下例为 5.4.6 对应版本：
 
 ```sh
+git clone --depth 1 --filter=blob:none --sparse \
+  https://github.com/cary-sas/v2ray_bin.git Source/v2ray_bin-main
+cd Source/v2ray_bin-main
+git sparse-checkout set --no-cone \
+  '/380_armv5/curl/v8.10.1/*' \
+  '/380_armv5/hysteria/latest.txt' '/380_armv5/hysteria/v2.14.0/*' \
+  '/380_armv5/naive/latest.txt' '/380_armv5/naive/v127.0.6533.64-1/*' \
+  '/380_armv5/shadowsocks-libev/v3.3.6/ss-local' \
+  '/380_armv5/shadowsocks-libev/v3.3.6/ss-redir' \
+  '/380_armv5/shadowsocks-libev/v3.3.6/ss-tunnel' \
+  '/380_armv5/simple-obfs/obfs-local' \
+  '/380_armv5/trojan-go/v0.10.10/*' \
+  '/380_armv5/xray/latest.txt' '/380_armv5/xray/v26.6.1/*' \
+  '/shadowsocks/bin/base64_encode' '/shadowsocks/bin/cdns' \
+  '/shadowsocks/bin/chinadns' '/shadowsocks/bin/chinadns-ng' \
+  '/shadowsocks/bin/chinadns1' '/shadowsocks/bin/dns2socks' \
+  '/shadowsocks/bin/dnsmasq' '/shadowsocks/bin/haveged' \
+  '/shadowsocks/bin/httping' '/shadowsocks/bin/https_dns_proxy' \
+  '/shadowsocks/bin/jq' '/shadowsocks/bin/koolbox' \
+  '/shadowsocks/bin/resolveip' '/shadowsocks/bin/rss-local' \
+  '/shadowsocks/bin/rss-redir' '/shadowsocks/bin/smartdns'
+cd ../..
+```
+
+上游更新后 `verify` 会报对应二进制 stale，确认升级后再跑 `sync`。打包前先跑 `verify`：工具会先检查 Source 的 binary 是否拉齐，缺失时一次列全并中止，不会打到一半才失败。再准备好固定 AnyTLS 构建产物后打包：
+
+```sh
+python3 tools/build_package.py verify
 python3 tools/build_package.py build --output dist/shadowsocks-5.4.6.tar.gz
 ```
 
