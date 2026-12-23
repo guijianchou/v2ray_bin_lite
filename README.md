@@ -223,3 +223,9 @@ python3 tools/build_package.py build --output dist/shadowsocks-5.4.6.tar.gz
 各版的回归覆盖、通过/跳过计数与证据边界记录在对应的修复与验收报告中（当前版见 [5.4.6 报告](docs/review-5.4.6.md)），README 不再复制会随版本过期的数字。WSL 未安装 Node 时，可通过 `NODE_BIN` 指定可执行文件供状态 UI 消费测试使用；本地/QEMU 检查不替代路由器实机验证。
 
 路由器上另有 `shadowsocks/scripts/ss_pack.sh`，可把当前安装重打包为 `shadowsocks.tar.gz`，供自救或迁移时使用。
+
+## 8. 许可证
+
+本仓库自有代码（插件脚本的本仓库改动、`tests/`、`tools/`、`docs/` 及文档）以 GPLNC-1.0（PerryLink edition, revised 2026-12-21；`LicenseRef-PerryLink-GPLNC-1.0`）发布，见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。GPLNC-1.0 是 GPLv3 衍生的 source-available 协议，NC 指 No Claude（非 NonCommercial）：不向 Anthropic, PBC 及协议定义的 Excluded Party 授予任何权利，被许可人也不得使用 Claude / Anthropic 工具处理本作品；非排除方的商业使用不受此限制。它不是 OSI/FSF 批准的开源协议。
+
+上游脚本（fancyss / v2ray_bin，未附 LICENSE）与打包的 26 个第三方 binary 不在 GPLNC-1.0 覆盖范围内，各按其原协议分发，逐项声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
