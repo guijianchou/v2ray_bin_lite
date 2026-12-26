@@ -441,8 +441,18 @@ unset_lock(){
 	ss_lifecycle_unlock
 }
 
+ss_firewall_hold_is_active(){
+	[ -s "${SS_FIREWALL_HOLD_FILE:-/tmp/ss_firewall_hold.active}" ]
+}
+
+ss_firewall_hold_promote_if_active(){
+	ss_firewall_hold_is_active || return 0
+	ss_guard_promote_hook SS_HOLD all
+}
+
 close_in_five(){
 	if [ "${SS_PRESERVE_FIREWALL_ON_ERROR:-0}" = 1 ]; then
+		ss_firewall_hold_promote_if_active >/dev/null 2>&1 || :
 		echo_date "防火墙保护无法完成切换；保留当前核心、接管规则及过渡保护，请修复冲突后重新应用或显式关闭插件。"
 		dbus set ss_runtime_udp_probe=fail >/dev/null 2>&1
 		dbus set ss_runtime_udp_probe_text="防火墙保护切换失败，保留已有接管；请重新应用配置" >/dev/null 2>&1
@@ -466,6 +476,9 @@ close_in_five(){
 		dbus set ss_basic_enable="0"
 		dbus remove ss_config_apply >/dev/null 2>&1
 	fi
+	# Failed apply must release HOLD after flush_nat. Rebuild keeps HOLD only
+	# while SS_APPLY_IN_PROGRESS=1 and the plugin is not being disabled.
+	SS_APPLY_IN_PROGRESS=0
 	if disable_ss >/dev/null; then
 		echo_date "插件已关闭！！"
 	else
@@ -3466,16 +3479,34 @@ apply_nat_rules(){
 		SS_UDP_DEGRADE="rules"
 	fi
 	apply_forward_guard
+	ss_firewall_hold_promote_if_active || {
+		SS_PRESERVE_FIREWALL_ON_ERROR=1
+		echo_date "无法将过渡保护提升到 FORWARD 首位；保留当前核心、接管规则及过渡保护。"
+		return 1
+	}
 	if ! apply_quic_guard; then
+		was_quic_auto="${SS_QUIC_AUTO_ACTIVE:-0}"
 		SS_QUIC_AUTO_ACTIVE=0
 		SS_QUIC_AUTO_REASON="guard_failed"
-		if ! ss_quic_keep_tproxy; then
-			SS_PRESERVE_FIREWALL_ON_ERROR=1
-			echo_date "QUIC守卫失败且无法验证UDP接管；保留现有防火墙和核心，停止后续切换。"
-			return 1
+		if [ "$mangle" != "1" ]; then
+			echo_date "QUIC守卫失败，但UDP已降级；TCP规则继续使用。"
+		elif [ "$was_quic_auto" = "1" ]; then
+			if ! ss_quic_keep_tproxy; then
+				SS_PRESERVE_FIREWALL_ON_ERROR=1
+				echo_date "QUIC守卫失败且无法验证UDP接管；保留现有防火墙和核心，停止后续切换。"
+				ss_firewall_hold_promote_if_active >/dev/null 2>&1 || :
+				return 1
+			fi
+			echo_date "QUIC守卫不可用：已停用自动回退，保留UDP/443 TPROXY与Game/黑名单接管，避免放回系统转发。"
+		else
+			echo_date "QUIC守卫不可用：普通 Vision 保持 UDP/443 跳过与 FORWARD 拒绝，不把 UDP/443 送入会拒绝该流量的核心。"
 		fi
-		echo_date "QUIC守卫不可用：已停用自动回退，保留UDP/443 TPROXY与Game/黑名单接管，避免放回系统转发。"
 	fi
+	ss_firewall_hold_promote_if_active || {
+		SS_PRESERVE_FIREWALL_ON_ERROR=1
+		echo_date "无法将过渡保护提升到 FORWARD 首位；保留当前核心、接管规则及过渡保护。"
+		return 1
+	}
 	apply_ipv6_leak_guard
 	# QOS开启的情况下
 	QOSO=`iptables -t mangle -S | grep -o QOSO | wc -l`
@@ -4033,6 +4064,13 @@ apply_ss(){
 		echo_date "！！！为避免流量送入失效配置或不存在的进程，已跳过全部启动与规则下发。"
 		echo_date "！！！请到【节点设置】改选SS/V2Ray/Xray/Trojan/Hysteria2/AnyTLS等其它类型节点后重新应用。"
 		flush_nat || { SS_PRESERVE_FIREWALL_ON_ERROR=1; close_in_five; }
+		if ss_firewall_hold_is_active && ! ss_firewall_hold_end; then
+			echo_date "过渡防火墙保护未能完整清理；请修复冲突后再次关闭或重新应用。"
+			SS_START_ABORTED=1
+			SS_XRAY_BIN_MD5_CACHE=0
+			return 1
+		fi
+		SS_APPLY_IN_PROGRESS=0
 		umount_dnsmasq_now
 		restart_dnsmasq
 		kill_cron_job

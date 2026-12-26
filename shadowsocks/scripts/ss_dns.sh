@@ -260,12 +260,13 @@ ss_dns_publish_runtime_state(){
 		[ "$locked" = "1" ] && { flock -u 8 2>/dev/null || :; exec 8>&-; }
 		return 4
 	fi
-	dbus set ss_runtime_dns_query_source="$source" >/dev/null 2>&1 || rc=4
-	dbus set ss_runtime_dns_query_reason="$clean_reason" >/dev/null 2>&1 || rc=4
-	[ -z "$now_time" ] || dbus set ss_runtime_dns_query_time="$now_time" >/dev/null 2>&1 || rc=4
-	dbus set ss_runtime_dns_query_state="$state" >/dev/null 2>&1 || rc=4
+	# Snapshot is the authority. Legacy mirrors are compatibility-only.
+	dbus set ss_runtime_dns_query_source="$source" >/dev/null 2>&1 || :
+	dbus set ss_runtime_dns_query_reason="$clean_reason" >/dev/null 2>&1 || :
+	[ -z "$now_time" ] || dbus set ss_runtime_dns_query_time="$now_time" >/dev/null 2>&1 || :
+	dbus set ss_runtime_dns_query_state="$state" >/dev/null 2>&1 || :
 	[ "$locked" = "1" ] && { flock -u 8 2>/dev/null || :; exec 8>&-; }
-	return "$rc"
+	return 0
 }
 
 ss_dns_discard_runtime(){

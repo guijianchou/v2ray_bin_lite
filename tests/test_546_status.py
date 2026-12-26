@@ -99,6 +99,10 @@ printf 'SKIPPED=%s:%s\n' "$?" "$SS_DNS_VERIFY_REASON"
 FAIL_KEY=ss_runtime_dns_query_reason
 ss_dns_recheck_runtime 0
 printf 'PUBLISH=%s:%s\n' "$?" "$SS_DNS_VERIFY_REASON"
+printf 'SNAP=%s\n' "$(cat "$DBDIR/ss_runtime_dns_snapshot")"
+FAIL_KEY=ss_runtime_dns_snapshot
+ss_dns_recheck_runtime 0
+printf 'SNAPFAIL=%s:%s\n' "$?" "$SS_DNS_VERIFY_REASON"
 flock(){ return 1; }
 FAIL_KEY=
 ss_dns_recheck_runtime 0
@@ -108,7 +112,9 @@ printf 'LOCK=%s:%s\n' "$?" "$SS_DNS_VERIFY_REASON"
         self.assertIn("FAILED=1:github.com:no_ipv4,www.wikipedia.org:no_ipv4", out.stdout)
         self.assertIn("SUCCESS=0:github.com:ipv4_ok", out.stdout)
         self.assertIn("SKIPPED=3:rate_limited", out.stdout)
-        self.assertIn("PUBLISH=4:publish_failed", out.stdout)
+        self.assertIn("PUBLISH=0:github.com:ipv4_ok", out.stdout)
+        self.assertIn("SNAP=v=1 state=ready", out.stdout)
+        self.assertIn("SNAPFAIL=4:publish_failed", out.stdout)
         self.assertIn("LOCK=4:publish_failed", out.stdout)
 
     def test_real_query_deadline_and_answer_outcomes_have_distinct_reasons(self):

@@ -70,7 +70,11 @@ apply_nat_rules || exit 1
 printf 'RESULT=%s:%s:%s\\n' "$SS_QUIC_AUTO_ACTIVE" "$mangle" "$SS_QUIC_AUTO_REASON"
 """, auto=auto, tier=tier)
                 self.assertIn("RESULT=0:1:guard_failed", out)
-                self.assertEqual(rules.verdict("mangle", "PREROUTING"), "TPROXY")
+                if auto == "1":
+                    self.assertEqual(rules.verdict("mangle", "PREROUTING"), "TPROXY")
+                else:
+                    # Static plain Vision keeps the UDP/443 skip and FORWARD reject.
+                    self.assertEqual(rules.verdict("mangle", "PREROUTING"), "RETURN")
                 self.assertEqual(rules.verdict("mangle", "PREROUTING", port=27015, sets={"black_list"}), "TPROXY")
                 self.assertEqual(rules.verdict("mangle", "PREROUTING", sets={"white_list"}), "RETURN")
                 if tier == "3":
@@ -167,6 +171,8 @@ flush_nat keep_chnroute || exit 5
         self.assertEqual(rules.verdict("filter", "FORWARD", sets={"ss_hold_white_list"}), "RETURN")
 
     def test_failed_apply_stop_preserves_hold_then_explicit_stop_releases(self):
+        # Rebuild still keeps HOLD while apply is in progress. Disable after a
+        # failed apply must clear SS_APPLY_IN_PROGRESS so hold_end runs.
         out, rules, _ = self.run_case(STOP_STUBS + """
 apply_nat_rules || exit 1
 ss_firewall_hold_begin || exit 2
@@ -182,6 +188,107 @@ printf 'STOP_RELEASED\\n'
         self.assertIn("STOP_RELEASED", out)
         self.assertFalse(any(name.startswith("SS_HOLD") or name.startswith("SS_QR") for name in rules.tables["filter"]))
         self.assertFalse(any(name.startswith("ss_hold_") for name in snapshot(out)["sets"]))
+
+    def test_close_in_five_releases_hold_after_failed_apply(self):
+        self.assertIn("SS_APPLY_IN_PROGRESS=0", SOURCE[SOURCE.index("close_in_five(){"):SOURCE.index("close_in_five(){") + 900])
+        out, rules, _ = self.run_case(STOP_STUBS + """
+apply_nat_rules || exit 1
+ss_firewall_hold_begin || exit 2
+SS_APPLY_IN_PROGRESS=0
+dbus set ss_basic_enable=0
+disable_ss || exit 3
+[ ! -e "$SS_FIREWALL_HOLD_FILE" ] || exit 4
+iptables -t filter -S FORWARD | grep -q -- '-j SS_HOLD' && exit 5
+printf 'CLOSE_RELEASED\\n'
+""")
+        self.assertIn("CLOSE_RELEASED", out)
+        self.assertFalse(any(name.startswith("SS_HOLD") for name in rules.tables["filter"]))
+        self.assertFalse(any(name.startswith("ss_hold_") for name in snapshot(out)["sets"]))
+
+    def test_retired_abort_releases_hold_without_leaving_reject(self):
+        out, rules, _ = self.run_case(STOP_STUBS + """
+apply_nat_rules || exit 1
+is_retired_node_selected(){ return 0; }
+ss_precheck_candidate_config(){ :; }
+ss_pre_stop(){ :; }
+ss_udp_state_mark_rebuilding(){ :; }
+pidof(){ echo 42; }
+ss_basic_type=2
+ss_basic_enable=1
+dbus set ss_basic_enable=1
+SS_DNS_CONFIG_REMOVED=0
+( apply_ss ); echo APPLY_RC=$?
+[ "$(dbus get ss_basic_enable)" = 1 ] || exit 3
+[ ! -e "$SS_FIREWALL_HOLD_FILE" ] || exit 4
+iptables -t filter -S FORWARD | grep -q -- '-j SS_HOLD' && exit 5
+printf 'RETIRED_RELEASED\\n'
+""")
+        self.assertIn("RETIRED_RELEASED", out)
+        self.assertFalse(any(name.startswith("SS_HOLD") for name in rules.tables["filter"]))
+
+    def test_hold_begin_failure_discards_partial_ipsets(self):
+        out, _, _ = self.run_case("""
+apply_nat_rules || exit 1
+FAIL_RULE='-t filter -N SS_HOLD'
+ss_firewall_hold_begin && exit 2
+FAIL_RULE=''
+for set_name in white_list black_list gfwlist chnroute; do
+  ipset list "ss_hold_$set_name" >/dev/null 2>&1 && exit 3
+done
+iptables -t filter -S | grep -q SS_HOLD && exit 4
+ipset(){
+  case " $* " in *" list gfwlist "*|*" list gfwlist") return 1 ;; esac
+  python3 "$FIREWALL_MODEL" ipset "$@"
+}
+ss_firewall_hold_begin && exit 5
+for set_name in white_list black_list gfwlist chnroute; do
+  ipset list "ss_hold_$set_name" >/dev/null 2>&1 && exit 6
+done
+printf 'HOLD_DISCARDED\\n'
+""")
+        self.assertIn("HOLD_DISCARDED", out)
+
+    def test_hold_stays_first_after_forward_guard_rebuild(self):
+        out, _, _ = self.run_case("""
+apply_nat_rules || exit 1
+ss_firewall_hold_begin || exit 2
+flush_nat keep_chnroute || exit 6
+apply_nat_rules || exit 3
+ss_guard_hook_first SS_HOLD all || exit 4
+ss_firewall_hold_end || exit 5
+printf 'HOLD_FIRST\\n'
+""")
+        self.assertIn("HOLD_FIRST", out)
+
+    def test_guard_check_accepts_normalized_chain_order(self):
+        out, _, _ = self.run_case("""
+apply_nat_rules || exit 1
+ss_quic_guard_capture || exit 2
+awk '
+  $1=="-N" {names[++n]=$2; decl[n]=$0; next}
+  $1=="-A" {rules[$2]=rules[$2] $0 "\\n"; next}
+  END { for(i=n;i>=1;i--){ print decl[i]; printf "%s", rules[names[i]] } }
+' "$SS_QUIC_GUARD_FILE" > "$SS_QUIC_GUARD_FILE.rev"
+mv "$SS_QUIC_GUARD_FILE.rev" "$SS_QUIC_GUARD_FILE"
+ss_quic_guard_check || exit 3
+ss_quic_guard_ensure || exit 4
+[ "$(iptables -t filter -S FORWARD | grep -c -- '-j SS_QR_')" = 0 ] || exit 5
+printf 'ORDER_OK\\n'
+""")
+        self.assertIn("ORDER_OK", out)
+
+    def test_udp_degraded_guard_failure_does_not_abort_tcp(self):
+        out, rules, _ = self.run_case("""
+load_tproxy(){ return 1; }
+FAIL_RULE='-I FORWARD 1 -i br+ -p udp --dport 443 -j SHADOWSOCKS_QUIC_GUARD'
+apply_nat_rules || exit 1
+[ "$mangle" != 1 ] || exit 2
+[ "${SS_PRESERVE_FIREWALL_ON_ERROR:-0}" = 0 ] || exit 3
+iptables -t nat -S PREROUTING | grep -q -- '-j SHADOWSOCKS' || exit 4
+printf 'TCP_KEPT\\n'
+""")
+        self.assertIn("TCP_KEPT", out)
+        self.assertEqual(rules.verdict("nat", "PREROUTING", proto="tcp"), "REDIRECT")
 
     def test_repair_cleanup_failure_cannot_accumulate_new_chains(self):
         out, _, _ = self.run_case("""
