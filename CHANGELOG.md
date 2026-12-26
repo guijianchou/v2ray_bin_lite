@@ -1,5 +1,25 @@
 # 变更记录
 
+## 5.4.7 — 2026-12-26
+
+本文件仅保留当前版本的合并记录。先列出 5.4.7 本轮修补，再保留 5.4.6 的历史记录，避免把已有功能误算作本轮新增。本轮加固 Merlin 380 / R7000 上失败 apply、HOLD、QUIC guard、DNS 快照与 apply 日志捕获路径；没有升级 Xray 或其他分发二进制。
+
+### 5.4.7 本轮修补
+
+- **失败 apply 与退役节点中止后释放 HOLD。** `close_in_five` 与退役节点中止在 `flush_nat` 之后释放 `SS_HOLD*` 链和 `ss_hold_*` ipset；`SS_PRESERVE_FIREWALL_ON_ERROR=1` 仍保留 HOLD，并把 `SS_HOLD` 提升为 `FORWARD` 第 1 条挂钩。
+- **部分 `ss_firewall_hold_begin` 失败会丢弃半成品。** 复制中途失败时删除已复制的 `ss_hold_*` ipset 与 HOLD 状态文件，避免残留集合继续参与后续匹配。
+- **FORWARD 重建保持 `SS_HOLD` 首位。** `ss_quic_keep_tproxy` 仅在 `SS_QUIC_AUTO_ACTIVE=1` 时生效；静态普通 Vision 保持 UDP/443 `RETURN`；`mangle != 1` 时 UDP 降级，不中止 TCP。
+- **`ss_quic_guard_check` 先规范化链序再比较。** 重建后回写期望 dump，并清理残留的 `SS_QR_*` 挂钩。
+- **`ss_dns_publish_runtime_state` 以 `ss_runtime_dns_snapshot` 为权威。** 快照提交成功即 `return 0`；旧镜像字段改为尽力写入。
+- **`ss_config.sh` 改为经文件流式输出 restart 日志。** 不再把 restart 直接接到管道，避免后台子孙进程拖住 apply 完成；并补充 BusyBox 安全的回归测试。
+- 版本与离线包名称同步至 5.4.7。本轮没有升级 Xray 或其他分发二进制。
+
+### 验证与适用边界
+
+- 5.4.7 最终回归覆盖 382 项：**379 通过、3 跳过、0 失败**。跳过的是 AnyTLS 隔离网络转发测试，以及需要 Linux `unshare`/`iproute2` 的真实 RPDB 用例。三组 UI 检查（保存逻辑 81 项）、指定 Shell 脚本 `busybox ash -n`、26 个二进制来源校验通过。
+- 目标仍为 ARMv7 / Linux 2.6.36.4 / BusyBox 1.17；本版支持范围仍为 IPv4。未执行 5.4.7 真机升级、故障注入或重建抓包，本地回归通过不等于所有路由器、协议组合与异常均已验收。
+- 5.4.6 的修复依据、验证层级和实机验收要求仍见 [5.4.6 修复与验收报告](docs/review-5.4.6.md)；[5.4.5 历史审计](docs/review-5.4.5.md)保留修复前的反例。
+
 ## 5.4.6 — 2026-12-04
 
 本文件仅保留当前版本的合并记录。先列出 5.4.6 本轮修补，再列出从此前版本继承的能力，避免把已有功能误算作本轮新增。修复依据、验证层级和实机验收要求见 [5.4.6 修复与验收报告](docs/review-5.4.6.md)；[5.4.5 历史审计](docs/review-5.4.5.md)保留修复前的反例。
