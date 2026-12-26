@@ -911,7 +911,7 @@ ss_dns_verify_runtime rev1 10-1 recheck
             self.assertEqual(recheck_log.read_text().splitlines(), ["CALL=1:github.com:5"])
 
     def test_proc_status_544_sections_and_lifecycle_cleanup(self):
-        self.assertEqual(VERSION_TXT, "5.4.6")
+        self.assertEqual(VERSION_TXT, "5.4.7")
         self.assertIn("ss_basic_quic_auto", INSTALL_SH)
         for key in ("ss_runtime_exit_meta", "ss_runtime_quic_policy", "ss_runtime_quic_state",
                     "ss_runtime_quic_meta", "/tmp/ss_quic_probe.owner", "koolss-quic-probe.lock"):
