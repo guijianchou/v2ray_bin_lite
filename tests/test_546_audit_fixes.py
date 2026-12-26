@@ -359,7 +359,10 @@ show_dns
 """
                 res = subprocess.run(["sh"], input=script, text=True, capture_output=True, timeout=10)
                 self.assertEqual(res.returncode, 0, res.stderr)
-                self.assertIn("未确认（检测或状态发布失败）", res.stdout)
+                if fail_key == "ss_runtime_dns_snapshot":
+                    self.assertIn("未确认（检测或状态发布失败）", res.stdout)
+                else:
+                    self.assertNotIn("未确认（检测或状态发布失败）", res.stdout)
 
                 final_db = {p.name: p.read_text() for p in base.iterdir()
                             if p.is_file() and p.name.startswith("ss_")}
@@ -372,6 +375,7 @@ show_dns
                     self.assertIn("DNS 查询超时或失败", rendered["innerHTML"])
                     self.assertIn("github.com:no_ipv4", rendered["title"])
                     self.assertIn("ss_runtime_dns_query_state = [degraded]", res.stdout)
+                    self.assertIn("state=degraded", final_db.get("ss_runtime_dns_snapshot", ""))
 
                 # Verify udp.sh periodic recovery sees degraded/unknown and WILL trigger recheck.
                 udp_check = f"""

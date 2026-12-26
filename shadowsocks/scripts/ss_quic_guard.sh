@@ -15,6 +15,8 @@ ss_guard_hook_first(){
 	printf '%s\n' "$rules" | awk -v root="$root" -v kind="$kind" '
 		$1=="-A" && $2=="FORWARD" {
 			line=$0; gsub(/ -m udp/, "", line)
+			# During rebuild HOLD stays first; QUIC checks skip that hold hook.
+			if (kind=="quic" && !seen_hold && line=="-A FORWARD -i br+ -j SS_HOLD") { seen_hold=1; next }
 			want="-A FORWARD -i br+ " (kind=="quic" ? "-p udp --dport 443 " : "") "-j " root
 			if(!first++) good=(line==want)
 			if($NF==root) count++
@@ -105,7 +107,53 @@ ss_quic_guard_check(){
 	ss_guard_hook_first SHADOWSOCKS_QUIC_GUARD || return 1
 	expected=$(cat "$file") || return 1
 	current=$(ss_quic_guard_rules) || return 1
-	[ "$current" = "$expected" ]
+	[ "$(printf '%s\n' "$current" | ss_guard_normalize)" = "$(printf '%s\n' "$expected" | ss_guard_normalize)" ]
+}
+
+ss_quic_guard_rewrite_expected(){
+	local file="${SS_QUIC_GUARD_FILE:-/tmp/ss_quic_guard.expected}" rules
+	rules=$(ss_quic_guard_rules) || return 1
+	(umask 077; printf '%s\n' "$rules" > "$file.$$") && mv -f "$file.$$" "$file" && return 0
+	rm -f "$file.$$"
+	return 1
+}
+
+ss_quic_guard_repair_complete(){
+	local root="$1" file="${SS_QUIC_GUARD_FILE:-/tmp/ss_quic_guard.expected}" expected staged current
+	[ -n "$root" ] && [ -s "$file" ] || return 1
+	expected=$(cat "$file") || return 1
+	staged=$(printf '%s\n' "$expected" | sed "s/SHADOWSOCKS_QUIC_GUARD/$root/g; s/SHADOWSOCKS_QGUARD_/${root}_/g")
+	current=$(ss_guard_repair_rules "$root") || return 1
+	[ "$(printf '%s\n' "$current" | ss_guard_normalize)" = "$(printf '%s\n' "$staged" | ss_guard_normalize)" ]
+}
+
+ss_quic_guard_ensure_cleanup(){
+	local file="${SS_QUIC_GUARD_FILE:-/tmp/ss_quic_guard.expected}" all roots root keep=""
+	# Prefer a verified canonical guard. Otherwise keep one complete SS_QR hook.
+	if ss_guard_hook_first SHADOWSOCKS_QUIC_GUARD && ss_quic_guard_rules >/dev/null 2>&1; then
+		if [ -s "$file" ] && [ "$(ss_quic_guard_rules | ss_guard_normalize)" = "$(cat "$file" | ss_guard_normalize)" ]; then
+			ss_guard_remove_hook SHADOWSOCKS_QUIC_GUARD >/dev/null 2>&1 || :
+			ss_guard_promote_hook SHADOWSOCKS_QUIC_GUARD || :
+			ss_guard_clear_namespace SS_QR || return 1
+			return 0
+		fi
+	fi
+	all=$(iptables -t filter -S 2>/dev/null) || return 1
+	roots=$(printf '%s\n' "$all" | awk '$1=="-N" && $2 ~ /^SS_QR_[0-9]+(_[0-9]+)?$/ {print $2}')
+	for root in $roots; do
+		if ss_quic_guard_repair_complete "$root" && ss_guard_hook_first "$root"; then
+			keep="$root"
+			break
+		fi
+	done
+	if [ -n "$keep" ]; then
+		ss_guard_remove_hook SHADOWSOCKS_QUIC_GUARD || :
+		ss_guard_promote_hook "$keep" || return 1
+		ss_guard_prune_repairs "$keep" || return 1
+		return 1
+	fi
+	ss_guard_clear_namespace SS_QR || return 1
+	return 1
 }
 
 ss_quic_guard_clear_chains(){
@@ -186,11 +234,32 @@ ss_quic_guard_ensure(){
 	# Keep this complete alternate guard attached until the canonical guard is verified.
 	ss_guard_promote_hook "$prefix" || return 1
 	ss_guard_prune_repairs "$prefix" || return 1
-	ss_quic_guard_clear_chains || return 1
-	ss_guard_replay "$expected" || return 1
-	iptables -t filter -I FORWARD 1 -i br+ -p udp --dport 443 -j SHADOWSOCKS_QUIC_GUARD >/dev/null 2>&1 || return 1
-	ss_quic_guard_check || return 1
+	ss_quic_guard_clear_chains || { ss_quic_guard_ensure_cleanup; return 1; }
+	ss_guard_replay "$expected" || { ss_quic_guard_ensure_cleanup; return 1; }
+	iptables -t filter -I FORWARD 1 -i br+ -p udp --dport 443 -j SHADOWSOCKS_QUIC_GUARD >/dev/null 2>&1 || { ss_quic_guard_ensure_cleanup; return 1; }
+	if ! ss_quic_guard_check; then
+		ss_quic_guard_ensure_cleanup
+		return 1
+	fi
+	ss_quic_guard_rewrite_expected || :
 	ss_guard_clear_namespace SS_QR || return 1
+	return 0
+}
+
+ss_firewall_hold_discard_partial(){
+	local file="${SS_FIREWALL_HOLD_FILE:-/tmp/ss_firewall_hold.active}"
+	local phase_file="${SS_FIREWALL_HOLD_FILE:-/tmp/ss_firewall_hold.active}.phase"
+	local set_name failed=0
+	ss_guard_clear_namespace SS_HOLD || failed=1
+	for set_name in white_list black_list gfwlist chnroute; do
+		if ipset list "ss_hold_$set_name" >/dev/null 2>&1; then
+			ipset -F "ss_hold_$set_name" >/dev/null 2>&1 || failed=1
+			ipset -X "ss_hold_$set_name" >/dev/null 2>&1 || failed=1
+		fi
+	done
+	[ "$failed" = 0 ] || return 1
+	rm -f "$file" "$phase_file"
+	SS_FIREWALL_HOLD_ACTIVE=0
 	return 0
 }
 
@@ -230,9 +299,9 @@ ss_firewall_hold_begin(){
 	work=$(ss_private_dir /tmp/ss-firewall-hold) || return 1
 	ss_guard_clear_namespace SS_HOLD || { rm -rf "$work"; return 1; }
 	for set_name in white_list black_list gfwlist chnroute; do
-		rows=$(ipset list "$set_name" 2>/dev/null) || { rm -rf "$work"; return 1; }
-		ipset -! create "ss_hold_$set_name" nethash >/dev/null 2>&1 && ipset flush "ss_hold_$set_name" >/dev/null 2>&1 || { rm -rf "$work"; return 1; }
-		printf '%s\n' "$rows" | awk -v s="ss_hold_$set_name" '/^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(\/[0-9]+)?[[:space:]]*$/ {print "add " s " " $1} END {print "COMMIT"}' | ipset -R >/dev/null 2>&1 || { rm -rf "$work"; return 1; }
+		rows=$(ipset list "$set_name" 2>/dev/null) || { ss_firewall_hold_discard_partial; rm -rf "$work"; return 1; }
+		ipset -! create "ss_hold_$set_name" nethash >/dev/null 2>&1 && ipset flush "ss_hold_$set_name" >/dev/null 2>&1 || { ss_firewall_hold_discard_partial; rm -rf "$work"; return 1; }
+		printf '%s\n' "$rows" | awk -v s="ss_hold_$set_name" '/^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(\/[0-9]+)?[[:space:]]*$/ {print "add " s " " $1} END {print "COMMIT"}' | ipset -R >/dev/null 2>&1 || { ss_firewall_hold_discard_partial; rm -rf "$work"; return 1; }
 	done
 	printf '%s\n' "$nat" > "$work/nat"
 	printf '%s\n' "$mang" > "$work/mangle"
@@ -261,14 +330,14 @@ ss_firewall_hold_begin(){
 	' "$work/nat" "$work/mangle" "$work/filter" | sed 's/--match-set white_list /--match-set ss_hold_white_list /g; s/--match-set black_list /--match-set ss_hold_black_list /g; s/--match-set gfwlist /--match-set ss_hold_gfwlist /g; s/--match-set chnroute /--match-set ss_hold_chnroute /g' > "$work/rules"
 	rules=$(cat "$work/rules")
 	if ! ss_guard_replay "$rules"; then
-		ss_guard_clear_namespace SS_HOLD; rm -rf "$work"; return 1
+		ss_firewall_hold_discard_partial; rm -rf "$work"; return 1
 	fi
-	current=$(ss_guard_dump SS_HOLD) || { rm -rf "$work"; return 1; }
+	current=$(ss_guard_dump SS_HOLD) || { ss_firewall_hold_discard_partial; rm -rf "$work"; return 1; }
 	# The kernel groups declarations/rules by chain. Its own representation is the contract.
-	(umask 077; printf '%s\n' "$current" > "$file.$$") && mv -f "$file.$$" "$file" || { rm -f "$file.$$"; rm -rf "$work"; return 1; }
-	(umask 077; printf 'active\n' > "$phase_file.$$") && mv -f "$phase_file.$$" "$phase_file" || { rm -f "$phase_file.$$" "$file"; ss_guard_clear_namespace SS_HOLD; rm -rf "$work"; return 1; }
+	(umask 077; printf '%s\n' "$current" > "$file.$$") && mv -f "$file.$$" "$file" || { ss_firewall_hold_discard_partial; rm -f "$file.$$"; rm -rf "$work"; return 1; }
+	(umask 077; printf 'active\n' > "$phase_file.$$") && mv -f "$phase_file.$$" "$phase_file" || { ss_firewall_hold_discard_partial; rm -f "$phase_file.$$"; rm -rf "$work"; return 1; }
 	if ! iptables -t filter -I FORWARD 1 -i br+ -j SS_HOLD >/dev/null 2>&1 || ! ss_guard_hook_first SS_HOLD all; then
-		ss_guard_clear_namespace SS_HOLD; rm -f "$file" "$phase_file"; rm -rf "$work"; return 1
+		ss_firewall_hold_discard_partial; rm -rf "$work"; return 1
 	fi
 	rm -rf "$work"
 	SS_FIREWALL_HOLD_ACTIVE=1

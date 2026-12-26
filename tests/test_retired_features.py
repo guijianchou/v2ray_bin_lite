@@ -30,6 +30,7 @@ APPLY = "\n".join(function(n) for n in (
     "ss_stage_begin", "ss_stage_elapsed",
     "ss_udp_state_lock_file", "ss_udp_next_token",
     "ss_udp_state_mark_rebuilding", "ss_udp_state_publish_stop",
+    "ss_firewall_hold_is_active",
     "apply_ss",
 ))
 CLEANUP = (

@@ -118,8 +118,32 @@ printf 'SS_APPLY %s\n' "$SS_APPLY_ID"
 	if [ "$SS_APPLY_RECORD_TRUNCATED" = 1 ]; then
 		echo "提示：单条配置快照超出路由器 DBus 长度限制，已自动切换为实时配置双次校验。"
 	fi
-	sh /koolshare/ss/ssconfig.sh restart 7>&-
+	# Write restart output to a file so background descendants cannot keep the
+	# capture pipe open after restart returns. Stream the file for live logs.
+	: > "$work/live"
+	sh /koolshare/ss/ssconfig.sh restart 7>&- >> "$work/live" 2>&1 &
+	restart_pid=$!
+	printed=0
+	while kill -0 "$restart_pid" 2>/dev/null; do
+		live_lines=$(wc -l < "$work/live" 2>/dev/null | tr -d ' \t')
+		case "$live_lines" in ''|*[!0-9]*) live_lines=0 ;; esac
+		if [ "$live_lines" -gt "$printed" ]; then
+			sed -n "$((printed + 1)),${live_lines}p" "$work/live"
+			printed=$live_lines
+		fi
+		if type usleep >/dev/null 2>&1; then
+			usleep 100000
+		else
+			sleep 1
+		fi
+	done
+	wait "$restart_pid"
 	code=$?
+	live_lines=$(wc -l < "$work/live" 2>/dev/null | tr -d ' \t')
+	case "$live_lines" in ''|*[!0-9]*) live_lines=0 ;; esac
+	if [ "$live_lines" -gt "$printed" ]; then
+		sed -n "$((printed + 1)),${live_lines}p" "$work/live"
+	fi
 	printf '%s\n' "$code" > "$work/status"
 	printf '\nSS_CAPTURE_DONE %s\n' "$SS_APPLY_ID"
 } 2>&1 | LC_ALL=C awk -v file="$work/tail" -v id="$SS_APPLY_ID" '
