@@ -2,7 +2,7 @@
 
 ## 5.4.7 — 2026-12-26
 
-本文件仅保留当前版本的合并记录。先列出 5.4.7 本轮修补，再保留 5.4.6 的历史记录，避免把已有功能误算作本轮新增。本轮加固 Merlin 380 / R7000 上失败 apply、HOLD、QUIC guard、DNS 快照与 apply 日志捕获路径；没有升级 Xray 或其他分发二进制。
+本文件仅保留当前版本的合并记录。先列出 5.4.7 本轮修补，再保留 5.4.6 的历史记录，避免把已有功能误算作本轮新增。本轮加固 Merlin 380 / R7000 上失败 apply、HOLD、QUIC guard、DNS 快照与 apply 日志捕获路径，并补全本项目插件整包在线更新；没有升级 Xray 或其他分发二进制。
 
 ### 5.4.7 本轮修补
 
@@ -12,11 +12,12 @@
 - **`ss_quic_guard_check` 先规范化链序再比较。** 重建后回写期望 dump，并清理残留的 `SS_QR_*` 挂钩。
 - **`ss_dns_publish_runtime_state` 以 `ss_runtime_dns_snapshot` 为权威。** 快照提交成功即 `return 0`；旧镜像字段改为尽力写入。
 - **`ss_config.sh` 改为经文件流式输出 restart 日志。** 不再把 restart 直接接到管道，避免后台子孙进程拖住 apply 完成；并补充 BusyBox 安全的回归测试。
+- **补全本项目整包在线更新。** `ss_update.sh` 改为从 `guijianchou/v2ray_bin_lite` 读取版本和 Release，下载 `shadowsocks-<ver>.tar.gz`（必要时回退 `shadowsocks.tar.gz`），用 `.sha256` 校验；校验失败立即中止，不解压、不运行 `install.sh`。页面保留离线包下载入口，并在发现新版本后提供“在线更新”。下载优先使用自带 `ss-curl`，日志写入 `/tmp/upload/ss_log.txt` 并沿用现有实时日志结束标记。
 - 版本与离线包名称同步至 5.4.7。本轮没有升级 Xray 或其他分发二进制。
 
 ### 验证与适用边界
 
-- 5.4.7 最终回归覆盖 382 项：**379 通过、3 跳过、0 失败**。跳过的是 AnyTLS 隔离网络转发测试，以及需要 Linux `unshare`/`iproute2` 的真实 RPDB 用例。三组 UI 检查（保存逻辑 81 项）、指定 Shell 脚本 `busybox ash -n`、26 个二进制来源校验通过。
+- 5.4.7 最终回归：`python3 -m unittest discover -s tests -v` 报告 **Ran 382，OK (skipped=14)**，0 失败。跳过项包括 AnyTLS 隔离网络转发、需要 Linux `unshare`/`iproute2` 的真实 RPDB 用例，以及本机构建环境缺少 `qemu-arm` 的 ARM 二进制用例；另有 2 个依赖打包 ARM jq 的测试类在 `setUpClass` 跳过。三组 UI 检查（保存逻辑 82 项）、全部 Shell 脚本 `busybox ash -n` / `sh -n`、26 个二进制来源校验通过。
 - 目标仍为 ARMv7 / Linux 2.6.36.4 / BusyBox 1.17；本版支持范围仍为 IPv4。未执行 5.4.7 真机升级、故障注入或重建抓包，本地回归通过不等于所有路由器、协议组合与异常均已验收。
 - 5.4.6 的修复依据、验证层级和实机验收要求仍见 [5.4.6 修复与验收报告](docs/review-5.4.6.md)；[5.4.5 历史审计](docs/review-5.4.5.md)保留修复前的反例。
 
