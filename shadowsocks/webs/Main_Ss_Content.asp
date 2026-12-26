@@ -3488,10 +3488,12 @@ function ssComparePackageVersion(a, b) {
 }
 function checkSsPackageUpdate() {
 	var button = E("ss_check_update"), status = E("ss_update_feedback"), link = E("ss_update_download");
+	var online = E("ss_apply_plugin_update");
 	if (button.disabled) return;
 	var local = ssPackageVersion(db_ss.ss_basic_version_local);
 	link.style.display = "none";
 	link.removeAttribute("href");
+	if (online) online.style.display = "none";
 	if (!local) { status.textContent = "无法识别本机版本，请刷新页面后重试。"; return; }
 	button.disabled = true;
 	status.textContent = "正在检查…";
@@ -3529,7 +3531,8 @@ function checkSsPackageUpdate() {
 								encodeURIComponent(release.tag_name) + "/" + encodeURIComponent(asset.name);
 							link.textContent = "下载 " + version + " 离线包";
 							link.style.display = "";
-							finish(info + "下载后请在软件中心的离线安装页面上传。");
+							if (online) online.style.display = "";
+							finish(info + "可一键在线更新，或下载后在软件中心的离线安装页面上传。");
 							return;
 						}
 					}
@@ -3538,6 +3541,13 @@ function checkSsPackageUpdate() {
 			});
 		}
 	});
+}
+
+function applySsPackageUpdate() {
+	if (!confirm("在线更新会下载并安装本项目发布包，过程中代理可能短暂中断。请不要刷新页面。继续？")) return;
+	db_ss.ss_basic_action = "7";
+	$("#log_content3").attr("rows", "20");
+	push_data({SystemCmd: "ss_update.sh", action_mode: " Refresh ", current_page: "Main_Ss_Content.asp"}, undefined, "在线更新插件");
 }
 
 function setStatusPower(off) {
@@ -4461,6 +4471,7 @@ function set_cron(action) {
 															<label class="ss-service-switch" title="开启后需保存应用，关闭会立即生效"><input id="ss_basic_enable" class="switch ss-visually-hidden" type="checkbox" aria-label="启用 Shadowsocks"><span class="ss-switch-track" aria-hidden="true"></span><span class="ss-switch-text" aria-hidden="true"></span></label>
 															<span id="ss_local_version_label">当前版本：<% dbus_get_def("ss_basic_version_local", "未知"); %></span>
 														<button id="ss_check_update" type="button" class="button_gen" onclick="checkSsPackageUpdate()">检查更新</button>
+														<button id="ss_apply_plugin_update" type="button" class="button_gen" style="display:none" onclick="applySsPackageUpdate()">在线更新</button>
 														<span id="ss_update_feedback" role="status"></span>
 														<a id="ss_update_download" style="display:none" target="_blank" rel="noopener noreferrer">下载离线包</a>
 														</div>

@@ -75,6 +75,8 @@ assert(global.includes('onclick="openssHint(121)"'));
 assert(menu.includes('_caption = "SSH端口跳过";'));
 assert(source.includes('"ss_basic_dns_hijack", "ss_basic_ssh_bypass"'));
 assert(!source.includes('ss_online_action'));assert(!menu.includes('action == 13'));assert(!menu.includes('订阅'));
+assert(source.includes('id="ss_apply_plugin_update"'));assert(source.includes('function applySsPackageUpdate'));
+assert(source.includes('guijianchou/v2ray_bin_lite'));assert(!source.includes('cary-sas/v2ray_bin/main/380_armv5_packge'));
 assert(source.includes('function add_ss_node_conf'));assert(source.includes('function edit_ss_node_conf'));assert(source.includes('function remove_conf_table'));assert(source.includes('function download_SS_node'));
 assert(/\b9:\s*"恢复配置"/.test(menu));
 assert(!source.includes('id="ss_state4_more"') && !source.includes('id="ss_state5_more"'));

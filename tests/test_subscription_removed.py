@@ -15,14 +15,12 @@ PACKAGE = ROOT / "shadowsocks"
 
 
 class SubscriptionRemovalTests(unittest.TestCase):
-    def test_upstream_package_update_cannot_restore_retired_features(self):
-        # No firmware dependencies/network are needed to reject this old entry.
-        result = subprocess.run(["/bin/sh", str(PACKAGE / "scripts/ss_update.sh")],
-                                env={"PATH": "/nonexistent"}, text=True,
-                                capture_output=True, timeout=5)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("离线安装包", result.stdout)
-        self.assertEqual(result.stderr, "")
+    def test_plugin_update_script_does_not_restore_retired_subscription_channel(self):
+        source = (PACKAGE / "scripts/ss_update.sh").read_text(encoding="utf-8")
+        self.assertNotIn("cary-sas/v2ray_bin", source)
+        self.assertNotIn("ss_online_links", source)
+        self.assertNotIn("ss_online_links", source)
+        self.assertIn("guijianchou/v2ray_bin_lite", source)
 
     def test_retired_dispatch_script_is_absent(self):
         self.assertFalse((PACKAGE / "scripts/ss_online_update.sh").exists())

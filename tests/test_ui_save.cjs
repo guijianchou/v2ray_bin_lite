@@ -25,6 +25,7 @@ function fixture(kind = 'Trojan') {
     E, db_ss: {}, console: { log() {} }, Number, Date, JSON,
     Base64: { encode, decode: text => Buffer.from(String(text || ''), 'base64').toString('utf8') },
     alert(message) { context.alerts.push(message); },
+    confirm() { return true; },
     alerts: [], posts: [], requests: [],
     showhide(id, shown) { E(id).style.display = shown ? '' : 'none'; },
     timers: [], setTimeout(callback) { context.timers.push(callback); }, clearTimeout() {}, showSSLoadingBar() {},
@@ -809,7 +810,22 @@ test('Version checks are explicit, compare numeric components, and offer an actu
   check().success('5.3.10');c.requests.pop().success({tag_name:'v5.3.10',assets:[{name:'source.tar.gz',size:20,state:'uploaded'}]});assert(text().includes('暂无可升级'));
   check().success('5.3.10');c.requests.pop().success({tag_name:'v5.3.10',assets:[{name:'shadowsocks-5.3.10.tar.gz',size:20,state:'uploaded'}]});
   assert.equal(E('ss_update_download').href,'https://github.com/guijianchou/v2ray_bin_lite/releases/download/v5.3.10/shadowsocks-5.3.10.tar.gz');
-  assert.equal(E('ss_update_download').style.display,'');assert(text().includes('离线安装'));
+  assert.equal(E('ss_update_download').style.display,'');assert.equal(E('ss_apply_plugin_update').style.display,'');
+  assert(text().includes('离线安装'));assert(text().includes('在线更新'));
+});
+
+test('Online plugin update posts ss_update.sh and keeps the offline download link available', () => {
+  const {context:c,E}=fixture('Trojan');
+  c.confirm=()=>true;c.push_data=c.actualPushData;c.showSSLoadingBar=()=>{};
+  E('ss_apply_plugin_update').style.display='';
+  c.applySsPackageUpdate();
+  const req=c.requests.filter(r=>r.url==='/applydb.cgi?p=ss').pop();
+  const post=Object.fromEntries(new URLSearchParams(req.data));
+  assert.equal(post.SystemCmd,'ss_update.sh');
+  assert.equal(c.db_ss.ss_basic_action,'7');
+  c.confirm=()=>false;c.requests=[];
+  c.applySsPackageUpdate();
+  assert.equal(c.requests.length,0);
 });
 
 test('Ephemeral one-shot action keys are never stripped or cached across repeated triggers', () => {
