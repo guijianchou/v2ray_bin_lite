@@ -7,7 +7,7 @@
 ![内核](https://img.shields.io/badge/kernel-Linux%202.6.36.4-lightgrey)
 ![支持范围](https://img.shields.io/badge/network-IPv4-orange)
 
-**当前版本 5.4.7** · 仅 IPv4 · [变更记录](CHANGELOG.md) · [修复与验收报告](docs/review-5.4.6.md) · [二进制来源清单](tools/binary-manifest.json)
+**当前版本 5.4.7** · 仅 IPv4 · [变更记录](CHANGELOG.md) · [修复与验收报告](docs/review-5.4.7.md) · [二进制来源清单](tools/binary-manifest.json)
 
 > [!WARNING]
 > 升级前先看 [6. 停止维护和删减功能](#6-停止维护和删减功能)：订阅与链接导入、本地聚合、HAProxy 等已删减；整包升级只使用本项目发布包，不要用上游整包覆盖。
@@ -153,7 +153,7 @@ UDP 业务与 H3 探针 → 派生 agentout-udp，使用客户端 -udp443
 - 强制 UDP 故障后的恢复、UDP443 游戏、非 443 Game 连续性、重建时 WAN 流量与长期 CPU/内存负载仍需实机验收。
 - 新增 drops 观察本身不新增 sysctl、GC 或缓冲调整（Xray 启动时的 GOGC/GOMEMLIMIT 设置为既有行为）；先关联同 socket 增量与业务现象。本版仍无完整 IPv6 透明代理支持。
 
-修复触发条件、当前行为和验收边界见 [5.4.6 报告](docs/review-5.4.6.md)。
+修复触发条件、当前行为和验收边界见 [5.4.7 报告](docs/review-5.4.7.md)。5.4.6 的 HOLD、QUIC 守卫与快照设计仍见 [5.4.6 报告](docs/review-5.4.6.md)。
 
 ### 6.1 已删减功能
 
@@ -220,7 +220,7 @@ python3 tools/build_package.py build --output dist/shadowsocks-5.4.7.tar.gz
 
 `verify` 只做二进制来源、ARM ELF、哈希核验，并拒绝 `bin/` 中未列入分发清单的组件；`build` 会按 `binaries.list` 把 Source 二进制同步进 `shadowsocks/bin/` 并更新 manifest，再生成离线包及 `.sha256`、`.binaries.json`，脚本 LF/无 BOM、退役文件、归档权限与逐文件校验在 build 时执行。工具不下载或改写 Source。
 
-各版的回归覆盖、通过/跳过计数与证据边界记录在对应的修复与验收报告中（当前版见 [5.4.6 报告](docs/review-5.4.6.md)），README 不再复制会随版本过期的数字。WSL 未安装 Node 时，可通过 `NODE_BIN` 指定可执行文件供状态 UI 消费测试使用；本地/QEMU 检查不替代路由器实机验证。
+各版的回归覆盖、通过/跳过计数与证据边界记录在对应的修复与验收报告中（当前版见 [5.4.7 报告](docs/review-5.4.7.md)），README 不再复制会随版本过期的数字。WSL 未安装 Node 时，可通过 `NODE_BIN` 指定可执行文件供状态 UI 消费测试使用；本地/QEMU 检查不替代路由器实机验证。
 
 路由器上另有 `shadowsocks/scripts/ss_pack.sh`，可把当前安装重打包为 `shadowsocks.tar.gz`，供自救或迁移时使用。
 
