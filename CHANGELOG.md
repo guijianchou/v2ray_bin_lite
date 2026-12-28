@@ -17,8 +17,8 @@
 
 ### 验证与适用边界
 
-- 5.4.7 修复触发条件、当前行为、审查结论和本地验证见 [5.4.7 修复与验收报告](docs/review-5.4.7.md)。该报告记录的本次回归为 `python3 -m unittest discover -s tests -v`：**Ran 392，OK (skipped=3)**，0 失败。跳过项为 AnyTLS 隔离网络转发 2 项，以及内核 dummy 设备不可用导致的真实 RPDB 1 项。三组 UI 检查（保存逻辑 82 项）、33 个 Shell 脚本 `busybox ash -n` / `sh -n` 通过；包内 26 个二进制与清单哈希一致。`tools/build_package.py verify` 因上游 hysteria `latest.txt` 已指向 2.14.1、清单仍为 2.14.0 而未通过，详见报告。
-- 普通 Vision 在 QUIC 守卫安装失败时不再把 UDP/443 送进会拒绝该流量的核心；非大陆白名单模式下的 FORWARD 结论与状态文案见报告 F547-R01，待确认后再改策略。
+- 5.4.7 修复触发条件、当前行为、审查结论和本地验证见 [5.4.7 修复与验收报告](docs/review-5.4.7.md)。全量回归为 `python3 -m unittest discover -s tests -v`：**Ran 392，OK (skipped=3)**，0 失败。跳过项为 AnyTLS 隔离网络转发 2 项，以及内核 dummy 设备不可用导致的真实 RPDB 1 项。随后按 Xray + UDP 核心范围重跑 27 个相关测试文件：**293 项，292 通过、1 跳过、0 失败**；跳过的仍是上述 RPDB dummy 限制。`qemu-arm` 实跑了包内 Xray 26.6.1 与 jq 1.5 的配置校验、监听归属和诊断用例。三组 UI 检查（保存逻辑 82 项）、33 个 Shell 脚本 `busybox ash -n` / `sh -n` 通过；包内 26 个二进制与清单哈希一致。`tools/build_package.py verify` 因上游 hysteria `latest.txt` 已指向 2.14.1、清单仍为 2.14.0 而未通过，详见报告。
+- 普通 Vision 在 QUIC 守卫安装失败时不再把 UDP/443 送进会拒绝该流量的核心。按模式代理目标复测后，模式 2 仍可由 `SHADOWSOCKS_FWD` 拒绝应代理 QUIC；模式 1/5/6 在守卫被撤销后 FORWARD 为 RETURN。日志和状态文案仍写 FORWARD 拒绝 / 保留 UDP/443 接管，见报告 F547-R01，待确认后再改策略。
 - 目标仍为 ARMv7 / Linux 2.6.36.4 / BusyBox 1.17；本版支持范围仍为 IPv4。未执行 5.4.7 真机升级、故障注入、重建抓包或在线更新端到端实机验证，本地回归通过不等于所有路由器、协议组合与异常均已验收。从 5.4.6 升到 5.4.7 仍需离线包或软件中心安装。
 - 5.4.6 的修复依据、验证层级和实机验收要求仍见 [5.4.6 修复与验收报告](docs/review-5.4.6.md)；[5.4.5 历史审计](docs/review-5.4.5.md)保留修复前的反例。
 

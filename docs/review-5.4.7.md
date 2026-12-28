@@ -2,6 +2,8 @@
 
 审查日期：**2026-12-28**。修复前参照：标签 `5.4.6`（`c7d10f588e2adfbc7cc90a2900f13dfe6b50fe93`）。当前 `main`：`fe482d96141020469cc7d4c8737282d724b90129`。本文覆盖该基线之后进入 5.4.7 的全部改动，重点核对 [PR #3](https://github.com/guijianchou/v2ray_bin_lite/pull/3)、[PR #4](https://github.com/guijianchou/v2ray_bin_lite/pull/4)、[PR #5](https://github.com/guijianchou/v2ray_bin_lite/pull/5)。结论以当前源码、隔离回归和本机命令结果为准，不复述 PR 描述中的通过数字。
 
+同日按用户补充要求，又把核心验收收窄到 **Xray + UDP**：重跑全部相关测试文件，并用“该模式实际会代理的 UDP/443 目标”重新核对 F547-R01。AnyTLS 等其他协议本轮不作为核心验收对象。
+
 本文未操作路由器，未做真机升级、故障注入或 WAN 抓包。5.4.6 的正常链路、HOLD 设计和实机边界仍以 [5.4.6 报告](review-5.4.6.md) 为准；[5.4.5 审计](review-5.4.5.md)保留更早的反例与历史日志。本地回归通过不等于 Merlin 380 真机已经验收。
 
 ## 1. 本轮结论
@@ -10,7 +12,7 @@
 
 代码审查确认：失败 apply 与退役节点中止现在会在 `flush_nat` 之后释放 `SS_HOLD*`；`SS_PRESERVE_FIREWALL_ON_ERROR=1` 仍保留 HOLD。部分 HOLD 建立失败会丢弃已复制的 `ss_hold_*`。DNS 权威快照提交成功后不再因旧镜像字段写失败而返回发布失败。在线更新只从 `guijianchou/v2ray_bin_lite` 取包，SHA-256 不一致时不解压、不运行 `install.sh`。
 
-同时确认一项需要单独看待的行为变化：普通 Vision 在 QUIC 守卫安装失败时，5.4.7 不再调用 `ss_quic_keep_tproxy`。大陆白名单模式仍可由 `SHADOWSOCKS_FWD` 拒绝应代理的 UDP/443；gfwlist / 全局 / 回国模式在隔离规则模型里会落到 FORWARD 放行。日志和状态文案仍按“FORWARD 拒绝 / 保留 UDP/443 接管”书写。该项记为 **F547-R01**，本轮只记录，不改防火墙策略。
+同时确认一项需要单独看待的行为变化：普通 Vision 在 QUIC 守卫安装失败时，5.4.7 不再调用 `ss_quic_keep_tproxy`。对**该模式实际会代理的 UDP/443** 复测后：健康静态 Vision 在模式 1/2/5/6 均为 mangle `RETURN`、FORWARD `REJECT`；守卫挂钩插入失败后，模式 2 仍可由 `SHADOWSOCKS_FWD` 拒绝，模式 1/5/6 的 FORWARD 变为 `RETURN`。日志仍写“FORWARD 拒绝”，状态文案仍写“保留 UDP/443 接管”。该项记为 **F547-R01**，本轮只记录实测证据和可选修复方案，不改防火墙策略。
 
 | 编号或主题 | 触发条件 | 5.4.7 当前行为 | 证据边界 |
 |---|---|---|---|
@@ -78,26 +80,46 @@
 
 ### 3.3 F547-R01：静态 Vision 守卫失败后的 FORWARD 与文案
 
-本轮用同一套生产 `apply_nat_rules` 和规则模型，注入 `FAIL_RULE='-I FORWARD 1 -i br+ -p udp --dport 443 -j SHADOWSOCKS_QUIC_GUARD'`，得到：
+本轮再次用生产 `apply_nat_rules` 和规则模型复测。FORWARD 结论必须按**该模式会代理的目标**判断，不能拿默认空集合的 UDP/443 代替：
 
-| 模式 | 自动探测 | mangle UDP/443 | filter FORWARD UDP/443 |
-|---|---|---|---|
-| 2 大陆白名单 | 关 | RETURN | REJECT |
-| 2 大陆白名单 | 开 | TPROXY | REJECT |
-| 1 / 5 / 6 | 关 | RETURN | RETURN |
-| 5 全局 | 开 | TPROXY | RETURN |
+| 模式 | 代理目标集合 | 健康静态 Vision 的 FORWARD |
+|---|---|---|
+| 1 gfwlist | `gfwlist` | REJECT |
+| 2 大陆白名单 | 非 `chnroute` | REJECT |
+| 5 全局 | 默认目标 | REJECT |
+| 6 回国 | `chnroute` | REJECT |
 
-健康静态 Vision、大陆白名单下，FORWARD 为 REJECT。守卫挂钩插入失败后，`apply_quic_guard` 会 `clear_quic_guard`，跨模式 QUIC 拒绝链不在。模式 2 仍能 REJECT，是因为 `apply_forward_guard` 只在主模式为 2 时安装 `SHADOWSOCKS_FWD`。gfwlist、全局、回国没有这道兜底；`ssconfig.sh` 第 118–120 行已经写明，这些模式下境外 QUIC 在缺少守卫时会按系统转发离开。
+若误用默认空集合，模式 1 的非 gfw 目标、模式 6 的非 chnroute 目标本来就会 RETURN，不能据此判断守卫是否生效。上一稿表格里“1 / 5 / 6 关 → RETURN”没有区分健康路径和失败路径，也没有固定代理目标，现予更正。
 
-因此：
+守卫失败注入仍为 `FAIL_RULE='-I FORWARD 1 -i br+ -p udp --dport 443 -j SHADOWSOCKS_QUIC_GUARD'`。`apply_quic_guard` 写入失败后会 `clear_quic_guard`，跨模式 QUIC 拒绝链被撤掉。复测使用上表同一组代理目标：
 
-- 5.4.7 避免把普通 Vision 的 UDP/443 送进会拒绝该流量的核心，这一点与本轮日志一致。
-- “FORWARD 拒绝”只在模式 2，或 QUIC 守卫实际安装成功时成立。守卫安装失败且主模式不是 2 时，隔离模型中的 UDP/443 是 RETURN，不是 REJECT。
-- `write_udp_runtime_state` 在 `guard_failed` 且 `mangle=1` 时仍追加“已停用自动回退并保留UDP/443接管，普通Vision可能等待客户端超时回退”。静态 Vision 本轮已经不再接管 UDP/443，这句状态与 mangle 结论不一致。
+| 模式 | 自动探测 | mangle UDP/443 | FORWARD UDP/443 | FORWARD 挂钩 |
+|---|---|---|---|---|
+| 1 | 关 | RETURN | RETURN | 无 |
+| 1 | 开 | TPROXY | RETURN | 无 |
+| 2 | 关 | RETURN | REJECT | 仅 `SHADOWSOCKS_FWD` |
+| 2 | 开 | TPROXY | REJECT | 仅 `SHADOWSOCKS_FWD` |
+| 5 | 关 | RETURN | RETURN | 无 |
+| 5 | 开 | TPROXY | RETURN | 无 |
+| 6 | 关 | RETURN | RETURN | 无 |
+| 6 | 开 | TPROXY | RETURN | 无 |
 
-5.4.6 在同样失败时对静态 Vision 也调用 `ss_quic_keep_tproxy`，用 TPROXY 把 443 交给会拒绝它的核心，避免直接放回系统转发。5.4.7 改成保持跳过，模式 2 仍有 FORWARD 兜底，其他模式则回到 5.4.6 注释里写过的“不能把系统转发暴露出去”的反面。这是明确的行为变化，不是测试笔误。是否在非模式 2 的守卫失败时恢复 keep TPROXY、改为中止 apply，或只修正文案，需要产品确认。本轮不改这条策略。
+模式 2 在守卫失败后仍 REJECT，是因为 `apply_forward_guard` 只在主模式为 2 时安装 `SHADOWSOCKS_FWD`。模式 1/5/6 没有这道兜底。自动探测开启时，失败分支仍 `keep_tproxy`，应代理的 UDP/443 继续 TPROXY；这些包走 INPUT，不再依赖 FORWARD 拒绝。静态 Vision 失败时 443 保持 RETURN，模式 1/5/6 上到达 FORWARD 的应代理 QUIC 不再被拒绝。
 
-上述结果来自规则解释模型，不是 Merlin 380 抓包。它证明当前脚本在该注入下会生成这些规则，不证明真机上一定已经出现明文 QUIC 外发。
+生产日志与状态也不一致：
+
+- 四种模式、静态 Vision、守卫失败时，都先出现“跨模式 UDP/443 守卫写入失败，已撤销本次守卫”，随后仍写“QUIC守卫不可用：普通 Vision 保持 UDP/443 跳过与 FORWARD 拒绝，不把 UDP/443 送入会拒绝该流量的核心。”模式 2 的 FORWARD 拒绝成立；模式 1/5/6 不成立。
+- 自动探测开启、全局模式失败时，日志为“保留UDP/443 TPROXY与Game/黑名单接管”，与 mangle TPROXY 一致。
+- `write_udp_runtime_state` 在 `guard_failed` 且 `mangle=1` 时一律追加“已停用自动回退并保留UDP/443接管，普通Vision可能等待客户端超时回退”。静态 Vision 本轮已经不再接管 UDP/443，这句与 mangle `RETURN` 不符。健康静态 Vision 的状态仍是“普通 Vision：UDP/443 由守卫拒绝促回退 TCP……”，失败后这句前缀也还在。
+
+5.4.6 在同样失败时对静态 Vision 也调用 `ss_quic_keep_tproxy`。5.4.7 改成保持跳过，模式 2 仍有 FORWARD 兜底。这是明确的行为变化。本轮不改策略，可选方案供确认：
+
+1. 非模式 2 的静态 Vision 守卫失败时恢复 `ss_quic_keep_tproxy`，回到 5.4.6 的“交给会拒绝 443 的核心”。
+2. 守卫无法确认时进入保留/中止分支，不带着“FORWARD 拒绝”文案继续 apply。
+3. 守卫失败后为模式 1/5/6 补一条仅覆盖应代理 UDP/443 的 FORWARD 拒绝。
+4. 只修正日志和状态文案，使模式 1/5/6 明确写出“守卫缺失，应代理 QUIC 可能按系统转发离开”。
+
+上述结果来自规则解释模型和生产 `echo_date` 输出，不是 Merlin 380 抓包。它证明当前脚本在该注入下会生成这些规则和文案，不证明真机上一定已经出现明文 QUIC 外发。
 
 ## 4. DNS 快照与 apply 日志
 
@@ -172,33 +194,87 @@ GitHub Release `5.4.7` 已发布，附件包括：
 
 ## 7. 本地验证记录
 
-环境：Linux x86_64，Python 3.12.3，Node v22.24.0，BusyBox 1.36.1，`qemu-arm` 8.2.2。回归按仓库说明串行执行。
+环境：Linux x86_64，Python 3.12.3，Node v22.24.0，BusyBox 1.36.1，`qemu-arm` 8.2.2。包内 Xray 经 `qemu-arm` 报告 `Xray 26.6.1 ... linux/arm`，包内 jq 报告 `jq-1.5rc2-245-g7b81a83-dirty`。回归按仓库说明串行执行。
+
+### 7.1 首次全量回归
 
 | 验证项 | 本次结果 | 证明范围 |
 |---|---|---|
 | `python3 -m unittest discover -s tests -v` | **Ran 392，OK (skipped=3)**，0 失败，用时 1808.766 秒 | 隔离 helper、规则模型和假系统命令；不是路由器转发 |
-| 跳过项 | AnyTLS 隔离网络转发 2 项（`isolated netns forwarding test`）；真实 RPDB 1 项（`kernel dummy device type unavailable`） | 这 3 项本次未跑 |
+| 跳过项 | AnyTLS 隔离网络转发 2 项（`isolated netns forwarding test`）；真实 RPDB 1 项（`kernel dummy device type unavailable`） | AnyTLS 2 项不属于本轮 Xray+UDP 核心；RPDB 1 项属于 UDP 路径，但受当前云端 VM 内核不提供 dummy 设备限制 |
 | `node tests/test_ui.cjs` | 通过 | 页面脚本静态与行为断言 |
 | `node tests/test_ui_save.cjs` | 通过，保存逻辑 **82** 项 | 含在线更新按钮与 `ss_update.sh` 提交 |
 | `node tests/test_ui_socks5.cjs` | 通过 | SOCKS5 页 |
 | Shell | 33 个脚本 `sh -n` 与 `busybox ash -n` 通过；LF、无 BOM | 语法与换行，不是固件 ash 1.17 实测 |
-| 包内二进制 vs 清单 | 26/26 大小与 SHA-256 一致 | 文件身份，不是 ARM 加载运行 |
+| 包内二进制 vs 清单 | 26/26 大小与 SHA-256 一致 | 文件身份；ARM 加载见 §7.2 |
 | `tools/build_package.py verify` | 失败：`Stale packaged binary: .../hysteria` | 上游 hysteria latest 已到 2.14.1 |
 | 5.4.7 真机 | 未执行 | 无升级、无故障注入、无在线更新实机、无抓包 |
 
-PR #3 / #4 描述中的 `skipped=3`、PR #5 与当前 CHANGELOG 草稿中的 `Ran 382，skipped=14`，都是当时环境的记录。本报告只采用上表这次实测。本次环境具备 `qemu-arm`，因此 ARM jq / Xray 相关用例没有按“缺少 qemu-arm”跳过。
+PR #3 / #4 描述中的 `skipped=3`、PR #5 当时 CHANGELOG 中的 `Ran 382，skipped=14`，都是当时环境的记录。当前 CHANGELOG 已改为与本报告一致的 392 / skipped=3。本次环境具备 `qemu-arm`，ARM jq / Xray 相关用例没有按“缺少 qemu-arm”跳过。
 
-主要回归文件：[test_546_udp_guard.py](../tests/test_546_udp_guard.py)、[test_546_status.py](../tests/test_546_status.py)、[test_546_audit_fixes.py](../tests/test_546_audit_fixes.py)、[test_lifecycle_and_snapshot.py](../tests/test_lifecycle_and_snapshot.py)、[test_plugin_update.py](../tests/test_plugin_update.py)、[test_ui_save.cjs](../tests/test_ui_save.cjs)。
+### 7.2 Xray + UDP 核心复测
+
+同日在同一环境重跑 Xray + UDP 相关模块。命令为在 `tests/` 下对每个模块执行 `python3 -m unittest <module> -v`，串行。AnyTLS 转发/TLS、Hysteria2 节点、在线更新和打包工具不列入本表。
+
+| 测试文件 | 覆盖重点 | 本次结果 |
+|---|---|---|
+| `test_542_hardening.py` | Xray 预检缓存、诊断、DNS 恢复、UDP 状态 | 14/14 通过 |
+| `test_543_hardening.py` | 普通 Vision 跳过 UDP/443、REALITY、ARM jq 诊断 | 8/8 通过 |
+| `test_544_quic_auto.py` | 双出站、QUIC 守卫、状态机、ARM Xray `-test` | 7/7 通过 |
+| `test_546_audit_fixes.py` | F546-R01–R09，含 HOLD/DNS/QUIC/RPDB 读失败 | 9/9 通过 |
+| `test_546_quic_commit.py` | QUIC gate 提交、回滚与漂移拒绝 | 16/16 通过 |
+| `test_546_socket_drops.py` | UDP/3333 归属与 drops 样本 | 5/5 通过 |
+| `test_546_status.py` | DNS 快照发布、取消、限频与页面消费 | 8/8 通过 |
+| `test_546_udp_guard.py` | HOLD 释放/重建、守卫修复、静态 Vision、UDP 降级 | 18/18 通过 |
+| `test_546_xray.py` | 有效出站归一化；其中 5 项用包内 ARM jq/Xray | 10/10 通过 |
+| `test_core_readiness.py` | 监听归属；含 qemu-arm 启动真实 Xray 的 TCP/UDP 监听 | 16/16 通过 |
+| `test_dns_core_compat.py` | Xray 内置 DNS 与回退 | 7/7 通过 |
+| `test_dns_hijack_transaction.py` | DNS 劫持事务 | 7/7 通过 |
+| `test_dns_status.py` | DNS 状态展示 | 4/4 通过 |
+| `test_dns_warmup.py` | 启动预热与自定义 Xray JSON 主机校验 | 18/18 通过 |
+| `test_exit_ip.py` | 出口快照，供详细状态对照 | 10/10 通过 |
+| `test_guard_packets.py` | FORWARD/QUIC 守卫按模式的包结论 | 16/16 通过 |
+| `test_lifecycle_and_snapshot.py` | apply 日志捕获、ARM jq 快照、Xray 启停链 | 16/16 通过 |
+| `test_nat_failures.py` | NAT/UDP 写失败与 TCP 保留 | 7/7 通过 |
+| `test_protocol_support.py` | Xray 生成；含 ARM jq 与 `xray run -test` | 12/12 通过 |
+| `test_routing.py` | TCP/UDP 分流与 ACL | 31/31 通过 |
+| `test_rule_cleanup.py` | NAT/mangle 清理顺序 | 3/3 通过 |
+| `test_runtime_helpers.py` | 自定义出站与运行时契约 | 5/5 通过 |
+| `test_startup_diagnostics.py` | 启动失败诊断与 Xray 报告 | 8/8 通过 |
+| `test_udp_listener_owner.py` | UDP 监听 PID/inode 归属 | 5/5 通过 |
+| `test_udp_path_integrity.py` | UDP 路径完整性 | 15 项中 14 通过、1 跳过 |
+| `test_udp_probe_drift.py` | TPROXY mark/端口与外部策略漂移 | 7/7 通过 |
+| `test_xray_retired.py` | 退役聚合签名；其中 5 项用包内 ARM jq | 11/11 通过 |
+
+合计 **293 项，292 通过、1 跳过、0 失败**。唯一跳过是 `test_udp_path_integrity.UDPPolicyNamespaceTests.test_real_rpdb_pref_and_dynamic_source_conflict`，原因 `kernel dummy device type unavailable`。这是 UDP 路径用例，不是 AnyTLS；当前 VM 内核不提供 dummy 网卡，所以真实 `unshare` RPDB 没有跑成。同文件其余 14 项规则模型用例通过。
+
+本次 `qemu-arm` 实际跑到的 Xray / ARM 验证：
+
+| 用例 | qemu-arm 实际做了什么 | 结果 |
+|---|---|---|
+| `test_544_quic_auto.test_xray_manual_dual_outbound_and_real_arm_validate` | 用包内 ARM jq 生成手动 VLESS 双出站，再对生成配置做校验 | 通过 |
+| `test_546_xray.PackagedArmEffectiveOutbounds` 5 项 | 用包内 ARM jq/Xray 核对空 `outbounds` 与旧 `outbound` 的有效出站契约 | 通过 |
+| `test_core_readiness.test_packaged_arm_xray_owns_real_tcp_and_udp_listeners` | `qemu-arm xray run` 拉起真实进程，核对其 TCP/UDP 监听归属 | 通过 |
+| `test_protocol_support.test_firmware_jq_serializes_protocol_and_uri` | 包内 ARM jq 序列化协议与 URI | 通过 |
+| `test_protocol_support.test_packaged_arm_core_accepts_supported_configs_and_fragment` | 包内 Xray `run -test` 接受 VMess/VLESS/Trojan 等生成配置 | 通过 |
+| `test_protocol_support.test_xray_low_memory_policy_loopback_socks_sniffing_and_vision_mux_guard` | 生成 VLESS Vision 配置后，若有 qemu-arm 再执行 `xray run -test` | 通过 |
+| `test_542_hardening.test_xray_rejects_ws_reality_bad_fields_strips_ghost_vision_and_binds_dns_loopback` | 生成配置后 `qemu-arm xray run -test` | 通过 |
+| `test_543_hardening.test_diagnostics_jq15_empty_security_non_xray_hiding_and_active_node_mismatch` | 用 qemu-arm 包装包内 jq 1.5 跑诊断 | 通过 |
+| `test_546_audit_fixes` 中 F546-R08 的 ARM jq 分支 | 包内 jq 拒绝简式 VLESS，接受 `tag=fragment` 的合法出站 | 通过 |
+| `test_lifecycle_and_snapshot` 的 `test_firmware_arm_jq_*` | 包内 ARM jq 做快照往返和 SS/SSR JSON 编码 | 通过 |
+| `test_xray_retired.PackagedJqRetiredAggregateSignature` 5 项 | 包内 ARM jq 识别退役聚合配置 | 通过 |
+
+这些 qemu 用例证明包内 ARM Xray/jq 能在本机模拟器上接受当前生成配置、建立测试监听并完成 jq 解析。它们不是 Merlin 380 内核上的 TPROXY/FORWARD 转发验收。
 
 ## 8. 仍待实机验收
 
 1. **5.4.6 → 5.4.7 离线升级**：软件中心安装、强制刷新、节点 / 模式 / UDP / DNS 设置仍在，详细状态与运行节点一致。
 2. **失败 apply 与停止**：人为制造 apply 失败后，确认 HOLD 释放、代理关闭；再测 `SS_PRESERVE_FIREWALL_ON_ERROR` 保留现场后，显式停止能拆掉 HOLD。
 3. **重建窗口**：连续 LAN 流量下观察 HOLD 首位、清规则、新规则和 HOLD 解除；覆盖模式 2 与非模式 2。
-4. **QUIC 守卫失败**：分别在自动开启和普通 Vision 静态策略下，注入守卫安装失败，核对 UDP/443 是 TPROXY、RETURN 还是 FORWARD 拒绝，并对照状态文案。F547-R01 必须在真机上按模式复核。
+4. **QUIC 守卫失败**：分别在自动开启和普通 Vision 静态策略下，注入守卫安装失败，按模式 1/2/5/6 核对应代理 UDP/443 是 TPROXY、RETURN 还是 FORWARD 拒绝，并对照日志和状态文案。F547-R01 必须在真机上按代理目标复核，不能只用默认空集合。
 5. **DNS 快照**：查询期间切节点或停止，确认取消不显示成功；快照在、镜像字段缺失时，页面仍以快照为准。
 6. **apply 日志**：保存应用后，即使有后台探测进程，页面也能结束实时日志并给出退出码。
 7. **在线更新**：仅在已安装 5.4.7 且存在更高版本 Release 后验证。覆盖直连与 SOCKS、摘要失败不安装、空间不足、安装中断后的恢复，以及成功后的版本号和节点保留。5.4.6 不能直接点在线更新升到 5.4.7。
 8. **资源与长期运行**：CPU / 内存、conntrack、drops 与业务现象仍按 5.4.6 §8 观察。本轮没有新的实机负载数据。
 
-在上述项目完成前，5.4.7 的结论限于：源码行为已按本文核对，本地回归按第 7 节通过，F547-R01 与在线更新端到端仍待确认。
+在上述项目完成前，5.4.7 的结论限于：源码行为已按本文核对，全量回归与 Xray + UDP 复测按第 7 节通过，F547-R01 与在线更新端到端仍待确认。
