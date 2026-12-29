@@ -19,7 +19,8 @@ Debian / Ubuntu 示例：
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y python3 busybox shellcheck qemu-user-static nodejs
+sudo apt-get install -y python3 busybox shellcheck nodejs
+sudo apt-get install -y qemu-user-static || sudo apt-get install -y qemu-user
 ```
 
 若系统只有 `qemu-arm-static`，`tests/run_all.sh` 会把它临时映射为 `qemu-arm`，以便沿用既有 ARM 用例的探测方式。
