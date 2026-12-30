@@ -35,7 +35,7 @@
 
 新增节点对话框的标签为 Shadowsocks、Xray、Trojan / HY2 / AnyTLS 三个；Hysteria2、AnyTLS 等通过 Trojan 类别下的核心选项配置。协议、传输和安全层须符合界面与后台校验，不能任意组合。
 
-当前包内主要组件：Xray **26.6.1**、Hysteria2 **2.14.0**、shadowsocks-libev **3.3.6**、Trojan-Go **0.10.10**、AnyTLS **0.0.13-merlin.1**、ss-curl **8.10.1**。完整 **26 个二进制**的来源、版本和 SHA-256 见清单；这里列的是包内版本。
+当前包内主要组件：Xray **26.6.1**、Hysteria2 **2.14.1**、shadowsocks-libev **3.3.6**、Trojan-Go **0.10.10**、AnyTLS **0.0.13-merlin.1**、ss-curl **8.10.1**。完整 **26 个二进制**的来源、版本和 SHA-256 见清单；这里列的是包内版本。
 
 本项目基于 [cary-sas/v2ray_bin](https://github.com/cary-sas/v2ray_bin)，其上游衍生自 [fancyss_arm380](https://github.com/hq450/fancyss_history_package/tree/master/legacy/fancyss_arm380)。R7000 是主要验证设备；同为 380 平台不代表其他机型、固件版本都已实测。
 
@@ -198,7 +198,7 @@ git clone --depth 1 --filter=blob:none --sparse \
 cd Source/v2ray_bin-main
 git sparse-checkout set --no-cone \
   '/380_armv5/curl/v8.10.1/*' \
-  '/380_armv5/hysteria/latest.txt' '/380_armv5/hysteria/v2.14.0/*' \
+  '/380_armv5/hysteria/latest.txt' '/380_armv5/hysteria/v2.14.1/*' \
   '/380_armv5/naive/latest.txt' '/380_armv5/naive/v127.0.6533.64-1/*' \
   '/380_armv5/shadowsocks-libev/v3.3.6/ss-local' \
   '/380_armv5/shadowsocks-libev/v3.3.6/ss-redir' \

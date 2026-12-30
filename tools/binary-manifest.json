@@ -137,12 +137,12 @@
     },
     {
       "name": "hysteria",
-      "version": "v2.14.0",
-      "source": "Source/v2ray_bin-main/380_armv5/hysteria/v2.14.0/hysteria",
+      "version": "v2.14.1",
+      "source": "Source/v2ray_bin-main/380_armv5/hysteria/v2.14.1/hysteria",
       "destination": "shadowsocks/bin/hysteria",
-      "bytes": 5612040,
-      "sha256": "906ffde7eccb209d8b1dd16e78fc42b8d80f2db8d3bef9715a96c6628eeec206",
-      "source_md5": "90c7faa9b3cb574c49934b4feac02b30",
+      "bytes": 5737428,
+      "sha256": "86668c577ffb2e63cfa3d5703ced1300606d50aafded649d5bd2fec1f8441e95",
+      "source_md5": "bdf1b2fcbc4d1e2d3eeeebc9822c7b28",
       "architecture": "ELF32 little-endian ARM"
     },
     {
