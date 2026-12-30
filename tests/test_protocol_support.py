@@ -24,7 +24,7 @@ DEFAULTS = dict(ss_basic_server="127.0.0.1", ss_basic_port="443", ss_basic_passw
                 ss_basic_v2ray_uuid="12345678-1234-1234-1234-123456789abc", ss_basic_v2ray_network="tcp",
                 ss_basic_v2ray_network_security="tls", ss_basic_fingerprint="chrome", ss_basic_v2ray_mux_concurrency="13",
                 ss_basic_v2ray_network_host="one.example,two.example", ss_basic_v2ray_network_path="/path",
-                ss_basic_v2ray_serviceName="test", ss_basic_v2ray_network_tlshost="", ss_basic_method="2022-blake3-aes-128-gcm")
+                ss_basic_v2ray_serviceName="test", ss_basic_v2ray_network_tlshost="one.example", ss_basic_trojan_sni="one.example", ss_basic_method="2022-blake3-aes-128-gcm")
 
 
 class ProtocolSupport(unittest.TestCase):

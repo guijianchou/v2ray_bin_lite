@@ -105,7 +105,10 @@ apply_nat_rules || exit 22
                 self.assertEqual(legacy, normal)
                 state, config, rules = legacy
                 self.assertEqual(state, f"ACTIVE={auto} VISION={1 - auto} ORIG=1")
-                self.assertEqual(config["outbounds"][0], primary)
+                generated_primary = json.loads(json.dumps(config["outbounds"][0]))
+                user = generated_primary["settings"]["vnext"][0]["users"][0]
+                self.assertEqual(user.pop("packetEncoding", None), "xudp")
+                self.assertEqual(generated_primary, primary)
                 if auto:
                     self.assertEqual(config["outbounds"][1]["settings"]["vnext"][0]["users"][0]["flow"],
                                      "xtls-rprx-vision-udp443")

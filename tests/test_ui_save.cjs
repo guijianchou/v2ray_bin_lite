@@ -72,6 +72,8 @@ function fixture(kind = 'Trojan') {
     ssconf_basic_node: '1', ss_basic_mode: '2', ss_basic_server: 'example.com',
     ss_basic_port: '443', ss_basic_password: 'demo-password', ss_basic_method: 'aes-128-gcm',
     ss_basic_v2ray_uuid: '11111111-1111-4111-8111-111111111111',
+    ss_basic_v2ray_network_tlshost: 'www.example.com',
+    ss_basic_trojan_sni: 'www.example.com',
     ss_basic_trojan_binary: kind === 'Hysteria2' ? kind : 'Trojan',
     ss_basic_udp_sync: '2', ss_basic_ssh_port: '22', ss_basic_hy2_cc_mode: 'brutal',
     ss_basic_hy2_fast_open: '1', ss_basic_hy2_lazy: '1',
@@ -427,6 +429,7 @@ test('Subscription groups remain available while unused load-balancer fields are
 function installHy2Pair(c) {
   Object.assign(c.db_ss, {
     ssconf_basic_name_1: 'HY2 A', ssconf_basic_trojan_binary_1: 'Hysteria2',
+    ssconf_basic_trojan_sni_1: 'a.example.com', ssconf_basic_trojan_sni_2: 'b.example.com',
     ssconf_basic_server_1: 'a.example.com', ssconf_basic_port_1: '443',
     ssconf_basic_password_1: encode('auth-A'), ssconf_basic_mode_1: '2',
     ssconf_basic_hy2_json_1: encode(JSON.stringify({obfs:{type:'gecko',gecko:{password:'secret-A',minPacketSize:600,maxPacketSize:1100}},bandwidth:{up:'15 mbps',down:'60 mbps'}})),
@@ -635,7 +638,7 @@ test('Confirmed main saves advance the baseline without absorbing edits typed du
 
 test('Full initialization preserves legacy index-zero endpoints and HY2 settings alongside ordinary nodes', () => {
   const {context:c,E}=fixture('Hysteria2');installHy2Pair(c);
-  Object.assign(c.db_ss,{ssconf_basic_node:'0',ss_basic_type:'4',ss_basic_trojan_binary:'Hysteria2',ss_basic_server:'old.example.com',ss_basic_port:'8443',ss_basic_password:encode('old-auth'),ssconf_basic_hy2_json_0:encode('{"bandwidth":{"up":"7 mbps","down":"11 mbps"}}'),ssconf_basic_hy2_cc_mode_0:'brutal',ssconf_basic_hy2_fast_open_0:'0',ssconf_basic_hy2_lazy_0:'0'});
+  Object.assign(c.db_ss,{ssconf_basic_node:'0',ss_basic_type:'4',ss_basic_trojan_binary:'Hysteria2',ss_basic_server:'old.example.com',ss_basic_port:'8443',ss_basic_password:encode('old-auth'),ss_basic_trojan_sni:'old.example.com',ssconf_basic_hy2_json_0:encode('{"bandwidth":{"up":"7 mbps","down":"11 mbps"}}'),ssconf_basic_hy2_cc_mode_0:'brutal',ssconf_basic_hy2_fast_open_0:'0',ssconf_basic_hy2_lazy_0:'0'});
   for(const name of ['mount_node_dialog','show_menu','update_ssh_bypass_form','toggle_func','version_show','hook_event','detect','refresh_udp_runtime'])c[name]=()=>{};
   c.menu_hook=()=>{};c.init();
   assert.equal(E('ssconf_basic_node').value,'0');assert.equal(E('ss_basic_trojan_binary').value,'Hysteria2');assert.equal(c.is_hy2_node(),true);
@@ -650,7 +653,7 @@ test('Full initialization preserves legacy index-zero endpoints and HY2 settings
 
 test('Invalid zero selection cannot manufacture a normal node and a real legacy snapshot caches updated endpoints', () => {
   const {context:c,E}=fixture('Trojan');E('ssconf_basic_node').value='0';c.save();assert.equal(c.posts.length,0);
-  Object.assign(c.db_ss,{ssconf_basic_node:'0',ss_basic_type:'4',ss_basic_trojan_binary:'Hysteria2',ss_basic_server:'old.example.com',ss_basic_password:encode('auth'),ss_basic_port:'443'});
+  Object.assign(c.db_ss,{ssconf_basic_node:'0',ss_basic_type:'4',ss_basic_trojan_binary:'Hysteria2',ss_basic_server:'old.example.com',ss_basic_password:encode('auth'),ss_basic_port:'443',ss_basic_trojan_sni:'old.example.com'});
   c.loadAllConfigs();E('ss_basic_server').value='new.example.com';c.push_data=c.actualPushData;c.showSSLoadingBar=()=>{};c.save();
   const save=c.requests.filter(r=>r.url==='/applydb.cgi?p=ss').pop();assert(save);save.success('ok');
   E('ssconf_basic_node').value='2';c.ss_node_sel();E('ssconf_basic_node').value='0';c.ss_node_sel();assert.equal(E('ss_basic_server').value,'new.example.com');
@@ -676,7 +679,9 @@ function installVlessPair(c) {
     ssconf_basic_v2ray_uuid_1:'22222222-2222-2222-2222-222222222222',
     ssconf_basic_v2ray_headtype_tcp_1:'http', ssconf_basic_v2ray_network_host_1:'header.example.com',
     ssconf_basic_v2ray_network_path_1:'/original', ssconf_basic_v2ray_network_security_1:'tls',
-    ssconf_basic_name_3:'VLESS B', ssconf_basic_v2ray_network_3:'tcp', ssconf_basic_v2ray_network_security_3:'tls'
+    ssconf_basic_v2ray_network_tlshost_1:'www.example.com',
+    ssconf_basic_name_3:'VLESS B', ssconf_basic_v2ray_network_3:'tcp', ssconf_basic_v2ray_network_security_3:'tls',
+    ssconf_basic_v2ray_network_tlshost_3:'www.example.com'
   });
 }
 const vmessImport = {add:'imported.example.com',port:'8443',id:'11111111-1111-1111-1111-111111111111',

@@ -126,10 +126,9 @@ CI 工作流：`.github/workflows/offline-tests.yml`。推送或拉取请求时�
 | 编号 | 用例 | 含义 |
 |---|---|---|
 | F-DNS-01 | `test_finding_f_dns_01_chn_mode_dnsmasq_has_no_foreign_fallback` | 大陆白名单下 dnsmasq 只有 `127.0.0.1#7913`，dns2socks 卡住时没有备用上游 |
-| F-CTF-01 | `test_finding_f_ctf_01_apply_does_not_disable_or_warn_broadcom_ctf` | `ssconfig.sh` 在安装 TPROXY 时不读取、不关闭、不警告 Broadcom CTF |
 | F-IDLE-01 | `test_finding_f_idle_01_xray_connidle_exceeds_router_udp_conntrack_timeout` | 现场 UDP conntrack 超时 30s，Xray `connIdle` 为 180s，插件未对齐 |
 
-这三条当前按设计会失败，因此标成 expected failure。它们记录的是风险，不是测试基础设施损坏。
+F-DNS-01 与 F-IDLE-01 当前按设计会失败，因此标成 expected failure。F-CTF-01 已改为只提示、不改 `ctf_disable`。
 
 ## 7. 本轮发现（按优先级）
 
@@ -143,13 +142,12 @@ CI 工作流：`.github/workflows/offline-tests.yml`。推送或拉取请求时�
 - 影响：大陆白名单是国外优先。不在 CDN 加速名单里的域名都走 dns2socks。代理或 dns2socks 卡住时，页面会一直等到超时；刷新后若解析恢复就能打开。这与“偶发卡顿 10 秒以上、刷新后恢复”相符。现场 QUIC 探测已通过，因此 DNS 单点比 QUIC 本身更可疑。
 - 方向（不在本轮修改）：为 dnsmasq 增加受控备用上游，或在 dns2socks 失败时降级到国内 DNS，并避免把国内域名绑死在代理 DNS 上。
 
-### P1 — F-CTF-01 TPROXY 路径不处理 Broadcom CTF
+### P1 — F-CTF-01 TPROXY 路径提示 Broadcom CTF
 
-- 位置：`shadowsocks/ss/ssconfig.sh` 全文不读取 `ctf_disable`；状态页只在 `ss_proc_status.sh` 展示。
+- 位置：`load_nat` 在 `mangle=1` 且 `ctf_disable=0` 时打一条日志，不修改 `ctf_disable`。
 - 现场：`ctf_disable=[0]`，CTF/FA 模块已加载。
-- 复现：xfail `F-CTF-01`。
-- 影响：CTF 可能让已加速流绕过 iptables。NAT REDIRECT 或 mangle TPROXY 一旦被绕过，FORWARD 兜底会把漏网 TCP 判成应代理却未接管，从而 `tcp-reset`。现场 `SHADOWSOCKS_FWD_CHN` 上 133 次 TCP reset 与此相容，也可能来自重启窗口里的新连接。离线测试无法证明 CTF 一定绕过了规则。
-- 方向：apply 时在 TPROXY/REDIRECT 生效期间关闭或明确提示 CTF，并在状态页把 `ctf_disable=0` 标成风险。
+- 复现：`test_ctf_warning_is_logged_without_changing_ctf_disable`。
+- 影响：CTF 可能让已加速流绕过 iptables。本轮只提示，不关闭 CTF。
 
 ### P2 — F-IDLE-01 Xray connIdle 与现场 UDP conntrack 不一致
 
