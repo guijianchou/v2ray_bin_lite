@@ -2,12 +2,12 @@
 
 面向网件 **R7000 / koolshare 梅林 380 / ARMv7（Linux 2.6.36.4）** 的代理插件，重点维护 Xray、UDP 分流、DNS 与旧固件兼容性。本仓库是 v2ray_bin_lite 的稳定版分支，插件以 koolshare 软件中心的 `shadowsocks` 包名发布。
 
-[![版本](https://img.shields.io/badge/version-5.4.7-blue)](CHANGELOG.md)
+[![版本](https://img.shields.io/badge/version-5.4.8-blue)](CHANGELOG.md)
 ![平台](https://img.shields.io/badge/platform-R7000%20%2F%20Merlin%20380%20ARMv7-green)
 ![内核](https://img.shields.io/badge/kernel-Linux%202.6.36.4-lightgrey)
 ![支持范围](https://img.shields.io/badge/network-IPv4-orange)
 
-**当前版本 5.4.7** · 仅 IPv4 · [变更记录](CHANGELOG.md) · [修复与验收报告](docs/review-5.4.7.md) · [二进制来源清单](tools/binary-manifest.json)
+**当前版本 5.4.8** · 仅 IPv4 · [变更记录](CHANGELOG.md) · [修复与验收报告](docs/review-5.4.8.md) · [二进制来源清单](tools/binary-manifest.json)
 
 > [!WARNING]
 > 升级前先看 [6. 停止维护和删减功能](#6-停止维护和删减功能)：订阅与链接导入、本地聚合、HAProxy 等已删减；整包升级只使用本项目发布包，不要用上游整包覆盖。
@@ -42,7 +42,7 @@
 ## 2. 安装与升级
 
 1. 备份节点和插件配置，保留可回退的安装包。
-2. 从 [Releases](https://github.com/guijianchou/v2ray_bin_lite/releases) 获取本项目离线包，或按下方方法构建；在 koolshare 软件中心选择对应版本安装包（本版名称为 `shadowsocks-5.4.7.tar.gz`）。安装前用 Release 附带的 `.sha256` 文件核对离线包的 SHA-256，校验不一致时不要安装，重新下载后再核对。
+2. 从 [Releases](https://github.com/guijianchou/v2ray_bin_lite/releases) 获取本项目离线包，或按下方方法构建；在 koolshare 软件中心选择对应版本安装包（本版名称为 `shadowsocks-5.4.8.tar.gz`）。安装前用 Release 附带的 `.sha256` 文件核对离线包的 SHA-256，校验不一致时不要安装，重新下载后再核对。
 3. 升级后强制刷新浏览器页面，检查节点、模式及 UDP/DNS 设置，再保存应用。
 4. 打开“详细状态”，核对实际运行节点、核心进程、DNS 与 UDP 生效状态。
 
@@ -155,7 +155,7 @@ UDP 业务与 H3 探针 → 派生 agentout-udp，使用客户端 -udp443
 - 强制 UDP 故障后的恢复、UDP443 游戏、非 443 Game 连续性、重建时 WAN 流量与长期 CPU/内存负载仍需实机验收。
 - 新增 drops 观察本身不新增 sysctl、GC 或缓冲调整（Xray 启动时的 GOGC/GOMEMLIMIT 设置为既有行为）；先关联同 socket 增量与业务现象。本版仍无完整 IPv6 透明代理支持。
 
-修复触发条件、当前行为和验收边界见 [5.4.7 报告](docs/review-5.4.7.md)。5.4.6 的 HOLD、QUIC 守卫与快照设计仍见 [5.4.6 报告](docs/review-5.4.6.md)。
+修复触发条件、当前行为和验收边界见 [5.4.8 报告](docs/review-5.4.8.md)。5.4.7 的 HOLD、QUIC 守卫与在线更新仍见 [5.4.7 报告](docs/review-5.4.7.md)。5.4.6 的 HOLD、QUIC 守卫与快照设计仍见 [5.4.6 报告](docs/review-5.4.6.md)。
 
 ### 6.1 已删减功能
 
@@ -190,7 +190,7 @@ node tests/test_ui_socks5.cjs
 
 回归请串行运行：用例大量反复生成规则，慢机器上并行跑多个模块会因子进程超时误报。`verify`/`sync`/`build` 都依赖本地 Source 输入（见下），干净克隆里没有 `Source/` 时 `verify` 会直接报错，这不是包内二进制损坏。
 
-打包前先准备与 [来源清单](tools/binary-manifest.json) 对应的本地 Source 输入。拉取上游 [cary-sas/v2ray_bin](https://github.com/cary-sas/v2ray_bin) 时只拉清单中每个 binary 所在的文件夹，不必全量克隆：`380_armv5/` 下对应组件的版本目录（含 `latest.txt` 与 `md5sum.txt`），以及 `shadowsocks/bin/` 中清单列出的 16 个文件（base64_encode、cdns、chinadns、chinadns-ng、chinadns1、dns2socks、dnsmasq、haveged、httping、https_dns_proxy、jq、koolbox、resolveip、rss-local、rss-redir、smartdns）。版本以清单 `source` 字段为准，下例为 5.4.7 对应版本：
+打包前先准备与 [来源清单](tools/binary-manifest.json) 对应的本地 Source 输入。拉取上游 [cary-sas/v2ray_bin](https://github.com/cary-sas/v2ray_bin) 时只拉清单中每个 binary 所在的文件夹，不必全量克隆：`380_armv5/` 下对应组件的版本目录（含 `latest.txt` 与 `md5sum.txt`），以及 `shadowsocks/bin/` 中清单列出的 16 个文件（base64_encode、cdns、chinadns、chinadns-ng、chinadns1、dns2socks、dnsmasq、haveged、httping、https_dns_proxy、jq、koolbox、resolveip、rss-local、rss-redir、smartdns）。版本以清单 `source` 字段为准，下例为 5.4.8 对应版本：
 
 ```sh
 git clone --depth 1 --filter=blob:none --sparse \
@@ -221,12 +221,12 @@ cd ../..
 
 ```sh
 python3 tools/build_package.py verify
-python3 tools/build_package.py build --output dist/shadowsocks-5.4.7.tar.gz
+python3 tools/build_package.py build --output dist/shadowsocks-5.4.8.tar.gz
 ```
 
 `verify` 只做二进制来源、ARM ELF、哈希核验，并拒绝 `bin/` 中未列入分发清单的组件；`build` 会按 `binaries.list` 把 Source 二进制同步进 `shadowsocks/bin/` 并更新 manifest，再生成离线包及 `.sha256`、`.binaries.json`，脚本 LF/无 BOM、退役文件、归档权限与逐文件校验在 build 时执行。工具不下载或改写 Source。
 
-各版的回归覆盖、通过/跳过计数与证据边界记录在对应的修复与验收报告中（当前版见 [5.4.7 报告](docs/review-5.4.7.md)），README 不再复制会随版本过期的数字。WSL 未安装 Node 时，可通过 `NODE_BIN` 指定可执行文件供状态 UI 消费测试使用；本地/QEMU 检查不替代路由器实机验证。
+各版的回归覆盖、通过/跳过计数与证据边界记录在对应的修复与验收报告中（当前版见 [5.4.8 报告](docs/review-5.4.8.md)），README 不再复制会随版本过期的数字。WSL 未安装 Node 时，可通过 `NODE_BIN` 指定可执行文件供状态 UI 消费测试使用；本地/QEMU 检查不替代路由器实机验证。
 
 路由器上另有 `shadowsocks/scripts/ss_pack.sh`，可把当前安装重打包为 `shadowsocks.tar.gz`，供自救或迁移时使用。
 
