@@ -72,15 +72,12 @@ iptables -t mangle -I SHADOWSOCKS 2 -p udp --dport 443 -j RETURN || exit 3
             "dnsmasq has a single foreign upstream and no fallback",
         )
 
-    @unittest.expectedFailure
-    def test_finding_f_ctf_01_apply_does_not_disable_or_warn_broadcom_ctf(self):
-        """F-CTF-01: 现场 CTF 开启时，apply 路径既不关闭也不警告硬件加速可能绕过 TPROXY。"""
+    def test_ctf_warning_is_logged_without_changing_ctf_disable(self):
         from pathlib import Path
         source = (Path(__file__).resolve().parents[1] / "shadowsocks/ss/ssconfig.sh").read_text(encoding="utf-8")
-        self.assertTrue(
-            "ctf_disable" in source or "CTF" in source,
-            "ssconfig.sh never reads or disables Broadcom CTF while installing TPROXY",
-        )
+        self.assertIn("ctf_disable", source)
+        self.assertIn("本次只提示，不修改 ctf_disable", source)
+        self.assertNotIn("nvram set ctf_disable", source)
 
     @unittest.expectedFailure
     def test_finding_f_idle_01_xray_connidle_exceeds_router_udp_conntrack_timeout(self):

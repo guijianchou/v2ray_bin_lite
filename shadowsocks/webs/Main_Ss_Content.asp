@@ -518,6 +518,19 @@ function isValidHy2IPv4(host) {
 	return true;
 }
 
+function isIpv6NodeAddress(host) {
+	host = String(host || "").replace(/^\s+|\s+$/g, "");
+	if (!host) return false;
+	if (host.charAt(0) == "[" && host.charAt(host.length - 1) == "]") return true;
+	return host.indexOf(":") != -1;
+}
+
+function rejectIpv6NodeAddress(host) {
+	if (!isIpv6NodeAddress(host)) return true;
+	alert("本插件不支持 IPv6 节点地址，请改用域名或 IPv4。");
+	return false;
+}
+
 function isValidHy2ServerHost(host) {
 	if (!host || host.length > 254) {
 		return false;
@@ -586,8 +599,12 @@ function validateHy2Endpoint(prefix) {
 		alert("错误！Hysteria2 服务器地址和认证密码不能为空！");
 		return false;
 	}
+	if (isIpv6NodeAddress(server)) {
+		alert("本插件不支持 IPv6 节点地址，请改用域名或 IPv4。");
+		return false;
+	}
 	if (!isValidHy2ServerHost(server)) {
-		alert("错误！Hysteria2 服务器地址必须是合法域名、IPv4 或方括号 IPv6，如 example.com、1.2.3.4、[2001:db8::1]！");
+		alert("错误！Hysteria2 服务器地址必须是合法域名或 IPv4，如 example.com、1.2.3.4！");
 		return false;
 	}
 	if (!/^[0-9]+(?:-[0-9]+)?(?:,[0-9]+(?:-[0-9]+)?)*$/.test(portSpec)) {
@@ -877,6 +894,9 @@ function readXrayForm(prefix) {
 			if (!server) {
 				throw new Error("服务器地址不能为空。");
 			}
+			if (isIpv6NodeAddress(server)) {
+				throw new Error("本插件不支持 IPv6 节点地址，请改用域名或 IPv4。");
+			}
 			if (!/^[1-9][0-9]*$/.test(port) || Number(port) > 65535) {
 				throw new Error("端口必须是 1-65535 的正整数（不能含前导零或空格）。");
 			}
@@ -891,6 +911,9 @@ function readXrayForm(prefix) {
 			}
 			if (!muxEffective && concurrency !== "" && (!/^[1-9][0-9]*$/.test(concurrency) || Number(concurrency) > 1024)) {
 				concurrency = "";
+			}
+			if ((security == "tls" || security == "reality") && !tlshost && !(network == "ws" && host)) {
+				throw new Error("TLS/REALITY 需要填写 SNI，不能为空。");
 			}
 			if (protocol == "vless" && security == "reality") {
 				if (!/^[A-Za-z0-9_-]{43}$/.test(publicKey)) {
@@ -1049,6 +1072,15 @@ function save(customTitle) {
 	E("ss_basic_server").value = $.trim($("#ss_basic_server").val());
 	E("ss_basic_port").value = $.trim($("#ss_basic_port").val());
 	if (E("ss_basic_trojan_sni")) E("ss_basic_trojan_sni").value = $.trim($("#ss_basic_trojan_sni").val());
+	if (!rejectIpv6NodeAddress(E("ss_basic_server").value)) return false;
+	if (E("trojan_sni_basic_tr") && E("trojan_sni_basic_tr").style.display != "none" && E("ss_basic_trojan_binary")) {
+		var trojanSni = E("ss_basic_trojan_sni") ? $.trim(E("ss_basic_trojan_sni").value) : "";
+		var trojanHost = E("ss_basic_v2ray_network_host") ? $.trim(E("ss_basic_v2ray_network_host").value) : "";
+		if (!trojanSni && !(E("ss_basic_trojan_binary").value == "Trojan-Go" && trojanHost)) {
+			alert("TLS 需要填写 SNI，不能为空。");
+			return false;
+		}
+	}
 	if (hy2_on && !validateHy2GlobalJson()) {
 		return false;
 	}
@@ -2842,6 +2874,7 @@ function add_ss_node_conf(flag) { //点击添加按钮动作
 	if (flag == "v2ray" && !xrayInput) return false;
 	var hy2_on = flag == "trojan" && E("ss_node_table_trojan_binary").value == "Hysteria2";
 	if (hy2_on && !validateHy2GlobalJson("ss_node_table_")) return false;
+	if (!rejectIpv6NodeAddress(E("ss_node_table_server") ? E("ss_node_table_server").value : "")) return false;
 	var savedSession = nodeEditorSession;
 	var ns = {};
 	var p = "ssconf_basic";
@@ -3201,6 +3234,7 @@ function edit_ss_node_conf(flag) { //编辑节点功能，数据重写
 	if (flag == "v2ray" && !xrayInput) return false;
 	var hy2_on = flag == "trojan" && E("ss_node_table_trojan_binary").value == "Hysteria2";
 	if (hy2_on && !validateHy2GlobalJson("ss_node_table_")) return false;
+	if (!rejectIpv6NodeAddress(E("ss_node_table_server") ? E("ss_node_table_server").value : "")) return false;
 	var savedSession = nodeEditorSession;
 	var ns = {};
 	var p = "ssconf_basic";

@@ -356,6 +356,7 @@ nvram(){ :; }
 ss_arg(){ :; }
 start_haveged(){ :; }
 hy2_validate_final_json(){ return 0; }
+hy2_prepare_current_profile(){ HY2_PROFILE_SERVER=example.com; HY2_PROFILE_PORT=443; HY2_PROFILE_PASSWORD=pw; HY2_PROFILE_SNI=sni.example; HY2_PROFILE_INSECURE=0; return 0; }
 set_lock(){ :; }
 unset_lock(){ echo UNLOCK >> "$LOG"; }
 set_ulimit(){ :; }
@@ -372,6 +373,7 @@ sleep(){ command sleep "$@"; }
             values = {"LOG": str(log), "LOG_FILE": str(log), "PATH": temporary + ":" + os.environ["PATH"],
                       "ss_basic_type": node_type, "ss_basic_trojan_binary": protocol, "SS2022": ss2022,
                       "ss_basic_server": "example.com", "ss_basic_port": "443", "ss_basic_enable": "1",
+                      "ss_basic_trojan_sni": "sni.example",
                       "ss_foreign_dns": dns, "DNSF_PORT": dnsport, "mangle": "1" if udp_enabled else "",
                       "ACTION": action, "CONFIG_FILE": str(directory / "unused.json"),
                       "SS_FIREWALL_HOLD_FILE": str(directory / "hold.expected"),

@@ -233,7 +233,7 @@ ss_basic_type=0; ss_basic_ss_v2ray_plugin=0; mangle=1
             redir = function("start_ss_redir").replace("/var/run/shadowsocks.pid", shlex.quote(tmp + "/ss.pid"))
             anytls = function("start_anytls").replace("/koolshare/bin", shlex.quote(tmp)).replace("/tmp/anytls.log", shlex.quote(tmp + "/anytls.log"))
             script = FUNCTIONS + "\n" + MOCKS + "\n" + redir + "\n" + anytls + "\n" + body
-            script += '\nstart_ss_redir\nss_basic_server=1.2.3.4; ss_basic_port=443; ss_basic_password=pw\nstart_anytls\nwait\nss_lifecycle_unlock\n'
+            script += '\nstart_ss_redir\nss_basic_server=1.2.3.4; ss_basic_port=443; ss_basic_password=pw; ss_basic_trojan_sni=sni.example\nstart_anytls\nwait\nss_lifecycle_unlock\n'
             res = subprocess.run(["bash"], input=script, capture_output=True, text=True, timeout=10)
             self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
             lines = fd_log.read_text().splitlines()

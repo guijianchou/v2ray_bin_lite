@@ -672,6 +672,9 @@ is_retired_xray_aggregate_node(){
 resolv_server_ip(){
 	local original="${SS_CONFIG_SERVER_ORIGINAL:-$ss_basic_server}" resolver ok=0
 	local SS_BOOTSTRAP_IP="" SS_BOOTSTRAP_IPS="" SS_BOOTSTRAP_RESOLVER=""
+	if type ss_reject_ipv6_server >/dev/null 2>&1; then
+		ss_reject_ipv6_server "$original" || return 1
+	fi
 	[ "$ss_basic_type" != 3 ] || [ "$ss_basic_v2ray_use_json" != 1 ] || return 0
 	resolver=$(get_server_resolver)
 	ss_basic_server_ip=""
@@ -2114,6 +2117,10 @@ hy2_spawn() {
 }
 
 start_hy2() {
+	if [ -z "$ss_basic_trojan_sni" ]; then
+		echo_date "Hysteria2 需要填写 SNI，不能为空。"
+		close_in_five
+	fi
 	if ! hy2_validate_final_json "$HY2_CONFIG_FILE"; then
 		echo_date "Hysteria2 最终配置校验失败，已阻止启动。"
 		close_in_five
@@ -2125,6 +2132,10 @@ start_hy2() {
 
 start_anytls(){
 	cd /koolshare/bin
+	if [ -z "$ss_basic_trojan_sni" ]; then
+		echo_date "AnyTLS 需要填写 SNI，不能为空。"
+		close_in_five
+	fi
 	set -- -socks 127.0.0.1:23456 -nat 0.0.0.0:3333 -s "${SS_CONFIG_SERVER_ORIGINAL:-$ss_basic_server}:$ss_basic_port" -p "$ss_basic_password"
 	[ -n "$ss_basic_trojan_sni" ] && set -- "$@" -sni "$ss_basic_trojan_sni"
 	[ "$ss_basic_allowinsecure" = "1" ] && set -- "$@" -insecure
@@ -3760,6 +3771,9 @@ load_nat(){
 	done
 	echo_date "加载nat规则!"
 	#create_ipset
+	if [ "$mangle" = "1" ] && [ "$(nvram get ctf_disable)" = "0" ]; then
+		echo_date "提示：当前已启用 UDP TPROXY，但 Broadcom CTF 仍开启（ctf_disable=0）。硬件加速可能绕过透明代理。本次只提示，不修改 ctf_disable。"
+	fi
 	add_white_black_ip || return 1
 	apply_nat_rules || return 1
 	# DNS劫持是独立事务：失败状态必须保留，不能用关闭插件掩盖；TCP错误仍向上传播。

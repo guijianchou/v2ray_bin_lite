@@ -149,6 +149,7 @@ printf 'STATE=%s\\n' "${{DB[ss_runtime_dns_query_state]}}"
             ss_basic_v2ray_network_flow="xtls-rprx-vision",
             ss_basic_v2ray_mux_enable="0",
             ss_basic_password="secret",
+            ss_basic_trojan_sni="www.apple.com",
             ss_basic_method="2022-blake3-aes-128-gcm",
         )
         def run_outbounds(proto="vless", **overrides):

@@ -22,6 +22,27 @@ ss_xray_trim(){
 	printf '%s' "$1" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
 }
 
+# IPv4-only plugin: reject IPv6 literals, including the bracket form used by Hysteria2.
+ss_server_is_ipv6(){
+	local host="$1"
+	case "$host" in
+		\[*\]*) host=${host#\[}; host=${host%\]} ;;
+	esac
+	case "$host" in
+		*:*) return 0 ;;
+	esac
+	return 1
+}
+
+ss_reject_ipv6_server(){
+	local host="$1"
+	if ss_server_is_ipv6 "$host"; then
+		echo_date "本插件不支持 IPv6 节点地址，请改用域名或 IPv4。" >&2
+		return 1
+	fi
+	return 0
+}
+
 # Extract the effective non-empty outbounds array from a decoded custom Xray JSON
 # file (or stdin). Detection and generation share this legacy fallback contract.
 # Both runtime and webtest enforce the same outbounds-only contract (dropping
@@ -49,13 +70,26 @@ ss_xray_validate_custom_outbounds(){
 		(map(select((.protocol // "") != "freedom" or (.tag // "") != "fragment")) | .[0] // {}) as $o
 		| ($o.protocol // "") as $p
 		| ($o.settings | if type == "object" then . else {} end) as $s
-		| if ($p == "vmess" or $p == "vless") then
+		| def addr:
+			if ($p == "vmess" or $p == "vless") then ($s.vnext[0].address // "")
+			elif ($p == "socks" or $p == "trojan" or $p == "trojan-go" or $p == "shadowsocks") then ($s.servers[0].address // "")
+			else "" end;
+		  def ipv6: (addr | index(":")) != null;
+		  def sni:
+			(($o.streamSettings.security // "none") as $sec
+			 | if $sec == "tls" then ($o.streamSettings.tlsSettings.serverName // "")
+			   elif $sec == "reality" then ($o.streamSettings.realitySettings.serverName // "")
+			   else "ok" end);
+		  if ipv6 then "IPV6"
+		  elif ($p == "vmess" or $p == "vless") then
 			if (($s.vnext | type) == "array" and ($s.vnext | length) > 0
-			    and (($s.vnext[0] | if type == "object" then .address else null end) | type == "string" and length > 0)) then "OK"
+			    and (($s.vnext[0] | if type == "object" then .address else null end) | type == "string" and length > 0)) then
+				if ((($o.streamSettings.security // "none") == "tls" or ($o.streamSettings.security // "none") == "reality") and sni == "") then "SNI" else "OK" end
 			else "BAD_VNEXT:" + $p end
 		  elif ($p == "socks" or $p == "trojan" or $p == "trojan-go" or $p == "shadowsocks") then
 			if (($s.servers | type) == "array" and ($s.servers | length) > 0
-			    and (($s.servers[0] | if type == "object" then .address else null end) | type == "string" and length > 0)) then "OK"
+			    and (($s.servers[0] | if type == "object" then .address else null end) | type == "string" and length > 0)) then
+				if ((($o.streamSettings.security // "none") == "tls" or ($o.streamSettings.security // "none") == "reality") and sni == "") then "SNI" else "OK" end
 			else "BAD_SERVERS:" + $p end
 		  else "OK" end
 	' 2>/dev/null) || { SS_XRAY_CUSTOM_ERR="自定义JSON出站结构解析失败。"; return 1; }
@@ -66,6 +100,12 @@ ss_xray_validate_custom_outbounds(){
 			return 1 ;;
 		BAD_SERVERS:*)
 			SS_XRAY_CUSTOM_ERR="自定义JSON的 ${status#BAD_SERVERS:} 主出站缺少标准 settings.servers[0].address 结构（本插件暂不支持简式 settings.address 写法），请改用标准 servers 结构。"
+			return 1 ;;
+		IPV6)
+			SS_XRAY_CUSTOM_ERR="本插件不支持 IPv6 节点地址，请改用域名或 IPv4。"
+			return 1 ;;
+		SNI)
+			SS_XRAY_CUSTOM_ERR="自定义JSON的 TLS/REALITY 出站缺少 SNI（serverName），请补全后再保存。"
 			return 1 ;;
 		*)
 			SS_XRAY_CUSTOM_ERR="自定义JSON出站结构无效。"
@@ -144,6 +184,7 @@ ss_xray_outbounds(){
 	if [ -z "$server" ]; then
 		echo_date "节点服务器地址不能为空。" >&2; return 1
 	fi
+	ss_reject_ipv6_server "$server" || return 1
 	case "$port" in
 		''|0*|*[!0-9]*) echo_date "节点端口无效（必须为 1-65535 整数）：$port" >&2; return 1 ;;
 	esac
@@ -204,6 +245,12 @@ ss_xray_outbounds(){
 	esac
 	[ "$security" = "none" ] && security=""
 	[ "$flow" = "none" ] && flow=""
+	if [ "$security" = "tls" ] || [ "$security" = "reality" ]; then
+		if [ -z "$sni" ]; then
+			echo_date "TLS/REALITY 需要填写 SNI（serverName），不能为空。" >&2
+			return 1
+		fi
+	fi
 	if [ -n "$flow" ]; then
 		if [ "$protocol" != "vless" ] || [ "$network" != "tcp" ] || [ "$tcpheader" = "http" ] || { [ "$security" != "tls" ] && [ "$security" != "reality" ]; }; then
 			echo_date "提示：当前传输/安全组合不支持流控（$flow），已自动忽略残留流控字段。" >&2
@@ -258,7 +305,10 @@ ss_xray_outbounds(){
 			     {tcpSettings:{header:{type:"http",request:{path:["/"],headers:{Host:($hosts|split(","))}}}}} else {} end)
 			+ (if enabled($fragment) then {sockopt:{dialerProxy:"fragment"}} else {} end);
 		def user: if $protocol == "vmess" then {id:$uuid,alterId:($alterid|tonumber),security:$cipher}
-			else {id:$uuid,encryption:"none",level:1} + (if $flow == "" then {} else {flow:$flow} end) end;
+			else {id:$uuid,encryption:"none",level:1}
+				+ (if $flow == "" then {} else {flow:$flow} end)
+				+ (if $protocol == "vless" and $mux != "1" then {packetEncoding:"xudp"} else {} end)
+			end;
 		def settings:
 			if $protocol == "vmess" or $protocol == "vless" then {vnext:[{address:$server,port:($port|tonumber),users:[user]}]}
 			elif $protocol == "shadowsocks" then {servers:[{address:$server,port:($port|tonumber),method:$method,password:$password}]}
@@ -321,6 +371,19 @@ ss_xray_write_custom(){
 	local sniffing="${ss_basic_xray_sniffing:-0}" outbounds
 	ss_xray_validate_custom_outbounds "$raw_file" || return 1
 	outbounds=$(ss_xray_extract_outbounds "$raw_file") || return 1
+	# Keep a user-supplied packetEncoding. Add xudp only for VLESS when Mux is off.
+	outbounds=$(printf '%s\n' "$outbounds" | jq -c '
+		map(
+			if (.protocol == "vless") and ((.mux.enabled // false) != true)
+			   and ((.settings.vnext | type) == "array") then
+				.settings.vnext |= map(
+					if (.users | type) == "array" then
+						.users |= map(if has("packetEncoding") then . else . + {packetEncoding:"xudp"} end)
+					else . end
+				)
+			else . end
+		)
+	') || return 1
 	if [ "$quic_auto" = "1" ] && [ "$udp" = "1" ]; then
 		case "$qport1:$qport2" in
 			''|0*|*:0*|*[!0-9:]*) return 1 ;;

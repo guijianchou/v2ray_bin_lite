@@ -559,6 +559,7 @@ ss_basic_port=443
 ss_basic_v2ray_uuid=12345678-1234-1234-1234-123456789abc
 ss_basic_v2ray_network=tcp
 ss_basic_v2ray_network_security=tls
+ss_basic_v2ray_network_tlshost=www.apple.com
 mangle=1
 ss_foreign_dns=3
 ss_precheck_candidate_config || exit 1
