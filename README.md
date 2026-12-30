@@ -46,7 +46,9 @@
 3. 升级后强制刷新浏览器页面，检查节点、模式及 UDP/DNS 设置，再保存应用。
 4. 打开“详细状态”，核对实际运行节点、核心进程、DNS 与 UDP 生效状态。
 
-“检查更新”查询本项目版本和 Release 安装包。发现新版本后可“在线更新”：路由器下载 `guijianchou/v2ray_bin_lite` 的 `shadowsocks-<ver>.tar.gz`，用同名 `.sha256` 校验，通过后才解压并运行 `install.sh`。也可继续下载离线包，到软件中心上传安装。不要用上游 `cary-sas/v2ray_bin` 整包覆盖；规则更新与 Xray / NaiveProxy / Hysteria2 核心更新仍保留各自来源。
+“检查更新”查询本项目版本和 Release 安装包。浏览器先读仓库版本文件；该地址失败时改查 `releases/latest`。发现新版本后可“在线更新”：路由器下载 `guijianchou/v2ray_bin_lite` 的 `shadowsocks-<ver>.tar.gz`，用同名 `.sha256` 校验，通过后才解压并运行 `install.sh`。也可继续下载离线包，到软件中心上传安装。不要用上游 `cary-sas/v2ray_bin` 整包覆盖；规则更新与 Xray / NaiveProxy / Hysteria2 核心更新仍保留各自来源。
+
+在线更新、规则更新和核心更新默认经本机 SOCKS `127.0.0.1:23456` 下载。开关未设置或为空时也按这个默认处理。取消勾选“更新时通过本机代理下载”并保存后，改为直连。若默认要走代理，但插件未启用或 23456 没有在听，日志会写“代理不可用，改用直连”，然后直连下载。
 
 安装包顶层目录必须是 `shadowsocks/`。源码构建方法见下方“开发与打包”。
 

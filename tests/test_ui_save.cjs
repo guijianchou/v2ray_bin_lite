@@ -808,7 +808,13 @@ test('Version checks are explicit, compare numeric components, and offer an actu
   check().success('5.3.9\n');assert(text().includes('已是最新'));
   check().success('5.3.8');assert(text().includes('本机版本高于'));
   check().success('5.3.X');assert(text().includes('格式无效'));
-  check().error({status:0});assert(text().includes('重试'));assert(!E('ss_check_update').disabled);
+  check().error({status:0});
+  let rawFallback=c.requests.pop();assert.equal(rawFallback.url,'https://api.github.com/repos/guijianchou/v2ray_bin_lite/releases/latest');
+  rawFallback.error({status:0});assert(text().includes('重试'));assert(!E('ss_check_update').disabled);
+  check().error({status:503});
+  c.requests.pop().success({tag_name:'v5.3.10',draft:false,prerelease:false,assets:[{name:'shadowsocks-5.3.10.tar.gz',size:20,state:'uploaded'}]});
+  assert.equal(E('ss_update_download').href,'https://github.com/guijianchou/v2ray_bin_lite/releases/download/v5.3.10/shadowsocks-5.3.10.tar.gz');
+  assert(text().includes('Release 版本'));
   check().success('v5.3.10\n');c.checkSsPackageUpdate();assert.equal(c.requests.length,1);
   let release=c.requests.pop();assert.equal(release.url,'https://api.github.com/repos/guijianchou/v2ray_bin_lite/releases/latest');
   release.error({status:404});assert(text().includes('暂无已发布'));assert.equal(E('ss_update_download').style.display,'none');
@@ -817,6 +823,18 @@ test('Version checks are explicit, compare numeric components, and offer an actu
   assert.equal(E('ss_update_download').href,'https://github.com/guijianchou/v2ray_bin_lite/releases/download/v5.3.10/shadowsocks-5.3.10.tar.gz');
   assert.equal(E('ss_update_download').style.display,'');assert.equal(E('ss_apply_plugin_update').style.display,'');
   assert(text().includes('离线安装'));assert(text().includes('在线更新'));
+});
+
+test('Update proxy checkbox defaults on unless the saved value is explicitly 0', () => {
+  const {context:c,E}=fixture('Trojan');
+  c.update_ss_ui({});
+  assert.equal(E('ss_basic_update_proxy').checked, true);
+  c.update_ss_ui({ss_basic_update_proxy: ''});
+  assert.equal(E('ss_basic_update_proxy').checked, true);
+  c.update_ss_ui({ss_basic_update_proxy: '0'});
+  assert.equal(E('ss_basic_update_proxy').checked, false);
+  c.update_ss_ui({ss_basic_update_proxy: '1'});
+  assert.equal(E('ss_basic_update_proxy').checked, true);
 });
 
 test('Online plugin update posts ss_update.sh and keeps the offline download link available', () => {

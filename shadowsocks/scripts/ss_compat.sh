@@ -4,6 +4,20 @@ echo_date(){
 	printf '【%s】: %s\n' "$(TZ=UTC-8 date '+%Y年%m月%d日 %X')" "$*"
 }
 
+# Unset or empty means the default: download updates through local SOCKS.
+# Only an explicit 0 keeps the old direct-download behavior.
+ss_update_proxy_wanted(){
+	local value="${ss_basic_update_proxy-}"
+	if [ -z "$value" ] && type dbus >/dev/null 2>&1; then
+		value=$(dbus get ss_basic_update_proxy 2>/dev/null)
+	fi
+	[ "$value" != "0" ]
+}
+
+ss_update_proxy_ready(){
+	type ss_tcp_listening >/dev/null 2>&1 && ss_tcp_listening 23456
+}
+
 # ash retains the parent's $$ in background jobs. Use procfs to obtain the PID
 # of this shell before claiming the name, so live workers have disjoint names.
 ss_private_dir(){

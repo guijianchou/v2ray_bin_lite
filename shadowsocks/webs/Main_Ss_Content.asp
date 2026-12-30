@@ -1101,7 +1101,7 @@ function save(customTitle) {
 	var dbus = {};
 	//key define
 	var params_input = ["ssconf_basic_node", "ss_basic_mode", "ss_basic_server", "ss_basic_port", "ss_basic_method", "ss_basic_ss_v2ray_plugin", "ss_basic_ss_v2ray_plugin_opts", "ss_basic_rss_protocol", "ss_basic_naive_protocol","ss_basic_naive_user","ss_basic_rss_protocol_param", "ss_basic_rss_obfs", "ss_basic_rss_obfs_param", "ssconf_basic_test_node", "ssconf_basic_test_domain", "ss_dns_china", "ss_dns_china_user", "ss_foreign_dns", "ss_dns2socks_user", "ss_chinadns_user", "ss_chinadns1_user",  "ss_sstunnel_user", "ss_direct_user", "ss_basic_rule_update", "ss_basic_rule_update_time", "ss_acl_default_port", "ss_acl_default_mode", "ss_basic_v2ray_uuid", "ss_basic_v2ray_alterid","ss_basic_v2ray_protocol", "ss_basic_v2ray_security", "ss_basic_v2ray_network", "ss_basic_v2ray_headtype_tcp", "ss_basic_v2ray_headtype_kcp", "ss_basic_v2ray_network_host", "ss_basic_v2ray_serviceName", "ss_basic_v2ray_network_path", "ss_basic_v2ray_network_tlshost", "ss_basic_trojan_sni", "ss_basic_trojan_binary", "ss_basic_trojan_network", "ss_basic_fingerprint", "ss_basic_v2ray_network_flow", "ss_basic_v2ray_network_security", "ss_basic_v2ray_mux_concurrency", "ss_basic_xray_publicKey", "ss_basic_xray_shortId",	"ss_reboot_check", "ss_basic_week", "ss_basic_day", "ss_basic_inter_min", "ss_basic_inter_hour", "ss_basic_inter_day", "ss_basic_inter_pre", "ss_basic_time_hour", "ss_basic_time_min", "ss_basic_tri_reboot_time", "ss_basic_tri_reboot_policy", "ss_basic_dnsmasq_fastlookup", "ss_basic_server_resolver", "ss_basic_server_resolver_user", "ss_basic_udp_sync", "ss_basic_udp_sync_game_port", "ss_basic_ssh_port"];
-	var params_check = ["ss_basic_enable", "ss_basic_gfwlist_update", "ss_basic_chnroute_update", "ss_basic_cdn_update", "ss_basic_v2ray_use_json", "ss_basic_v2ray_mux_enable","ss_basic_allowinsecure", "ss_basic_fragment", "ss_basic_dns_hijack", "ss_basic_ssh_bypass", "ss_basic_xray_sniffing", "ss_basic_quic_auto"];
+	var params_check = ["ss_basic_enable", "ss_basic_gfwlist_update", "ss_basic_chnroute_update", "ss_basic_cdn_update", "ss_basic_v2ray_use_json", "ss_basic_v2ray_mux_enable","ss_basic_allowinsecure", "ss_basic_fragment", "ss_basic_dns_hijack", "ss_basic_ssh_bypass", "ss_basic_xray_sniffing", "ss_basic_quic_auto", "ss_basic_update_proxy"];
 	var params_base64_a = ["ss_dnsmasq", "ss_wan_white_ip", "ss_wan_white_domain", "ss_wan_black_ip", "ss_wan_black_domain"];
 	var params_base64_b = ["ss_basic_password", "ss_basic_custom"];
 	// Hysteria2 扩展配置只写当前节点，非 HY2 仅清理该节点遗留字段。
@@ -1323,6 +1323,9 @@ function update_ss_ui(obj) {
 		//console.log("param_others", el.id);
 			el.value = obj[field];
 		}
+	}
+	if (E("ss_basic_update_proxy")) {
+		E("ss_basic_update_proxy").checked = obj.ss_basic_update_proxy != "0";
 	}
 	E("ss_basic_password").value = Base64.decode(E("ss_basic_password").value);
 	E("ss_basic_v2ray_json").value = do_js_beautify(Base64.decode(E("ss_basic_v2ray_json").value));
@@ -3538,7 +3541,35 @@ function checkSsPackageUpdate() {
 	$.ajax({
 		url: "https://raw.githubusercontent.com/guijianchou/v2ray_bin_lite/main/shadowsocks/ss/version",
 		dataType: "text", cache: false, timeout: 8000,
-		error: function() { finish("无法读取 GitHub 版本，请稍后重试。"); },
+		error: function() {
+			status.textContent = "仓库版本文件读取失败，改查最新 Release…";
+			$.ajax({
+				url: "https://api.github.com/repos/guijianchou/v2ray_bin_lite/releases/latest",
+				dataType: "json", cache: false, timeout: 8000,
+				error: function() { finish("无法读取 GitHub 版本，请稍后重试。"); },
+				success: function(release) {
+					var remote = release && ssPackageVersion(release.tag_name);
+					if (!remote || release.draft || release.prerelease) { finish("无法读取 GitHub 版本，请稍后重试。"); return; }
+					var difference = ssComparePackageVersion(remote, local);
+					if (difference == 0) { finish("已是最新版本。"); return; }
+					if (difference < 0) { finish("本机版本高于 Release 版本 " + remote + "。"); return; }
+					var assets = release.assets || [];
+					for (var i = 0; i < assets.length; i++) {
+						var asset = assets[i];
+						if (!asset || asset.state != "uploaded" || asset.size <= 0 ||
+						    (asset.name != "shadowsocks-" + remote + ".tar.gz" && asset.name != "shadowsocks.tar.gz")) continue;
+						link.href = "https://github.com/guijianchou/v2ray_bin_lite/releases/download/" +
+							encodeURIComponent(release.tag_name) + "/" + encodeURIComponent(asset.name);
+						link.textContent = "下载 " + remote + " 离线包";
+						link.style.display = "";
+						if (online) online.style.display = "";
+						finish("Release 版本 " + remote + "。可一键在线更新，或下载后在软件中心的离线安装页面上传。");
+						return;
+					}
+					finish("Release 版本 " + remote + "。暂无可升级的已发布离线包。");
+				}
+			});
+		},
 		success: function(text) {
 			var remote = ssPackageVersion(text);
 			if (!remote) { finish("GitHub 返回的版本格式无效，可重新检查。"); return; }
@@ -4508,6 +4539,7 @@ function set_cron(action) {
 														<button id="ss_apply_plugin_update" type="button" class="button_gen" style="display:none" onclick="applySsPackageUpdate()">在线更新</button>
 														<span id="ss_update_feedback" role="status"></span>
 														<a id="ss_update_download" style="display:none" target="_blank" rel="noopener noreferrer">下载离线包</a>
+															<label class="ss-check-label"><input type="checkbox" id="ss_basic_update_proxy" name="ss_basic_update_proxy" checked />更新时通过本机代理下载</label>
 														</div>
 													</td>
 												</tr>

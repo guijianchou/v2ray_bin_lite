@@ -17,11 +17,15 @@ download_rule_file(){
 start_update(){
 	local use_proxy=0
 	url_main="https://raw.githubusercontent.com/qxzg/Actions/master/fancyss_rules"
-	if [ "$ss_basic_update_proxy" = 1 ] && ss_tcp_listening 23456; then
-		use_proxy=1
-		echo_date "代理有开启，将使用代理网络..."
+	if ss_update_proxy_wanted; then
+		if ss_update_proxy_ready; then
+			use_proxy=1
+			echo_date "将通过本机 SOCKS 127.0.0.1:23456 下载..."
+		else
+			echo_date "代理不可用，改用直连。"
+		fi
 	else
-		echo_date "使用常规网络下载..."
+		echo_date "已关闭更新代理，使用常规网络下载..."
 	fi
 	# version dectet
     version_gfwlist1=$(sed -n 1p /koolshare/ss/rules/version | awk '{print $1}')

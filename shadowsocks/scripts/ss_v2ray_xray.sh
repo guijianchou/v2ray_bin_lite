@@ -72,9 +72,16 @@ trap update_cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
 url_main="https://raw.githubusercontent.com/cary-sas/v2ray_bin/main/380_armv5/$core_bin"
-if ss_tcp_listening 23456 && [ "$(dbus get ss_basic_update_proxy)" = 1 ]; then
-	alias curlxx='curl --connect-timeout 8 -k --socks5-hostname 127.0.0.1:23456'
+if ss_update_proxy_wanted; then
+	if ss_update_proxy_ready; then
+		echo_date "将通过本机 SOCKS 127.0.0.1:23456 下载核心。"
+		alias curlxx='curl --connect-timeout 8 -k --socks5-hostname 127.0.0.1:23456'
+	else
+		echo_date "代理不可用，改用直连。"
+		alias curlxx='curl --connect-timeout 8 -k'
+	fi
 else
+	echo_date "已关闭更新代理，使用常规网络下载。"
 	alias curlxx='curl --connect-timeout 8 -k'
 fi
 
