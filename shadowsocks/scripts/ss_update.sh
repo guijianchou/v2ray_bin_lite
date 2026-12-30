@@ -230,11 +230,15 @@ fi
 ss_update_log "下载工具：$CURL_TOOL"
 
 USE_PROXY=0
-if [ "$ss_basic_update_proxy" = 1 ] && type ss_tcp_listening >/dev/null 2>&1 && ss_tcp_listening 23456; then
-	USE_PROXY=1
-	ss_update_log "代理已开启，将通过本机 SOCKS 下载。"
+if ss_update_proxy_wanted; then
+	if ss_update_proxy_ready; then
+		USE_PROXY=1
+		ss_update_log "将通过本机 SOCKS 127.0.0.1:23456 下载。"
+	else
+		ss_update_log "代理不可用，改用直连。"
+	fi
 else
-	ss_update_log "使用常规网络下载。"
+	ss_update_log "已关闭更新代理，使用常规网络下载。"
 fi
 
 LOCAL_VERSION=$(ss_read_local_version) || {
