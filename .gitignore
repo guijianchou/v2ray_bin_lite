@@ -14,6 +14,7 @@ shadowsocks/ss/rules/chnroute_v6.txt
 /shadowsocks*.tar.gz*
 
 # Local test/build caches and workstation metadata.
+.tmp-qemu-bin/
 __pycache__/
 *.py[cod]
 .pytest_cache/

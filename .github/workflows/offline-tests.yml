@@ -1,0 +1,25 @@
+name: offline-tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install offline test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y busybox shellcheck
+          sudo apt-get install -y qemu-user-static || sudo apt-get install -y qemu-user
+      - name: Run suite
+        run: tests/run_all.sh

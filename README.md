@@ -176,11 +176,15 @@ docs/                     按版本记录的架构与审计证据
 需要 **Python 3.11+**、Node.js；Shell 回归在 WSL/Linux 下运行，部分核心验证还需对应 ARM/QEMU 环境。从仓库根目录执行：
 
 ```sh
+tests/run_all.sh
+# 或分步：
 python3 -m unittest discover -s tests -v
 node tests/test_ui.cjs
 node tests/test_ui_save.cjs
 node tests/test_ui_socks5.cjs
 ```
+
+测试环境、分组、模拟方式和已知 xfail 见 [docs/testing.md](docs/testing.md)。
 
 回归请串行运行：用例大量反复生成规则，慢机器上并行跑多个模块会因子进程超时误报。`verify`/`sync`/`build` 都依赖本地 Source 输入（见下），干净克隆里没有 `Source/` 时 `verify` 会直接报错，这不是包内二进制损坏。
 

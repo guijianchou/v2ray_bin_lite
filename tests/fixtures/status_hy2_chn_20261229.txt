@@ -1,0 +1,247 @@
+正在读取本机进程和 IPv4 路由…
+【2026年12月29日 22:42:01】: 
+① 程序版本（插件版本：5.4.7）：
+-----------------------------------------------------------
+程序			版本		备注
+ss-redir		3.3.6		Source ARM/uClibc 构建
+ss-tunnel		3.3.6		Source ARM/uClibc 构建
+ss-local		3.3.6		Source ARM/uClibc 构建
+obfs-local		已安装		simple-obfs 传输插件
+ssrr-redir		3.5.3 		2018年11月25日编译
+ssrr-local		3.5.3 		2018年11月25日编译
+dns2socks		V2.0
+cdns			1.0 		2017年12月09日编译
+chinadns1		1.3.2 		2017年12月09日编译
+chinadns2		2.0.0 		2017年12月09日编译
+ChinaDNS-NG		1.0-beta.25 	2019年08月31日编译
+trojan-go		已安装
+ss-curl		8.10.1		内置CA + HTTP/3 探测专用
+xray			26.6.1	
+naive		127.0.6533.64	
+hysteria		2.14.1	
+anytls		v0.0.13-merlin.1	
+-----------------------------------------------------------
+
+② 检测当前相关进程工作状态：（你正在使用Hysteria2,选择的模式是【大陆白名单模式】,国外DNS解析方案是：dns2socks）
+-----------------------------------------------------------
+程序		状态	PID
+Hysteria2		工作中	pid：14396
+ss-local	未运行
+dns2socks	工作中	pid：14827 14826 14815
+dnsmasq		工作中	pid：15343
+-----------------------------------------------------------
+
+
+③ 检测 iptables 工作状态：
+----------------------------------------------------- nat表 PREROUTING 链 --------------------------------------------------------
+Chain PREROUTING (policy ACCEPT 694 packets, 334K bytes)
+ pkts bytes target     prot opt in     out     source               destination         
+  463 29632 SHADOWSOCKS  tcp  --  *      *       0.0.0.0/0            0.0.0.0/0           
+  174 12271 SHADOWSOCKS_DNS_0  udp  --  br0    *       0.0.0.0/0            0.0.0.0/0            udp dpt:53
+  955 67122 VSERVER    all  --  *      *       0.0.0.0/0            192.168.0.100       
+
+----------------------------------------------------- nat表 OUTPUT 链 ------------------------------------------------------------
+Chain OUTPUT (policy ACCEPT 323 packets, 28186 bytes)
+ pkts bytes target     prot opt in     out     source               destination         
+  105  6300 SHADOWSOCKS_OUT  tcp  --  *      *       0.0.0.0/0            0.0.0.0/0           
+
+----------------------------------------------------- nat表 SHADOWSOCKS 链 --------------------------------------------------------
+Chain SHADOWSOCKS (1 references)
+ pkts bytes target     prot opt in     out     source               destination         
+    0     0 RETURN     tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            tcp dpt:22
+  221 14144 RETURN     tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            match-set white_list dst
+  242 15488 SHADOWSOCKS_CHN  tcp  --  *      *       0.0.0.0/0            0.0.0.0/0           
+
+----------------------------------------------------- nat表 SHADOWSOCKS_EXT 链 --------------------------------------------------------
+Chain SHADOWSOCKS_EXT (1 references)
+ pkts bytes target     prot opt in     out     source               destination         
+    0     0 RETURN     tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            tcp dpt:22
+    0     0 RETURN     tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            match-set white_list dst
+    0     0 SHADOWSOCKS_CHN  tcp  --  *      *       0.0.0.0/0            0.0.0.0/0           
+
+----------------------------------------------------- nat表 SHADOWSOCKS_GFW 链 ----------------------------------------------------
+Chain SHADOWSOCKS_GFW (0 references)
+ pkts bytes target     prot opt in     out     source               destination         
+    0     0 RETURN     tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            match-set white_list dst
+    0     0 REDIRECT   tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            match-set black_list dst redir ports 3333
+    0     0 REDIRECT   tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            match-set gfwlist dst redir ports 3333
+
+----------------------------------------------------- nat表 SHADOWSOCKS_CHN 链 -----------------------------------------------------
+Chain SHADOWSOCKS_CHN (2 references)
+ pkts bytes target     prot opt in     out     source               destination         
+    0     0 RETURN     tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            match-set white_list dst
+    0     0 REDIRECT   tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            match-set black_list dst redir ports 3333
+  209 13376 REDIRECT   tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            ! match-set chnroute dst redir ports 3333
+
+----------------------------------------------------- nat表 SHADOWSOCKS_GAM 链 -----------------------------------------------------
+Chain SHADOWSOCKS_GAM (0 references)
+ pkts bytes target     prot opt in     out     source               destination         
+    0     0 RETURN     tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            match-set white_list dst
+    0     0 REDIRECT   tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            match-set black_list dst redir ports 3333
+    0     0 REDIRECT   tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            ! match-set chnroute dst redir ports 3333
+
+----------------------------------------------------- nat表 SHADOWSOCKS_GLO 链 -----------------------------------------------------
+Chain SHADOWSOCKS_GLO (0 references)
+ pkts bytes target     prot opt in     out     source               destination         
+    0     0 RETURN     tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            match-set white_list dst
+    0     0 REDIRECT   tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            redir ports 3333
+
+----------------------------------------------------- nat表 SHADOWSOCKS_HOM 链 -----------------------------------------------------
+Chain SHADOWSOCKS_HOM (0 references)
+ pkts bytes target     prot opt in     out     source               destination         
+    0     0 RETURN     tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            match-set white_list dst
+    0     0 REDIRECT   tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            match-set black_list dst redir ports 3333
+    0     0 REDIRECT   tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            match-set chnroute dst redir ports 3333
+-----------------------------------------------------------------------------------------------------------------------------------
+
+------------------------------------------------------ DNS劫持档位与链路 -------------------------------------------------------
+ss_basic_dns_hijack = [1]  (0=关闭 / 1=默认仅UDP53)  <- 用户请求值
+ss_runtime_dns_state = [default]  <- 实际生效值
+ss_runtime_dns_text  = [默认：只把 LAN 的 UDP/53 劫持到本机dnsmasq（挡不住 DoH/DoT）]
+ss_runtime_dns_query_state = [ready]  (ready=探测成功 / degraded=查询失败或未取得IPv4；本次现场复测：已执行（解析正常）)
+ss_runtime_dns_query_meta  = [source=recheck time=22:42:02]
+ss_runtime_dns_query_reason = [github.com:ipv4_ok]  (timeout=超时 / no_ipv4=无有效IPv4 / query_failed=查询失败)
+ss_runtime_config_revision = [3d5d017f430bab0b2afed64c429694c6]
+ss_runtime_active_node     = [8]  (与已保存节点一致)
+  dnsmasq 存活情况：pid=[15343]  UDP/53监听=[yes]（/proc内核记录）
+  dnsmasq-fastlookup 挂载=[1]  (档位 ss_basic_dnsmasq_fastlookup=[1])
+  fastlookup 实际状态 ss_runtime_dns_fastlookup = [on]
+    on=已挂载 / want_but_off=选了替换但没挂上(多为--test未通过，与当前dnsmasq配置不兼容) / off=未要求替换
+  /etc/dnsmasq.conf 的上游：
+    8:no-resolv
+    10:server=127.0.0.1#7913
+  fastlookup 与当前配置兼容性实测（--test）：
+    dnsmasq: syntax check OK.
+    exit=0  (非0=不兼容，mount_dnsmasq 会放弃替换)
+
+-- nat PREROUTING 中经 SHADOWSOCKS_DNS_* 链的 UDP/53 改道规则 --
+-A PREROUTING -i br0 -p udp -m udp --dport 53 -j SHADOWSOCKS_DNS_0
+
+------------------------------------------------------ 出口 IPv4 探测状态 -------------------------------------------------------
+ss_runtime_exit_generation = [1798554827-12693]
+ss_runtime_exit_report     = [1798554827-12693 39.180.209.112 43.128.86.20]
+ss_runtime_exit_meta       = [v=1 cn_ip=39.180.209.112 fg_ip=43.128.86.20 gen=1798554827-12693 time=22:40:08 tool=ss-curl cn=bilibili:ok fg=dual:ok fg_fail=0]
+SOCKS 所有权记录 (/tmp/ss_exit_socks.owner 首行)：1798554827-12693 14396 26590984 shared 14396 26590984 23456
+探测工具：/koolshare/bin/ss-curl（已安装，内置 CA + HTTP/3）
+
+-----------------------------------------------------------------------------------------------------------------------------------
+
+------------------------------------------------------ UDP代理运行时状态 -------------------------------------------------------
+（以下 probe 为打开本页时【现场重新采样】的结果，不是状态栏那份5分钟缓存）
+档位(配置层) ss_runtime_udp_state = [off]
+             ss_runtime_udp_text  = [关闭：UDP不走代理]
+实测(运行层) ss_runtime_udp_probe = [off]  @22:42:04
+             ss_runtime_udp_probe_text = [当前未启用UDP透明代理]
+  说明：probe 取值 —— off(未启用/档位关)，QUIC档也检查监听/路由/规则
+        ok(链路就绪，本次采样无新增) / flow(本插件TPROXY计数有新增)
+        warn(状态未知，需要重新应用配置)
+        unsupported(该节点/协议提供不了UDP加速，换节点即可，【不是故障】)
+        fail(该生效却没立起来，或内核/环境故障 —— 这才是真红灯)
+  上一次采样的Game计数 ss_runtime_udp_probe_game_prev = []
+  上一次Game计数采样时间 ss_runtime_udp_probe_game_prev_t = []
+  上一次TPROXY计数 ss_runtime_udp_probe_tproxy_prev = []
+  计数只能证明本机入口或TPROXY命中，不能证明远端UDP应答或Game流量已走代理。
+    probe 判 flow/ok 看的是【两次采样之间的增量】而不是累计值：累计值是自建链以来的，
+    一旦大于0就永久粘住，流量停了也永远显示【有流量】。停滞流与活跃流必须区分得开。
+
+-- Hysteria2 透明UDP（已下线，非故障）--
+  hysteria 的 udpTProxy 只把每个 (src,dst) 的首包交给通配监听器，随后建一个 connected
+  IP_TRANSPARENT socket，指望内核把该四元组的后续包直接投递给它。这个接管靠 xt_TPROXY
+  的两段查找（先 established 后 listener），而 UDP 的 established 那段是 2.6.37 才进主线的，
+  本固件内核是 2.6.36.4，没有。于是每个包都落回通配监听器、每包新建一次会话：
+  服务端按 SessionID 分配出站 socket，游戏服务器看到的源端口每包都在变，会话建不起来。
+  实测：同一 (src,dst) 对 11 秒内 22 次 newPair，各自 20 秒后超时关闭。
+  Xray 不受影响——它的 dokodemo-door 在用户态自己做 (src,dst) 分流，不依赖内核接管。
+  要 UDP/游戏加速请改用 Xray 系节点（VLESS/VMess/Trojan）。
+
+-- ip rule / table 310 --
+-- SSH端口跳过：开关[1] 目的TCP端口[22] --
+  nat主链/OUTPUT专属链及filter中的端口RETURN优先于本插件代理规则；仅影响新连接。
+-N SHADOWSOCKS_OUT
+-A SHADOWSOCKS_OUT -p tcp -m tcp --dport 22 -j RETURN
+-A SHADOWSOCKS_OUT -p tcp -m set --match-set white_list dst -j RETURN
+-A SHADOWSOCKS_OUT -p tcp -m set --match-set router dst -j REDIRECT --to-ports 3333
+-A SHADOWSOCKS_OUT -p tcp -m mark --mark 0xc0a83200/0xffffff00 -j SHADOWSOCKS_EXT
+
+-- UDP/3333 透明入站监听 --
+  核心所有权记录 (/tmp/ss_udp_core.owner)：无
+（/proc/net/udp{,6} 里没有 :0D05 —— 核心确实没在 UDP/3333 上监听）
+  UDP socket drops 样本：不可用（当前监听所有权未确认）
+  [对照] netstat -unl（busybox 的 -l 对无连接的 UDP 语义依编译而异，仅供参考）：
+  （netstat 无输出或不可用）
+
+-- QUIC 优先探测与自动回退状态 --
+  开关 ss_basic_quic_auto    = [1]
+  策略 ss_runtime_quic_policy = [unavailable]  (quic_allowed=放行QUIC / prefer_tcp=优先TCP / unavailable=不适用 / off=关闭)
+  样本 ss_runtime_quic_state  = [unsupported]
+  明细 ss_runtime_quic_meta   = [gen=1798554827-12693 rev=3d5d017f430bab0b2afed64c429694c6 state=unsupported policy=unavailable reason=tier_not_applicable]
+  QUIC 样本年龄：未知（sample_up 为样本发布时间；ok_up 仅为最近成功时刻）
+  探针桥所有权 (/tmp/ss_quic_probe.owner)：无
+-----------------------------------------------------------------------------------------------------------------------------------
+
+------------------------------------------------------ filter表 SHADOWSOCKS_FWD 链（按ACL范围兜底TCP/QUIC） -------------------------------------------------------
+Chain SHADOWSOCKS_FWD (1 references)
+ pkts bytes target     prot opt in     out     source               destination         
+    0     0 RETURN     tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            tcp dpt:22
+  308 34215 RETURN     all  --  *      *       0.0.0.0/0            0.0.0.0/0            ctstate ESTABLISHED
+    0     0 RETURN     udp  --  *      *       0.0.0.0/0            0.0.0.0/0            udp dpt:53
+    0     0 RETURN     tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            tcp dpt:53
+   57 32578 RETURN     all  --  *      *       0.0.0.0/0            0.0.0.0/0            match-set white_list dst
+   87  4308 SHADOWSOCKS_FWD_CHN  tcp  --  *      *       0.0.0.0/0            0.0.0.0/0           [goto] 
+  155  192K SHADOWSOCKS_FWD_CHN  udp  --  *      *       0.0.0.0/0            0.0.0.0/0           [goto] 
+   10   560 RETURN     all  --  *      *       0.0.0.0/0            0.0.0.0/0           
+Chain SHADOWSOCKS_FWD_GFW (0 references)
+ pkts bytes target     prot opt in     out     source               destination         
+    0     0 REJECT     tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            match-set black_list dst reject-with tcp-reset
+    0     0 REJECT     udp  --  *      *       0.0.0.0/0            0.0.0.0/0            match-set black_list dst reject-with icmp-port-unreachable
+    0     0 RETURN     all  --  *      *       0.0.0.0/0            0.0.0.0/0            ! match-set gfwlist dst
+    0     0 REJECT     tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            reject-with tcp-reset
+    0     0 REJECT     udp  --  *      *       0.0.0.0/0            0.0.0.0/0            udp dpt:443 reject-with icmp-port-unreachable
+    0     0 RETURN     udp  --  *      *       0.0.0.0/0            0.0.0.0/0           
+    0     0 RETURN     all  --  *      *       0.0.0.0/0            0.0.0.0/0           
+Chain SHADOWSOCKS_FWD_CHN (2 references)
+ pkts bytes target     prot opt in     out     source               destination         
+    0     0 REJECT     tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            match-set black_list dst reject-with tcp-reset
+    0     0 REJECT     udp  --  *      *       0.0.0.0/0            0.0.0.0/0            match-set black_list dst reject-with icmp-port-unreachable
+  168  106K RETURN     all  --  *      *       0.0.0.0/0            0.0.0.0/0            match-set chnroute dst
+    2   116 REJECT     tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            reject-with tcp-reset
+   72 89616 REJECT     udp  --  *      *       0.0.0.0/0            0.0.0.0/0            udp dpt:443 reject-with icmp-port-unreachable
+    0     0 RETURN     udp  --  *      *       0.0.0.0/0            0.0.0.0/0           
+    0     0 RETURN     all  --  *      *       0.0.0.0/0            0.0.0.0/0           
+Chain SHADOWSOCKS_FWD_GAM (0 references)
+ pkts bytes target     prot opt in     out     source               destination         
+    0     0 REJECT     tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            match-set black_list dst reject-with tcp-reset
+    0     0 REJECT     udp  --  *      *       0.0.0.0/0            0.0.0.0/0            match-set black_list dst reject-with icmp-port-unreachable
+    0     0 RETURN     all  --  *      *       0.0.0.0/0            0.0.0.0/0            match-set chnroute dst
+    0     0 REJECT     tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            reject-with tcp-reset
+    0     0 REJECT     udp  --  *      *       0.0.0.0/0            0.0.0.0/0            udp dpt:443 reject-with icmp-port-unreachable
+    0     0 RETURN     udp  --  *      *       0.0.0.0/0            0.0.0.0/0           
+    0     0 RETURN     all  --  *      *       0.0.0.0/0            0.0.0.0/0           
+Chain SHADOWSOCKS_FWD_GLO (0 references)
+ pkts bytes target     prot opt in     out     source               destination         
+    0     0 REJECT     tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            match-set black_list dst reject-with tcp-reset
+    0     0 REJECT     udp  --  *      *       0.0.0.0/0            0.0.0.0/0            match-set black_list dst reject-with icmp-port-unreachable
+    0     0 REJECT     tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            reject-with tcp-reset
+    0     0 REJECT     udp  --  *      *       0.0.0.0/0            0.0.0.0/0            udp dpt:443 reject-with icmp-port-unreachable
+    0     0 RETURN     udp  --  *      *       0.0.0.0/0            0.0.0.0/0           
+    0     0 RETURN     all  --  *      *       0.0.0.0/0            0.0.0.0/0           
+Chain SHADOWSOCKS_FWD_HOM (0 references)
+ pkts bytes target     prot opt in     out     source               destination         
+    0     0 REJECT     tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            match-set black_list dst reject-with tcp-reset
+    0     0 REJECT     udp  --  *      *       0.0.0.0/0            0.0.0.0/0            match-set black_list dst reject-with icmp-port-unreachable
+    0     0 RETURN     all  --  *      *       0.0.0.0/0            0.0.0.0/0            ! match-set chnroute dst
+    0     0 REJECT     tcp  --  *      *       0.0.0.0/0            0.0.0.0/0            reject-with tcp-reset
+    0     0 REJECT     udp  --  *      *       0.0.0.0/0            0.0.0.0/0            udp dpt:443 reject-with icmp-port-unreachable
+    0     0 RETURN     udp  --  *      *       0.0.0.0/0            0.0.0.0/0           
+    0     0 RETURN     all  --  *      *       0.0.0.0/0            0.0.0.0/0           
+
+------------------------------------------------------ filter表 SHADOWSOCKS_IPV6 链 -------------------------------------------------------
+ip6tables: No chain/target/match by that name.
+
+-----------------------------------------------------------------------------------------------------------------------------------
+
+④ 内核瓶颈与 Xray 运行观测（Merlin 380 / 2.6.36.4）：
+-----------------------------------------------------------------------------------------------------------------------------------
+  conntrack 占用：286 / 300000（UDP timeout=30s, stream=180s）
+  Broadcom CTF/FA：ctf_disable=[0] ctf_disable_force=[0] 内核模块已加载=[yes]
+    说明：模块已加载仅表示内核存在 ctf/fa，不代表已证实特定流量被加速绕过。
