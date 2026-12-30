@@ -136,8 +136,16 @@ initialize_runtime
     return out, rules_from(snapshot(out)), log, snapshot(out)
 
 
+def parse_pkt_count(token):
+    token = token.strip()
+    scale = {"K": 1000, "M": 1000_000, "G": 1000_000_000}
+    if token[-1:] in scale:
+        return int(float(token[:-1]) * scale[token[-1]])
+    return int(token)
+
+
 def parse_dump_chains(path):
-    """Parse iptables -L style chains from a status dump into {table_hint: {chain: [lines]}}."""
+    """Parse iptables -L style chains from a status dump into {table:chain: [lines]}."""
     text = Path(path).read_text(encoding="utf-8", errors="replace")
     chains = {}
     current = None
@@ -161,6 +169,19 @@ def parse_dump_chains(path):
         elif current and raw.startswith("---"):
             current = None
     return chains
+
+
+def dump_rule_packets(path, chain, target, needle=""):
+    rows = parse_dump_chains(path).get(chain, [])
+    total = 0
+    for row in rows:
+        parts = row.split()
+        if len(parts) < 3 or parts[2] != target:
+            continue
+        if needle and needle not in row:
+            continue
+        total += parse_pkt_count(parts[0])
+    return total
 
 
 def dump_field(path, key):

@@ -27,9 +27,15 @@ if [ "$QUICK" = 1 ]; then
 	echo "== Xray / UDP focused modules =="
 	python3 -m unittest \
 		tests.test_xray_vless_reality_udp \
+		tests.test_xray_reality_fields \
 		tests.test_udp_chn_apply_teardown \
+		tests.test_udp_restart_matrix \
 		tests.test_quic_policy_and_stalls \
 		tests.test_dns_xray_path \
+		tests.test_dns_timeout_and_udp_faults \
+		tests.test_xray_local_runtime \
+		tests.test_ash_apply_robustness \
+		tests.test_dump_replay_detail \
 		-v
 	exit $?
 fi
