@@ -1,0 +1,30 @@
+#!/bin/sh
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+mkdir -p /dev/pts /tmp /koolshare /jffs
+mount -t devpts devpts /dev/pts 2>/dev/null || true
+ip link set lo up 2>/dev/null || ifconfig lo 127.0.0.1 up
+
+# Load ipset on the guest kernel. Host kernel in this lab has no ip_set.
+MOD=/lib/modules
+for m in nfnetlink ip_set ip_set_hash_net; do
+	insmod "$MOD/${m}.ko" 2>/dev/null || true
+done
+
+echo "EMU_KERNEL $(uname -r)"
+echo "EMU_IPSET_BEGIN"
+if ipset create chnroute hash:net family inet; then
+	while read -r net; do
+		[ -n "$net" ] && ipset add chnroute "$net" 2>/dev/null
+	done < /emu/plugin/rules/chnroute.txt
+	ipset list chnroute | head -n 8
+	echo "EMU_IPSET_OK count=$(ipset list chnroute | grep -c '^[0-9]')"
+else
+	echo "EMU_IPSET_FAIL"
+fi
+echo "EMU_IPSET_END"
+
+/emu/run_matrix.sh
+echo "EMU_DONE"
+poweroff -f

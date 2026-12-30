@@ -213,7 +213,49 @@ CI 工作流：`.github/workflows/offline-tests.yml`。
 - freedom 改写出站后，生成的 SOCKS 入站可在本机完成 TCP 与 UDP 回环。
 - UDP 代理丢两包后，重试可以恢复。
 
-## 9. 证据边界
+## 9. ChinaDNS-NG 与 dns2socks 的 ARM 来宾对照
+
+大陆白名单、国外 DNS 为 dns2socks 时，dnsmasq 默认上游是 `127.0.0.1#7913`。不在 `cdn.txt` 的国内域名（例如 `www.bilibili.com`）会走代理 DNS。节点挂掉时这些域名会卡住。选项 10 的 ChinaDNS-NG 用国内上游和可信上游分流，用来验证能否避开这段卡顿。
+
+完整矩阵是手动项，不进默认 CI：
+
+```sh
+sudo apt-get install -y qemu-system-arm cpio busybox
+tests/emu/run.sh
+```
+
+`tests/emu/setup.sh` 会下载 Bootlin ARMv7 uClibc 运行库、Debian armmp 内核和 Alpine armv7 rootfs 到 `tests/emu/.cache/`（不入库）。来宾里跑的是包内 ARM 版 `chinadns-ng`、`dns2socks`、`dnsmasq`，启动参数从 `ssconfig.sh` 原文核对。
+
+默认 CI 只跑 `tests/test_emu_dns_harness.py`，核对启动参数和脚本还在。
+
+本轮来宾实测（每格 5 次，查询超时 6 秒；P50/P95 单位毫秒）：
+
+| 场景 | dns2socks | ChinaDNS-NG |
+| --- | --- | --- |
+| 代理正常，`bilibili.com` / `www.bilibili.com` / `bilibili.cn` / 无名单国内名 | 正确，P50 约 4–7 | 正确，P50 约 5–6 |
+| 代理黑洞或拒绝，`bilibili.com`、`www.bilibili.com`、`bilibili.cn` | 仍正确，约 4–7 ms | 仍正确，约 5–9 ms |
+| 代理黑洞或拒绝，不在 cdn 后缀、但 A 记录在 chnroute 的国内名 | 5/5 超时，P50 约 6.1–6.2 s | 5/5 正确，P50 约 6–9 ms |
+| 代理黑洞或拒绝，gfw / 普通国外 / 污染名 | 超时 | 超时 |
+| 代理正常，污染名（国内上游返回非大陆假 IP） | 走代理，得到国外正确答案 | 得到国外正确答案，未采用假 IP |
+
+`chnroute` 在来宾里加载了 3908 条。ChinaDNS-NG 常驻大约 6.9 MB RSS。把 `chnroute` 清空后，同样的无名单国内名在代理黑洞下改为超时，说明它确实用了这张 ipset。
+
+结论：切到 ChinaDNS-NG 能解决“代理挂掉时，不在 cdn 名单、但解析到大陆 IP 的国内域名卡住”。它解决不了国外域名和 gfw 域名在节点挂掉时的解析。
+
+另外两条和现场判断有关：
+
+- `cdn.txt` 含 `bilibili.com`，dnsmasq 的 `server=/.bilibili.com/` 会覆盖 `www.bilibili.com`。所以这个子域在当前 dns2socks 模式下，代理挂掉时并没有走 7913。
+- `cdn.txt` 含顶级 `cn`，`bilibili.cn` 同样走国内 DNS。
+
+局限：
+
+- 来宾内核是 Debian armmp 6.1，不是 R7000 的 2.6.36.4。ipset/netlink 用来宾内核，但旧内核的 ipset 协议和模块行为仍要以实机为准。
+- 本实验室宿主机内核没有 `ip_set`，所以没有用 qemu-user 做 ipset 结论。
+- 假 DNS / SOCKS 替代真实运营商 DNS 和代理节点。
+- 无 KVM，矩阵在软件模拟下跑。
+- 未改 `shadowsocks/` 运行脚本。
+
+## 10. 证据边界
 
 - 离线规则模型不是 2.6.36.4 内核，也不能模拟 CTF。
 - 包内 Xray 不能做 VLESS/Reality 入站，因此没有完整 Reality 握手回环。
