@@ -2,16 +2,16 @@
 
 ## 5.4.9 — 2026-12-31
 
-本文件仅保留当前版本的合并记录。5.4.9 基于 5.4.8 代码与 UI/UX 审计，集中修复更新代理开关重置与传参、工具脚本失败回显、三条更新路径的 TLS 校验与锁互斥、Xray Reality 指纹与自定义 JSON Vision/Mux/xudp 一致性、普通 Vision 守卫失败状态文案、核心异常退出时的 QUIC 回退、cron 错峰以及 Hysteria2 / AnyTLS 切换前预检。包内二进制保持不变（Xray 26.6.1、Hysteria2 2.14.1）。
+本文件仅保留当前版本的合并记录。5.4.9 基于 5.4.8 代码与 UI/UX 审计，集中修复更新代理开关重置与传参、工具脚本失败回显、三条更新路径的 TLS 校验与锁互斥、自定义 JSON Vision/Mux/xudp 一致性、普通 Vision 守卫失败状态文案、核心异常退出时的 QUIC 回退、cron 错峰以及 Hysteria2 / AnyTLS 切换前预检。Reality 指纹按所有者决定跟随上游原样写入，与 5.4.8 相同。包内二进制保持不变（Xray 26.6.1、Hysteria2 2.14.1）。
 
 ### 5.4.9 本轮修补
 
 - **修复更新代理开关重置与即时生效。** `update_ss_ui` 区分节点级同步与全局加载，避免打开页面、切节点或应用节点时把已保存的 `ss_basic_update_proxy=0` 覆盖回勾选；点击“在线更新”、“立即更新全部规则”或“更新核心”时即时携带当前勾选状态，无需先回账号页保存并重启代理。
 - **修复更新失败误报完成并 3 秒强刷。** `ss_update.sh`、`ss_v2ray_xray.sh`、`ss_rule_update.sh` 在退出前输出结构化退出码标记 `SS_TOOL_END <rc>`（兼容 `XU6J03M6`），前端识别非零退出码时显示失败状态并停止自动倒计时刷新，保留日志供排查。
-- **加固三条更新路径的安全与可靠性。** 在 `ss_compat.sh` 抽离共享的 `ss_select_curl` / `ss_download_file`，全路径统一启用证书校验（`ss-curl` 或 `ca-bundle.crt`）及 `-f -L --max-time`，移除 `ss_v2ray_xray.sh` 与 `ss_rule_update.sh` 中的 `curl -k`；当本机 `127.0.0.1:23456` 处于监听但节点不可用（curl 传输/代理错误）时自动改用直连重试一次；`ss_update.sh` 在执行 `install.sh` 前获取 `ss_lifecycle_lock` 防止与定时任务/启停冲突，前端在线更新与核心更新期间暂停状态轮询并加按钮防连点。
+- **加固三条更新路径的安全与可靠性。** 在 `ss_compat.sh` 抽离共享的 `ss_select_curl` / `ss_download_file`，全路径统一启用证书校验（`ss-curl` 或 `ca-bundle.crt`）及 `-f -L --max-time`，移除 `ss_v2ray_xray.sh` 与 `ss_rule_update.sh` 中的 `curl -k`；当本机 `127.0.0.1:23456` 处于监听但节点不可用（curl 传输/代理错误）时自动改用直连重试一次（所有者已批准保留）；`ss_update.sh` 在执行 `install.sh` 前获取 `ss_lifecycle_lock` 防止与定时任务/启停冲突，前端在线更新与核心更新期间暂停状态轮询并加按钮防连点。
 - **完善版本检查与页面文案。** `checkSsPackageUpdate()` 区分仓库版本与最新已发布 Release 版本、核对 `.sha256` 资产提示，并在浏览器侧请求 GitHub 失败/限流时保留“在线更新”入口由路由器直接检查；修正 SNI 与 Reality `publicKey` 输入框及 `openssHint(110)` 中遗留的“没有请留空”提示。
-- **修复 Xray Reality 指纹与自定义 JSON 一致性。** 手填与自定义 JSON 的 REALITY 在 `fingerprint` 为空或 `none` 时统一归一化为 `chrome`（前端切换为 REALITY 时自动选中 `chrome`）；自定义 JSON 的 VLESS Vision 若混带 `mux.enabled: true` 自动剥离 `mux` 并补齐主出站与派生 `agentout-udp` 的 `packetEncoding: "xudp"`；自定义 JSON TLS+WS 校验允许回退 `wsSettings.host`/`headers.Host` 并去除空白 SNI，前端 `vmess://` 导入与自定义 JSON 同步做 IPv6 / 空 SNI 预检。
-- **修复普通 Vision 守卫失败文案、核心崩溃 QUIC 黑洞与定时任务错峰。** 普通 Vision 在 `apply_quic_guard` 失败时不再拼出“保留 UDP/443 接管”的自相矛盾状态文案，模式 1/5/6 日志不再误称由 FORWARD 拒绝；`ss_quic_probe.sh` 检测到同代活跃会话的核心进程已退出时，在锁与基线核验下自动恢复 `UDP/443 RETURN` 并发布 `core_down`，前端在 `udp_probe=fail` 时不再残留绿标“QUIC 已放行”；错开 `ssudpstat`、`ss_exit_ip`、`ss_quic_probe` 三个 5 分钟 cron 的分钟偏移；“详细状态”的 Xray 出站摘要补齐 `packetEncoding` 显示。
+- **撤回 Reality 指纹归一化，保留自定义 JSON 一致性修补。** 按所有者决定，手填与自定义 JSON 的 REALITY `fingerprint` 跟随上游原样写入，行为与 5.4.8 相同：空值、“关闭”、`none` 与空白不再改写成 `chrome`；前端切换为 REALITY 或保存时也不再自动选中 `chrome`。`tlsSettings` 仍沿用 5.4.9 之前对空值/`none` 省略 `fingerprint` 的处理。已知发现 F-FP-01 不在本轮修改。自定义 JSON 的 VLESS Vision 若混带 `mux.enabled: true` 仍自动剥离 `mux` 并补齐主出站与派生 `agentout-udp` 的 `packetEncoding: "xudp"`；自定义 JSON TLS+WS 校验允许回退 `wsSettings.host`/`headers.Host` 并去除空白 SNI，前端 `vmess://` 导入与自定义 JSON 同步做 IPv6 / 空 SNI 预检。
+- **修复普通 Vision 守卫失败文案、核心崩溃 QUIC 黑洞与定时任务错峰。** 普通 Vision 在 `apply_quic_guard` 失败时不再拼出“保留 UDP/443 接管”的自相矛盾状态文案，模式 1/5/6 日志不再误称由 FORWARD 拒绝；`ss_quic_probe.sh` 检测到同代活跃会话的核心进程已退出时，在锁与基线核验下自动恢复 `UDP/443 RETURN` 并发布 `core_down`（所有者已批准保留），前端在 `udp_probe=fail` 时不再残留绿标“QUIC 已放行”；错开 `ssudpstat`、`ss_exit_ip`、`ss_quic_probe` 三个 5 分钟 cron 的分钟偏移；“详细状态”的 Xray 出站摘要补齐 `packetEncoding` 显示。
 - **补齐 Hysteria2 / AnyTLS 跑通预检。** 节点新增/编辑弹窗与后台 `ss_precheck_candidate_config()` 补齐 Trojan / Hysteria2 / AnyTLS 空 SNI 及全协议 IPv6 预检，避免切到无效节点时先停旧核心再触发 `close_in_five` 停机。
 
 ### 验证与适用边界

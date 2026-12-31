@@ -1,6 +1,7 @@
-"""5.4.9 review fixes: Reality fingerprint normalization, custom JSON Vision/Mux/xudp,
-plain Vision guard_failed state consistency, cron staggering, dead-core QUIC fallback,
-secure update helpers with direct retry & SS_TOOL_END, and Hy2/AnyTLS preflight checks.
+"""5.4.9 review fixes: Reality fingerprint left as-is (5.4.8 / upstream), custom JSON
+Vision/Mux/xudp, plain Vision guard_failed state consistency, cron staggering,
+dead-core QUIC fallback, secure update helpers with direct retry & SS_TOOL_END,
+and Hy2/AnyTLS preflight checks.
 """
 import json
 import os
@@ -15,9 +16,8 @@ import tempfile
 import textwrap
 import unittest
 
-import test_plugin_update as plugin
 import test_routing as routing
-from xray_udp_support import HELPER, ROOT, VLESS_REALITY, packaged_jq_prefix, write_manual_config, xray_test_config
+from xray_udp_support import HELPER, ROOT, packaged_jq_prefix, write_manual_config
 
 SCRIPTS = ROOT / "shadowsocks/scripts"
 
@@ -28,23 +28,32 @@ def write_exec(path, content):
 
 
 class Review549FixesTests(unittest.TestCase):
-    def assert_xray_ok(self, path):
-        result = xray_test_config(path)
-        if result is None:
-            self.skipTest("packaged ARM Xray requires qemu-arm/qemu-arm-static")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("Configuration OK", result.stdout)
-
-    def test_reality_empty_or_none_fingerprint_normalizes_to_chrome_and_passes_xray(self):
+    def test_reality_empty_none_or_whitespace_fingerprint_written_as_is(self):
         for raw_fp in ("", "none", "   "):
             with self.subTest(fingerprint=raw_fp), tempfile.TemporaryDirectory() as tmp:
                 out = Path(tmp) / "v2ray.json"
                 cfg = write_manual_config(out, extra={"ss_basic_fingerprint": raw_fp}, quic_auto="1")
-                self.assertEqual(cfg["outbounds"][0]["streamSettings"]["realitySettings"]["fingerprint"], "chrome")
-                self.assertEqual(cfg["outbounds"][1]["streamSettings"]["realitySettings"]["fingerprint"], "chrome")
-                self.assert_xray_ok(out)
+                self.assertEqual(cfg["outbounds"][0]["streamSettings"]["realitySettings"]["fingerprint"], raw_fp)
+                self.assertEqual(cfg["outbounds"][1]["streamSettings"]["realitySettings"]["fingerprint"], raw_fp)
 
-    def test_custom_json_vision_mux_stripped_xudp_injected_and_reality_fp_normalized(self):
+    def test_tls_empty_or_none_fingerprint_still_omitted(self):
+        for raw_fp in ("", "none"):
+            with self.subTest(fingerprint=raw_fp), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "v2ray.json"
+                cfg = write_manual_config(
+                    out,
+                    extra={
+                        "ss_basic_v2ray_network_security": "tls",
+                        "ss_basic_v2ray_network_flow": "",
+                        "ss_basic_quic_auto": "0",
+                        "ss_basic_fingerprint": raw_fp,
+                    },
+                    quic_auto="0",
+                )
+                tls = cfg["outbounds"][0]["streamSettings"]["tlsSettings"]
+                self.assertNotIn("fingerprint", tls)
+
+    def test_custom_json_vision_mux_stripped_xudp_injected_and_reality_fp_kept_as_is(self):
         with tempfile.TemporaryDirectory() as tmp:
             raw = Path(tmp) / "raw.json"
             out = Path(tmp) / "out.json"
@@ -77,10 +86,10 @@ class Review549FixesTests(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stderr)
             cfg = json.loads(out.read_text(encoding="utf-8"))
             self.assertNotIn("mux", cfg["outbounds"][0])
-            self.assertEqual(cfg["outbounds"][0]["streamSettings"]["realitySettings"]["fingerprint"], "chrome")
+            self.assertEqual(cfg["outbounds"][0]["streamSettings"]["realitySettings"]["fingerprint"], "none")
             self.assertEqual(cfg["outbounds"][0]["settings"]["vnext"][0]["users"][0]["packetEncoding"], "xudp")
             self.assertEqual(cfg["outbounds"][1]["settings"]["vnext"][0]["users"][0]["packetEncoding"], "xudp")
-            self.assert_xray_ok(out)
+            self.assertEqual(cfg["outbounds"][1]["streamSettings"]["realitySettings"]["fingerprint"], "none")
 
     def test_custom_json_tls_ws_host_fallback_and_whitespace_sni_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:

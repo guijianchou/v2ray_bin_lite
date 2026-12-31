@@ -1669,19 +1669,39 @@ test('5.4.9 UI: tool log SS_TOOL_END failure halts countdown refresh and version
   assert.equal(E('ss_apply_plugin_update').style.display, '');
 });
 
-test('5.4.9 UI: Reality defaults fingerprint to chrome, dialog enforces SNI, custom/vmess reject IPv6/empty SNI, dead core hides green QUIC badge', () => {
+test('5.4.9 UI: Reality keeps fingerprint as-is, dialog enforces SNI, custom/vmess reject IPv6/empty SNI, dead core hides green QUIC badge', () => {
   const {context:c, E} = fixture('VLESS');
   installVlessPair(c);
   c.ss_node_sel();
   E('ss_node_table_fingerprint').value = '';
   c.reality_change_off('reality');
-  assert.equal(E('ss_node_table_fingerprint').value, 'chrome');
+  assert.equal(E('ss_node_table_fingerprint').value, '');
+  E('ss_node_table_fingerprint').value = 'none';
+  c.reality_change_off('reality');
+  assert.equal(E('ss_node_table_fingerprint').value, 'none');
 
   E('ss_basic_v2ray_network_security').id = 'ss_basic_v2ray_network_security';
   E('ss_basic_v2ray_network_security').value = 'reality';
   E('ss_basic_fingerprint').value = '';
   c.verifyFields(E('ss_basic_v2ray_network_security'));
-  assert.equal(E('ss_basic_fingerprint').value, 'chrome');
+  assert.equal(E('ss_basic_fingerprint').value, '');
+  E('ss_basic_fingerprint').value = 'none';
+  c.verifyFields(E('ss_basic_v2ray_network_security'));
+  assert.equal(E('ss_basic_fingerprint').value, 'none');
+
+  E('ss_basic_v2ray_use_json').checked = false;
+  E('ss_basic_v2ray_protocol').value = 'vless';
+  E('ss_basic_v2ray_network').value = 'tcp';
+  E('ss_basic_v2ray_headtype_tcp').value = 'none';
+  E('ss_basic_v2ray_network_security').value = 'reality';
+  E('ss_basic_server').value = 'node.example.com';
+  E('ss_basic_port').value = '443';
+  E('ss_basic_v2ray_uuid').value = '11111111-1111-4111-8111-111111111111';
+  E('ss_basic_v2ray_network_tlshost').value = 'www.apple.com';
+  E('ss_basic_xray_publicKey').value = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+  E('ss_basic_fingerprint').value = '';
+  assert.notEqual(c.readXrayForm('ss_basic_'), null);
+  assert.equal(E('ss_basic_fingerprint').value, '');
 
   // Trojan/HY2/AnyTLS dialog add & edit reject empty SNI.
   for (const bin of ['Hysteria2', 'AnyTLS', 'Trojan']) {

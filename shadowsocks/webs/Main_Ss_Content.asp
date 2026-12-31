@@ -930,7 +930,7 @@ function readXrayForm(prefix) {
 					throw new Error("REALITY shortId 必须为空或 2-16 位偶数长度十六进制字符串。");
 				}
 			}
-			var result = {
+			return {
 				v2ray_use_json: "0", v2ray_json: "",
 				server: server, port: port,
 				v2ray_uuid: uuid, v2ray_alterid: alterid,
@@ -943,14 +943,6 @@ function readXrayForm(prefix) {
 				xray_publicKey: publicKey,
 				xray_shortId: shortId
 			};
-			if (protocol == "vless" && security == "reality") {
-				var fp = E(prefix + "fingerprint") ? $.trim(E(prefix + "fingerprint").value) : "";
-				if (!fp || fp == "none") {
-					result.fingerprint = "chrome";
-					if (E(prefix + "fingerprint")) E(prefix + "fingerprint").value = "chrome";
-				}
-			}
-			return result;
 		}
 		var text = $.trim(E(prefix + "v2ray_json").value);
 		if (/^vmess:\/\//i.test(text)) {
@@ -1867,10 +1859,6 @@ function maskAccountSecrets() {
 function verifyFields(r) {
 	if (r && r.id === "ss_node_table_v2ray_use_json") maskEditorSecrets();
 	if (r && (r.id === "ss_basic_trojan_binary" || r.id === "ss_basic_v2ray_use_json")) maskAccountSecrets();
-	if (r && r.id === "ss_basic_v2ray_network_security" && r.value === "reality" &&
-		E("ss_basic_fingerprint") && (!E("ss_basic_fingerprint").value || E("ss_basic_fingerprint").value === "none")) {
-		E("ss_basic_fingerprint").value = "chrome";
-	}
 	updateXrayCapabilities("ss_basic_");
 	updateXrayCapabilities("ss_node_table_");
 	// some variable
@@ -2366,8 +2354,6 @@ function reality_change_off(xy){
 	if (xy != "reality") {
 		E("ss_node_table_xray_publicKey").value = "";
 		E("ss_node_table_xray_shortId").value = "";
-	} else if (E("ss_node_table_fingerprint") && (!E("ss_node_table_fingerprint").value || E("ss_node_table_fingerprint").value == "none")) {
-		E("ss_node_table_fingerprint").value = "chrome";
 	}
 	verifyFields();
 }

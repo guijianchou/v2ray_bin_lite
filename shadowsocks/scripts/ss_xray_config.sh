@@ -185,7 +185,7 @@ ss_xray_custom_quic_auto_eligible_stdin(){
 ss_xray_outbounds(){
 	local protocol="$1" network="${ss_basic_v2ray_network:-tcp}"
 	local security="${ss_basic_v2ray_network_security:-none}"
-	local host_first server port sni flow concurrency alterid uuid publickey shortid tcpheader mux_enabled fingerprint
+	local host_first server port sni flow concurrency alterid uuid publickey shortid tcpheader mux_enabled
 	server=$(ss_xray_trim "$ss_basic_server")
 	port=$(ss_xray_trim "$ss_basic_port")
 	uuid=$(ss_xray_trim "$ss_basic_v2ray_uuid")
@@ -194,7 +194,6 @@ ss_xray_outbounds(){
 	host_first=$(printf '%s' "$ss_basic_v2ray_network_host" | sed 's/,.*//;s/^[[:space:]]*//;s/[[:space:]]*$//')
 	sni=$(ss_xray_trim "$ss_basic_v2ray_network_tlshost")
 	flow=$(ss_xray_trim "${ss_basic_v2ray_network_flow:-}")
-	fingerprint=$(ss_xray_trim "${ss_basic_fingerprint:-}")
 	tcpheader=$(ss_xray_trim "${ss_basic_v2ray_headtype_tcp:-none}")
 	[ -n "$tcpheader" ] || tcpheader="none"
 	publickey=$(ss_xray_trim "$ss_basic_xray_publicKey")
@@ -263,11 +262,6 @@ ss_xray_outbounds(){
 	esac
 	[ "$security" = "none" ] && security=""
 	[ "$flow" = "none" ] && flow=""
-	if [ "$security" = "reality" ]; then
-		case "$fingerprint" in
-			""|none) fingerprint="chrome" ;;
-		esac
-	fi
 	if [ "$security" = "tls" ] || [ "$security" = "reality" ]; then
 		if [ -z "$sni" ]; then
 			echo_date "TLS/REALITY 需要填写 SNI（serverName），不能为空。" >&2
@@ -311,7 +305,7 @@ ss_xray_outbounds(){
 		--arg cipher "${ss_basic_v2ray_security:-auto}" --arg network "$network" --arg security "$security" \
 		--arg host "$host_first" --arg hosts "$ss_basic_v2ray_network_host" --arg path "$ss_basic_v2ray_network_path" \
 		--arg service "$ss_basic_v2ray_serviceName" --arg sni "$sni" --arg flow "$flow" \
-		--arg fingerprint "$fingerprint" --arg insecure "$ss_basic_allowinsecure" \
+		--arg fingerprint "$ss_basic_fingerprint" --arg insecure "$ss_basic_allowinsecure" \
 		--arg publickey "$publickey" --arg shortid "$shortid" \
 		--arg tcpheader "$tcpheader" --arg mux "$mux_enabled" \
 		--arg concurrency "$concurrency" --arg fragment "$ss_basic_fragment" '
@@ -394,18 +388,12 @@ ss_xray_write_custom(){
 	local sniffing="${ss_basic_xray_sniffing:-0}" outbounds
 	ss_xray_validate_custom_outbounds "$raw_file" || return 1
 	outbounds=$(ss_xray_extract_outbounds "$raw_file") || return 1
-	# Normalize empty/none REALITY fingerprint, drop conflicting Mux on VLESS Vision
-	# outbounds (matching manual mode), and add xudp for VLESS when Mux is off while
-	# keeping any user-supplied packetEncoding.
+	# Drop conflicting Mux on VLESS Vision outbounds (matching manual mode),
+	# and add xudp for VLESS when Mux is off while keeping any user-supplied
+	# packetEncoding. REALITY fingerprint is left as-is.
 	outbounds=$(printf '%s\n' "$outbounds" | jq -c '
 		map(
-			(if ((.streamSettings.security // "") == "reality")
-			    and ((.streamSettings.realitySettings | type) == "object")
-			    and (((.streamSettings.realitySettings.fingerprint // "") == "")
-			         or ((.streamSettings.realitySettings.fingerprint // "") == "none")) then
-				.streamSettings.realitySettings.fingerprint = "chrome"
-			 else . end)
-			| (if (.protocol == "vless") and ((.mux.enabled // false) == true)
+			(if (.protocol == "vless") and ((.mux.enabled // false) == true)
 			      and ((.settings.vnext | type) == "array")
 			      and ([.settings.vnext[]? | .users[]? | (.flow // "")]
 			           | any(.[]; . == "xtls-rprx-vision" or . == "xtls-rprx-vision-udp443")) then
