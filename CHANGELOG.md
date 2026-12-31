@@ -1,5 +1,13 @@
 # 变更记录
 
+## 5.5.0 — 2026-12-31（prerelease）
+
+**测试性质的预发布版**，含 5.4.9 的全部修复，并把包内 Xray 内核从 cary-sas v26.6.1 裁剪版换成官方 Xray-core **v26.12.31** 源码按 cary 基线（禁 tun/wireguard/masque/内置 hysteria/xdrive/Lua）自行裁剪编译的 ARMv7 版（UPX 后约 4.95MB）。
+
+- **flat 配置适配**：官方 v26.12.22 起移除 `settings.vnext`/`settings.servers` 旧嵌套格式。手动表单直接生成 flat `settings`；自定义 JSON 里的旧格式在生成时自动转换成 flat，现有 JSON 原样可用，已是 flat 的不重复处理。
+- **移除 Xray 的 allowInsecure**：生成层不再写该字段，自定义 JSON 里的 `allowInsecure` 自动剥离（新内核拒绝 `true`）。界面开关保留，仅对 AnyTLS/Hysteria2 生效。
+- 未验证项：R7000 实机运行、裁剪编译禁内联的性能影响、真实节点连通。本地全量回归通过不等于实机验收。
+
 ## 5.4.9 — 2026-12-31
 
 本文件仅保留当前版本的合并记录。5.4.9 基于 5.4.8 代码与 UI/UX 审计，集中修复更新代理开关重置与传参、工具脚本失败回显、三条更新路径的 TLS 校验与锁互斥、Xray Reality 指纹与自定义 JSON Vision/Mux/xudp 一致性、普通 Vision 守卫失败状态文案、核心异常退出时的 QUIC 回退、cron 错峰以及 Hysteria2 / AnyTLS 切换前预检。包内二进制保持不变（Xray 26.6.1、Hysteria2 2.14.1）。

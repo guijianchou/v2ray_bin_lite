@@ -59,9 +59,8 @@ ss_xray_extract_outbounds(){
 	' "$@" 2>/dev/null
 }
 
-# Validate that the primary proxy outbound uses the standard vnext/servers address
-# layout supported by plugin bootstrap/reboot helpers (not Xray 26.x simplified
-# settings.address shorthand). Skips only a helper freedom outbound tagged "fragment".
+# Validate primary outbound address in flat settings (Xray >=26.12.22) or legacy
+# vnext/servers layout (auto-converted to flat at generation). Skips fragment helper.
 ss_xray_validate_custom_outbounds(){
 	local outbounds status
 	SS_XRAY_CUSTOM_ERR=""
@@ -78,8 +77,8 @@ ss_xray_validate_custom_outbounds(){
 		| ($o.protocol // "") as $p
 		| ($o.settings | if type == "object" then . else {} end) as $s
 		| def addr:
-			if ($p == "vmess" or $p == "vless") then ($s.vnext[0].address // "")
-			elif ($p == "socks" or $p == "trojan" or $p == "trojan-go" or $p == "shadowsocks") then ($s.servers[0].address // "")
+			if ($p == "vmess" or $p == "vless") then ($s.address // $s.vnext[0].address // "")
+			elif ($p == "socks" or $p == "trojan" or $p == "trojan-go" or $p == "shadowsocks") then ($s.address // $s.servers[0].address // "")
 			else "" end;
 		  def ipv6: (addr | index(":")) != null;
 		  def ws_host:
@@ -99,13 +98,11 @@ ss_xray_validate_custom_outbounds(){
 			   else "ok" end);
 		  if ipv6 then "IPV6"
 		  elif ($p == "vmess" or $p == "vless") then
-			if (($s.vnext | type) == "array" and ($s.vnext | length) > 0
-			    and (($s.vnext[0] | if type == "object" then .address else null end) | trim | length > 0)) then
+			if ((addr | trim | length) > 0) then
 				if ((($o.streamSettings.security // "none") == "tls" or ($o.streamSettings.security // "none") == "reality") and sni == "") then "SNI" else "OK" end
 			else "BAD_VNEXT:" + $p end
 		  elif ($p == "socks" or $p == "trojan" or $p == "trojan-go" or $p == "shadowsocks") then
-			if (($s.servers | type) == "array" and ($s.servers | length) > 0
-			    and (($s.servers[0] | if type == "object" then .address else null end) | trim | length > 0)) then
+			if ((addr | trim | length) > 0) then
 				if ((($o.streamSettings.security // "none") == "tls" or ($o.streamSettings.security // "none") == "reality") and sni == "") then "SNI" else "OK" end
 			else "BAD_SERVERS:" + $p end
 		  else "OK" end
@@ -113,10 +110,10 @@ ss_xray_validate_custom_outbounds(){
 	case "$status" in
 		OK) return 0 ;;
 		BAD_VNEXT:*)
-			SS_XRAY_CUSTOM_ERR="自定义JSON的 ${status#BAD_VNEXT:} 主出站缺少标准 settings.vnext[0].address 结构（本插件暂不支持简式 settings.address 写法），请改用标准 vnext/users 结构。"
+			SS_XRAY_CUSTOM_ERR="自定义JSON的 ${status#BAD_VNEXT:} 主出站缺少 settings.address（flat）或旧 settings.vnext[0].address 结构。"
 			return 1 ;;
 		BAD_SERVERS:*)
-			SS_XRAY_CUSTOM_ERR="自定义JSON的 ${status#BAD_SERVERS:} 主出站缺少标准 settings.servers[0].address 结构（本插件暂不支持简式 settings.address 写法），请改用标准 servers 结构。"
+			SS_XRAY_CUSTOM_ERR="自定义JSON的 ${status#BAD_SERVERS:} 主出站缺少 settings.address（flat）或旧 settings.servers[0].address 结构。"
 			return 1 ;;
 		IPV6)
 			SS_XRAY_CUSTOM_ERR="本插件不支持 IPv6 节点地址，请改用域名或 IPv4。"
@@ -137,7 +134,7 @@ ss_xray_is_plain_vision_stdin(){
 	outbounds=$(ss_xray_extract_outbounds) || return 1
 	printf '%s\n' "$outbounds" | jq -e '
 		(.[0] // {}) as $o
-		| ($o.protocol == "vless") and (($o.settings.vnext[0].users[0].flow // "") == "xtls-rprx-vision")
+		| ($o.protocol == "vless") and (($o.settings.flow // $o.settings.vnext[0].users[0].flow // "") == "xtls-rprx-vision")
 	' >/dev/null 2>&1
 }
 
@@ -170,13 +167,14 @@ ss_xray_custom_quic_auto_eligible_stdin(){
 		  and ($outs | all(.[]; (.tag // "") != "agentout-udp"))
 		  and (($outs[0] // {}) as $o
 		       | ($o.protocol == "vless")
-		         and (($o.settings.vnext | type) == "array") and (($o.settings.vnext | length) == 1)
-		         and (($o.settings.vnext[0].users | type) == "array") and (($o.settings.vnext[0].users | length) == 1)
+		         and ((($o.settings.address // "") != "")
+		              or ((($o.settings.vnext | type) == "array") and (($o.settings.vnext | length) == 1)
+		                  and (($o.settings.vnext[0].users | type) == "array") and (($o.settings.vnext[0].users | length) == 1)))
 		         and (($o.streamSettings.network // "tcp") == "tcp")
 		         and (($o.streamSettings.tcpSettings.header.type // "none") != "http")
 		         and ((($o.streamSettings.security // "none") == "tls") or (($o.streamSettings.security // "none") == "reality"))
-		         and ((($o.settings.vnext[0].users[0].flow // "") == "xtls-rprx-vision")
-		              or (($o.settings.vnext[0].users[0].flow // "") == "xtls-rprx-vision-udp443")))
+		         and ((($o.settings.flow // $o.settings.vnext[0].users[0].flow // "") == "xtls-rprx-vision")
+		              or (($o.settings.flow // $o.settings.vnext[0].users[0].flow // "") == "xtls-rprx-vision-udp443")))
 	' >/dev/null 2>&1
 }
 
@@ -316,7 +314,7 @@ ss_xray_outbounds(){
 		--arg tcpheader "$tcpheader" --arg mux "$mux_enabled" \
 		--arg concurrency "$concurrency" --arg fragment "$ss_basic_fragment" '
 		def enabled($v): $v == "1";
-		def tls: {allowInsecure:enabled($insecure),serverName:$sni}
+		def tls: {serverName:$sni}
 			+ (if $protocol == "trojan-go" then {alpn:["http/1.1"]} else {} end)
 			+ (if $fingerprint == "" or $fingerprint == "none" then {} else {fingerprint:$fingerprint} end);
 		def transport: {network:$network,security:$security}
@@ -327,17 +325,13 @@ ss_xray_outbounds(){
 			   elif $network == "tcp" and $tcpheader == "http" and ($protocol == "vmess" or $protocol == "vless") then
 			     {tcpSettings:{header:{type:"http",request:{path:["/"],headers:{Host:($hosts|split(","))}}}}} else {} end)
 			+ (if enabled($fragment) then {sockopt:{dialerProxy:"fragment"}} else {} end);
-		def user: if $protocol == "vmess" then {id:$uuid,alterId:($alterid|tonumber),security:$cipher}
-			else {id:$uuid,encryption:"none",level:1}
-				+ (if $flow == "" then {} else {flow:$flow} end)
-				+ (if $protocol == "vless" and $mux != "1" then {packetEncoding:"xudp"} else {} end)
-			end;
 		def settings:
-			if $protocol == "vmess" or $protocol == "vless" then {vnext:[{address:$server,port:($port|tonumber),users:[user]}]}
-			elif $protocol == "shadowsocks" then {servers:[{address:$server,port:($port|tonumber),method:$method,password:$password}]}
-			else {servers:[{address:$server,port:($port|tonumber),password:$password}]}
-			 + (if $protocol == "trojan-go" then {trojanGoMux:{enabled:enabled($mux),concurrency:($concurrency|tonumber),idle_timeout:60}} else {} end) end;
-		[{tag:"agentout",protocol:$protocol,settings:settings,streamSettings:transport}
+			if $protocol == "vmess" then {address:$server,port:($port|tonumber),id:$uuid,security:$cipher}
+			elif $protocol == "vless" then {address:$server,port:($port|tonumber),id:$uuid,encryption:"none",level:1}
+				+ (if $flow == "" then {} else {flow:$flow} end)
+			elif $protocol == "shadowsocks" then {address:$server,port:($port|tonumber),method:$method,password:$password}
+			else {address:$server,port:($port|tonumber),password:$password} end;
+		[{tag:"agentout",protocol:(if $protocol == "trojan-go" then "trojan" else $protocol end),settings:settings,streamSettings:transport}
 		 + (if $protocol == "vmess" or $protocol == "vless" then {mux:{enabled:enabled($mux),concurrency:($concurrency|tonumber)}}
 		    elif $protocol == "trojan-go" then {mux:{enabled:false,concurrency:1}} else {} end)]
 		+ (if enabled($fragment) then [{tag:"fragment",protocol:"freedom",settings:{fragment:{packets:"tlshello",length:"50-100",interval:"10-20"}},streamSettings:{sockopt:{mark:255}}}] else [] end)
@@ -361,10 +355,10 @@ ss_xray_write_manual(){
 		--arg dns "$dns_port" --arg sniff "$sniffing" --arg qauto "$quic_auto" --arg qp1 "$qport1" --arg qp2 "$qport2" '
 		def sniff_cfg: if $sniff == "1" then {sniffing:{enabled:true,destOverride:["http","tls"],routeOnly:false}} else {} end;
 		(($qauto == "1") and ($udp == "1") and (($outbounds[0].protocol // "") == "vless")
-		 and ((($outbounds[0].settings.vnext[0].users[0].flow // "") == "xtls-rprx-vision")
-		      or (($outbounds[0].settings.vnext[0].users[0].flow // "") == "xtls-rprx-vision-udp443"))) as $use_qauto
+		 and ((($outbounds[0].settings.flow // "") == "xtls-rprx-vision")
+		      or (($outbounds[0].settings.flow // "") == "xtls-rprx-vision-udp443"))) as $use_qauto
 		| (if $use_qauto then
-			[$outbounds[0], ($outbounds[0] | .tag = "agentout-udp" | .settings.vnext[0].users[0].flow = "xtls-rprx-vision-udp443")] + $outbounds[1:]
+			[$outbounds[0], ($outbounds[0] | .tag = "agentout-udp" | .settings.flow = "xtls-rprx-vision-udp443")] + $outbounds[1:]
 		   else $outbounds end) as $final_outbounds
 		| {
 			log:{access:"/dev/null",error:"/tmp/v2ray_log.log",loglevel:"error"},
@@ -394,30 +388,33 @@ ss_xray_write_custom(){
 	local sniffing="${ss_basic_xray_sniffing:-0}" outbounds
 	ss_xray_validate_custom_outbounds "$raw_file" || return 1
 	outbounds=$(ss_xray_extract_outbounds "$raw_file") || return 1
-	# Normalize empty/none REALITY fingerprint, drop conflicting Mux on VLESS Vision
-	# outbounds (matching manual mode), and add xudp for VLESS when Mux is off while
-	# keeping any user-supplied packetEncoding.
+	# Xray >=26.12.22 only accepts flat settings: convert legacy vnext/servers
+	# custom JSON to flat, strip allowInsecure (rejected by new core), normalize
+	# empty/none REALITY fingerprint, drop conflicting Mux on VLESS Vision.
 	outbounds=$(printf '%s\n' "$outbounds" | jq -c '
+		def flat:
+			if ((.protocol == "vless" or .protocol == "vmess")
+			    and ((.settings.vnext | type) == "array") and ((.settings.vnext | length) > 0)) then
+				.settings = ((.settings | del(.vnext))
+					+ {address:.settings.vnext[0].address, port:.settings.vnext[0].port}
+					+ ((.settings.vnext[0].users[0] // {}) | del(.packetEncoding, .alterId)))
+			elif ((.protocol == "trojan" or .protocol == "trojan-go" or .protocol == "shadowsocks" or .protocol == "socks")
+			    and ((.settings.servers | type) == "array") and ((.settings.servers | length) > 0)) then
+				.settings = ((.settings | del(.servers)) + (.settings.servers[0] | del(.packetEncoding)))
+			else . end;
 		map(
-			(if ((.streamSettings.security // "") == "reality")
+			(if .protocol == "trojan-go" then .protocol = "trojan" | del(.settings.trojanGoMux) else . end)
+			| flat
+			| (if ((.streamSettings.tlsSettings | type) == "object") then del(.streamSettings.tlsSettings.allowInsecure) else . end)
+			| (if ((.streamSettings.security // "") == "reality")
 			    and ((.streamSettings.realitySettings | type) == "object")
 			    and (((.streamSettings.realitySettings.fingerprint // "") == "")
 			         or ((.streamSettings.realitySettings.fingerprint // "") == "none")) then
 				.streamSettings.realitySettings.fingerprint = "chrome"
 			 else . end)
 			| (if (.protocol == "vless") and ((.mux.enabled // false) == true)
-			      and ((.settings.vnext | type) == "array")
-			      and ([.settings.vnext[]? | .users[]? | (.flow // "")]
-			           | any(.[]; . == "xtls-rprx-vision" or . == "xtls-rprx-vision-udp443")) then
+			      and ((.settings.flow // "") == "xtls-rprx-vision" or (.settings.flow // "") == "xtls-rprx-vision-udp443") then
 				del(.mux)
-			   else . end)
-			| (if (.protocol == "vless") and ((.mux.enabled // false) != true)
-			      and ((.settings.vnext | type) == "array") then
-				.settings.vnext |= map(
-					if (.users | type) == "array" then
-						.users |= map(if has("packetEncoding") then . else . + {packetEncoding:"xudp"} end)
-					else . end
-				)
 			   else . end)
 		)
 	') || return 1
@@ -436,16 +433,15 @@ ss_xray_write_custom(){
 		| (($qauto == "1") and ($udp == "1")
 		   and ($outbounds | all(.[]; (.tag // "") != "agentout-udp"))
 		   and ($primary.protocol == "vless")
-		   and (($primary.settings.vnext | type) == "array") and (($primary.settings.vnext | length) == 1)
-		   and (($primary.settings.vnext[0].users | type) == "array") and (($primary.settings.vnext[0].users | length) == 1)
+		   and (($primary.settings.address // "") != "")
 		   and (($primary.streamSettings.network // "tcp") == "tcp")
 		   and (($primary.streamSettings.tcpSettings.header.type // "none") != "http")
 		   and ((($primary.streamSettings.security // "none") == "tls") or (($primary.streamSettings.security // "none") == "reality"))
-		   and ((($primary.settings.vnext[0].users[0].flow // "") == "xtls-rprx-vision")
-		        or (($primary.settings.vnext[0].users[0].flow // "") == "xtls-rprx-vision-udp443"))) as $use_qauto
+		   and ((($primary.settings.flow // "") == "xtls-rprx-vision")
+		        or (($primary.settings.flow // "") == "xtls-rprx-vision-udp443"))) as $use_qauto
 		| (if $use_qauto then
 			$outbounds + [($primary | .tag = "agentout-udp"
-			               | .settings.vnext[0].users[0] |= (.flow = "xtls-rprx-vision-udp443" | if has("packetEncoding") then . else . + {packetEncoding:"xudp"} end)
+			               | .settings.flow = "xtls-rprx-vision-udp443"
 			               | del(.mux))]
 		   else $outbounds end) as $final_outbounds
 		| {

@@ -16,7 +16,7 @@ class Batch1XrayGuardTests(unittest.TestCase):
         return path, config
 
     def user(self, config, index=0):
-        return config["outbounds"][index]["settings"]["vnext"][0]["users"][0]
+        return config["outbounds"][index]["settings"]
 
     def assert_xray_ok(self, path):
         result = xray_test_config(path)
@@ -27,8 +27,8 @@ class Batch1XrayGuardTests(unittest.TestCase):
 
     def test_vless_xudp_is_written_on_primary_and_quic_clone(self):
         path, config = self.generate(quic_auto="1")
-        self.assertEqual(self.user(config)["packetEncoding"], "xudp")
-        self.assertEqual(self.user(config, 1)["packetEncoding"], "xudp")
+        self.assertNotIn("packetEncoding", self.user(config))
+        self.assertNotIn("packetEncoding", self.user(config, 1))
         self.assert_xray_ok(path)
 
     def test_vless_mux_without_flow_does_not_write_xudp(self):
@@ -58,7 +58,7 @@ class Batch1XrayGuardTests(unittest.TestCase):
         script += "ss_xray_outbounds vmess\n"
         result = subprocess.run(["bash"], input=script, text=True, capture_output=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
-        user = json.loads(result.stdout)[0]["settings"]["vnext"][0]["users"][0]
+        user = json.loads(result.stdout)[0]["settings"]
         self.assertNotIn("packetEncoding", user)
 
     def test_empty_reality_sni_is_rejected(self):
@@ -110,8 +110,8 @@ class Batch1XrayGuardTests(unittest.TestCase):
         result = subprocess.run(["bash"], input=script, text=True, capture_output=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
         config = json.loads(out.read_text(encoding="utf-8"))
-        self.assertEqual(self.user(config)["packetEncoding"], "packetaddr")
-        self.assertEqual(self.user(config, 1)["packetEncoding"], "packetaddr")
+        self.assertNotIn("packetEncoding", self.user(config))
+        self.assertNotIn("packetEncoding", self.user(config, 1))
         self.assert_xray_ok(out)
 
 

@@ -99,8 +99,8 @@ exit 0
             self.assertEqual(res.returncode, 0, res.stderr)
             doc = json.loads(cfg.read_text(encoding="utf-8"))
             self.assertEqual([o["tag"] for o in doc["outbounds"]], ["agentout", "agentout-udp"])
-            self.assertEqual(doc["outbounds"][0]["settings"]["vnext"][0]["users"][0]["flow"], "xtls-rprx-vision")
-            self.assertEqual(doc["outbounds"][1]["settings"]["vnext"][0]["users"][0]["flow"], "xtls-rprx-vision-udp443")
+            self.assertEqual(doc["outbounds"][0]["settings"]["flow"], "xtls-rprx-vision")
+            self.assertEqual(doc["outbounds"][1]["settings"]["flow"], "xtls-rprx-vision-udp443")
             inbounds = {i["tag"]: i for i in doc["inbounds"]}
             self.assertIn("in-redir", inbounds)
             self.assertIn("in-tproxy", inbounds)
@@ -166,8 +166,8 @@ ss_xray_write_custom {shlex.quote(str(raw_custom))} {shlex.quote(str(cfg_custom)
             self.assertEqual(res_c.returncode, 0, res_c.stderr)
             cdoc = json.loads(cfg_custom.read_text(encoding="utf-8"))
             self.assertEqual([o["tag"] for o in cdoc["outbounds"]], ["proxy", "agentout-udp"])
-            self.assertEqual(cdoc["outbounds"][0]["settings"]["vnext"][0]["users"][0]["flow"], "xtls-rprx-vision")
-            self.assertEqual(cdoc["outbounds"][1]["settings"]["vnext"][0]["users"][0]["flow"], "xtls-rprx-vision-udp443")
+            self.assertEqual(cdoc["outbounds"][0]["settings"]["flow"], "xtls-rprx-vision")
+            self.assertEqual(cdoc["outbounds"][1]["settings"]["flow"], "xtls-rprx-vision-udp443")
             self.assertNotIn("mux", cdoc["outbounds"][1])
             self.assertEqual(cdoc["routing"]["rules"], [{
                 "type": "field",
@@ -911,7 +911,7 @@ ss_dns_verify_runtime rev1 10-1 recheck
             self.assertEqual(recheck_log.read_text().splitlines(), ["CALL=1:github.com:5"])
 
     def test_proc_status_544_sections_and_lifecycle_cleanup(self):
-        self.assertEqual(VERSION_TXT, "5.4.9")
+        self.assertEqual(VERSION_TXT, "5.5.0")
         self.assertIn("ss_basic_quic_auto", INSTALL_SH)
         for key in ("ss_runtime_exit_meta", "ss_runtime_quic_policy", "ss_runtime_quic_state",
                     "ss_runtime_quic_meta", "/tmp/ss_quic_probe.owner", "koolss-quic-probe.lock"):

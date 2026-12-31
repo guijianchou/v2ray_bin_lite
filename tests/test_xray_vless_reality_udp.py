@@ -33,8 +33,8 @@ class XrayVlessRealityUdpTests(unittest.TestCase):
         self.assertEqual(tcp["protocol"], "vless")
         self.assertEqual(tcp["streamSettings"]["security"], "reality")
         self.assertEqual(tcp["streamSettings"]["realitySettings"]["publicKey"], VLESS_REALITY["ss_basic_xray_publicKey"])
-        self.assertEqual(tcp["settings"]["vnext"][0]["users"][0]["flow"], "xtls-rprx-vision")
-        self.assertEqual(udp["settings"]["vnext"][0]["users"][0]["flow"], "xtls-rprx-vision-udp443")
+        self.assertEqual(tcp["settings"]["flow"], "xtls-rprx-vision")
+        self.assertEqual(udp["settings"]["flow"], "xtls-rprx-vision-udp443")
         self.assertEqual(udp["streamSettings"]["security"], "reality")
         inbounds = {item["tag"]: item for item in config["inbounds"]}
         self.assertEqual(inbounds["in-redir"]["streamSettings"]["sockopt"]["tproxy"], "redirect")
@@ -57,7 +57,7 @@ class XrayVlessRealityUdpTests(unittest.TestCase):
     def test_quic_auto_off_keeps_plain_vision_without_udp_outbound(self):
         path, config = self.generate(udp="1", quic_auto="0")
         self.assertEqual([item["tag"] for item in config["outbounds"]], ["agentout"])
-        self.assertEqual(config["outbounds"][0]["settings"]["vnext"][0]["users"][0]["flow"], "xtls-rprx-vision")
+        self.assertEqual(config["outbounds"][0]["settings"]["flow"], "xtls-rprx-vision")
         tags = {item["tag"] for item in config["inbounds"]}
         self.assertIn("in-tproxy", tags)
         self.assertNotIn("in-quic-probe-1", tags)
@@ -102,7 +102,7 @@ class XrayVlessRealityUdpTests(unittest.TestCase):
         _, config = self.generate()
         self.assertEqual(config["outbounds"][0]["protocol"], "vless")
         self.assertEqual(config["outbounds"][0]["streamSettings"]["security"], "reality")
-        self.assertEqual(config["outbounds"][1]["settings"]["vnext"][0]["users"][0]["flow"], "xtls-rprx-vision-udp443")
+        self.assertEqual(config["outbounds"][1]["settings"]["flow"], "xtls-rprx-vision-udp443")
 
     def test_packaged_xray_is_runnable_under_qemu_when_available(self):
         command = packaged_xray_command()
@@ -111,7 +111,7 @@ class XrayVlessRealityUdpTests(unittest.TestCase):
         import subprocess
         result = subprocess.run(command + ["version"], text=True, capture_output=True, timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("Xray 26.6.1", result.stdout)
+        self.assertIn("Xray 26.12.31", result.stdout)
 
 
 if __name__ == "__main__":

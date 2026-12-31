@@ -106,11 +106,14 @@ apply_nat_rules || exit 22
                 state, config, rules = legacy
                 self.assertEqual(state, f"ACTIVE={auto} VISION={1 - auto} ORIG=1")
                 generated_primary = json.loads(json.dumps(config["outbounds"][0]))
-                user = generated_primary["settings"]["vnext"][0]["users"][0]
-                self.assertEqual(user.pop("packetEncoding", None), "xudp")
-                self.assertEqual(generated_primary, primary)
+                self.assertNotIn("packetEncoding", generated_primary["settings"])
+                expected = json.loads(json.dumps(primary))
+                vnext = expected["settings"].pop("vnext")[0]
+                expected["settings"] = {"address": vnext["address"], "port": vnext["port"],
+                                        **vnext["users"][0]}
+                self.assertEqual(generated_primary, expected)
                 if auto:
-                    self.assertEqual(config["outbounds"][1]["settings"]["vnext"][0]["users"][0]["flow"],
+                    self.assertEqual(config["outbounds"][1]["settings"]["flow"],
                                      "xtls-rprx-vision-udp443")
                     self.assertEqual(config["routing"]["rules"][0]["outboundTag"], "agentout-udp")
                     self.assertTrue(any("--dport 443 -j RETURN" in line and "-t mangle " in line
@@ -158,7 +161,7 @@ apply_nat_rules || exit 22
     def test_legacy_fallback_preserves_quic_eligibility_rejections(self):
         multiple = vision()
         multiple["settings"]["vnext"][0]["users"].append(
-            copy.deepcopy(multiple["settings"]["vnext"][0]["users"][0]))
+            copy.deepcopy(multiple["settings"]))
         for primary in (vision(tag="agentout-udp"), multiple):
             with self.subTest(primary=primary):
                 normalized, status = self.detect({"outbounds": [], "outbound": primary})

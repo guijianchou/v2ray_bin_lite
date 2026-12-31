@@ -1266,8 +1266,8 @@ resolve_node_ip4json(){
 	local SS_BOOTSTRAP_IP="" SS_BOOTSTRAP_IPS="" SS_BOOTSTRAP_RESOLVER=""
 	node_protocol=$(jq -r '(.outbounds // [] | map(select((.protocol // "") != "freedom" or (.tag // "") != "fragment")) | .[0] // {}).protocol // empty' "$V2RAY_CONFIG_FILE") || return 1
 	case "$node_protocol" in
-		vmess|vless) node_server=$(jq -r '(.outbounds // [] | map(select((.protocol // "") != "freedom" or (.tag // "") != "fragment")) | .[0] // {}).settings.vnext[0].address // empty' "$V2RAY_CONFIG_FILE") ;;
-		socks|trojan|trojan-go|shadowsocks) node_server=$(jq -r '(.outbounds // [] | map(select((.protocol // "") != "freedom" or (.tag // "") != "fragment")) | .[0] // {}).settings.servers[0].address // empty' "$V2RAY_CONFIG_FILE") ;;
+		vmess|vless) node_server=$(jq -r '(.outbounds // [] | map(select((.protocol // "") != "freedom" or (.tag // "") != "fragment")) | .[0] // {}).settings | .address // .vnext[0].address // empty' "$V2RAY_CONFIG_FILE") ;;
+		socks|trojan|trojan-go|shadowsocks) node_server=$(jq -r '(.outbounds // [] | map(select((.protocol // "") != "freedom" or (.tag // "") != "fragment")) | .[0] // {}).settings | .address // .servers[0].address // empty' "$V2RAY_CONFIG_FILE") ;;
 		*) echo_date "自定义出站无可自动解析的节点，请确保其出口地址已加入白名单。"; return 0 ;;
 	esac
 	resolver=$(get_server_resolver)

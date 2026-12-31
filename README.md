@@ -2,12 +2,12 @@
 
 面向网件 **R7000 / koolshare 梅林 380 / ARMv7（Linux 2.6.36.4）** 的代理插件，重点维护 Xray、UDP 分流、DNS 与旧固件兼容性。本仓库是 v2ray_bin_lite 的稳定版分支，插件以 koolshare 软件中心的 `shadowsocks` 包名发布。
 
-[![版本](https://img.shields.io/badge/version-5.4.9-blue)](CHANGELOG.md)
+[![版本](https://img.shields.io/badge/version-5.5.0-blue)](CHANGELOG.md)
 ![平台](https://img.shields.io/badge/platform-R7000%20%2F%20Merlin%20380%20ARMv7-green)
 ![内核](https://img.shields.io/badge/kernel-Linux%202.6.36.4-lightgrey)
 ![支持范围](https://img.shields.io/badge/network-IPv4-orange)
 
-**当前版本 5.4.9** · 仅 IPv4 · [变更记录](CHANGELOG.md) · [修复与验收报告](docs/review-5.4.9.md) · [二进制来源清单](tools/binary-manifest.json)
+**当前版本 5.5.0** · 仅 IPv4 · [变更记录](CHANGELOG.md) · [修复与验收报告](docs/review-5.4.9.md) · [二进制来源清单](tools/binary-manifest.json)
 
 > [!WARNING]
 > 升级前先看 [6. 停止维护和删减功能](#6-停止维护和删减功能)：订阅与链接导入、本地聚合、HAProxy 等已删减；整包升级只使用本项目发布包，不要用上游整包覆盖。
@@ -35,14 +35,14 @@
 
 新增节点对话框的标签为 Shadowsocks、Xray、Trojan / HY2 / AnyTLS 三个；Hysteria2、AnyTLS 等通过 Trojan 类别下的核心选项配置。协议、传输和安全层须符合界面与后台校验，不能任意组合。
 
-当前包内主要组件：Xray **26.6.1**、Hysteria2 **2.14.1**、shadowsocks-libev **3.3.6**、Trojan-Go **0.10.10**、AnyTLS **0.0.13-merlin.1**、ss-curl **8.10.1**。完整 **26 个二进制**的来源、版本和 SHA-256 见清单；这里列的是包内版本。
+当前包内主要组件：Xray **26.12.31**（官方源码按 cary 基线裁剪自编译）、Hysteria2 **2.14.1**、shadowsocks-libev **3.3.6**、Trojan-Go **0.10.10**、AnyTLS **0.0.13-merlin.1**、ss-curl **8.10.1**。完整 **26 个二进制**的来源、版本和 SHA-256 见清单；这里列的是包内版本。
 
 本项目基于 [cary-sas/v2ray_bin](https://github.com/cary-sas/v2ray_bin)，其上游衍生自 [fancyss_arm380](https://github.com/hq450/fancyss_history_package/tree/master/legacy/fancyss_arm380)。R7000 是主要验证设备；同为 380 平台不代表其他机型、固件版本都已实测。
 
 ## 2. 安装与升级
 
 1. 备份节点和插件配置，保留可回退的安装包。
-2. 从 [Releases](https://github.com/guijianchou/v2ray_bin_lite/releases) 获取本项目离线包，或按下方方法构建；在 koolshare 软件中心选择对应版本安装包（本版名称为 `shadowsocks-5.4.9.tar.gz`）。安装前用 Release 附带的 `.sha256` 文件核对离线包的 SHA-256，校验不一致时不要安装，重新下载后再核对。
+2. 从 [Releases](https://github.com/guijianchou/v2ray_bin_lite/releases) 获取本项目离线包，或按下方方法构建；在 koolshare 软件中心选择对应版本安装包（本版名称为 `shadowsocks-5.5.0.tar.gz`）。安装前用 Release 附带的 `.sha256` 文件核对离线包的 SHA-256，校验不一致时不要安装，重新下载后再核对。
 3. 升级后强制刷新浏览器页面，检查节点、模式及 UDP/DNS 设置，再保存应用。
 4. 打开“详细状态”，核对实际运行节点、核心进程、DNS 与 UDP 生效状态。
 
@@ -221,7 +221,7 @@ cd ../..
 
 ```sh
 python3 tools/build_package.py verify
-python3 tools/build_package.py build --output dist/shadowsocks-5.4.9.tar.gz
+python3 tools/build_package.py build --output dist/shadowsocks-5.5.0.tar.gz
 ```
 
 `verify` 只做二进制来源、ARM ELF、哈希核验，并拒绝 `bin/` 中未列入分发清单的组件；`build` 会按 `binaries.list` 把 Source 二进制同步进 `shadowsocks/bin/` 并更新 manifest，再生成离线包及 `.sha256`、`.binaries.json`，脚本 LF/无 BOM、退役文件、归档权限与逐文件校验在 build 时执行。工具不下载或改写 Source。

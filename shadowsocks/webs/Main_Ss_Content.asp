@@ -1010,16 +1010,18 @@ function readXrayForm(prefix) {
 			var pAddr = "";
 			if (pProto === "vless" || pProto === "vmess") {
 				var vnext0 = (Array.isArray(pSet.vnext) && pSet.vnext.length && pSet.vnext[0] && typeof pSet.vnext[0] == "object") ? pSet.vnext[0] : null;
-				if (!vnext0 || typeof vnext0.address != "string" || !$.trim(vnext0.address)) {
-					throw new Error("自定义 JSON 的 " + pProto + " 主出站缺少标准 settings.vnext[0].address 结构（暂不支持简式 settings.address 写法），请改用标准 vnext/users 结构。");
+				var flatAddr = (typeof pSet.address == "string") ? $.trim(pSet.address) : "";
+				if (!flatAddr && (!vnext0 || typeof vnext0.address != "string" || !$.trim(vnext0.address))) {
+					throw new Error("自定义 JSON 的 " + pProto + " 主出站缺少 settings.address（flat）或旧 settings.vnext[0].address 结构。");
 				}
-				pAddr = $.trim(vnext0.address);
+				pAddr = flatAddr || $.trim(vnext0.address);
 			} else if (pProto === "socks" || pProto === "trojan" || pProto === "trojan-go" || pProto === "shadowsocks") {
 				var srv0 = (Array.isArray(pSet.servers) && pSet.servers.length && pSet.servers[0] && typeof pSet.servers[0] == "object") ? pSet.servers[0] : null;
-				if (!srv0 || typeof srv0.address != "string" || !$.trim(srv0.address)) {
-					throw new Error("自定义 JSON 的 " + pProto + " 主出站缺少标准 settings.servers[0].address 结构（暂不支持简式 settings.address 写法），请改用标准 servers 结构。");
+				var flatAddr2 = (typeof pSet.address == "string") ? $.trim(pSet.address) : "";
+				if (!flatAddr2 && (!srv0 || typeof srv0.address != "string" || !$.trim(srv0.address))) {
+					throw new Error("自定义 JSON 的 " + pProto + " 主出站缺少 settings.address（flat）或旧 settings.servers[0].address 结构。");
 				}
-				pAddr = $.trim(srv0.address);
+				pAddr = flatAddr2 || $.trim(srv0.address);
 			}
 			if (pAddr && isV6(pAddr)) {
 				throw new Error("本插件不支持 IPv6 节点地址，请改用域名或 IPv4。");

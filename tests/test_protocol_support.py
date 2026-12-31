@@ -57,7 +57,7 @@ class ProtocolSupport(unittest.TestCase):
         self.assertEqual(outbound["streamSettings"]["tlsSettings"]["serverName"], "one.example")
         self.assertEqual(outbound["streamSettings"]["wsSettings"]["host"], "one.example")
         self.assertEqual(outbound["mux"]["concurrency"], 13)
-        self.assertEqual(self.config("trojan")[0]["settings"]["servers"][0]["password"], DEFAULTS["ss_basic_password"])
+        self.assertEqual(self.config("trojan")[0]["settings"]["password"], DEFAULTS["ss_basic_password"])
 
     def test_naive_runtime_both_configs_roundtrip_credentials(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -167,7 +167,7 @@ ps(){ :; }; top(){ :; }; kill(){ :; }; rm(){ :; }; speed_test_curl(){ :; }
         wrapper = 'jq(){ qemu-arm ' + shlex.quote(str(ROOT / "shadowsocks/bin/jq")) + ' "$@"; }\n'
         result = self.shell(wrapper + 'ss_xray_outbounds trojan\n')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)[0]["settings"]["servers"][0]["password"], DEFAULTS["ss_basic_password"])
+        self.assertEqual(json.loads(result.stdout)[0]["settings"]["password"], DEFAULTS["ss_basic_password"])
         with tempfile.TemporaryDirectory() as folder:
             output = Path(folder, 'naive.json')
             result = self.shell(wrapper + f'ss_naive_write_config {shlex.quote(str(output))} socks://127.0.0.1:23456 https user "$ss_basic_password" example.com 443\n')

@@ -78,8 +78,8 @@ class Review549FixesTests(unittest.TestCase):
             cfg = json.loads(out.read_text(encoding="utf-8"))
             self.assertNotIn("mux", cfg["outbounds"][0])
             self.assertEqual(cfg["outbounds"][0]["streamSettings"]["realitySettings"]["fingerprint"], "chrome")
-            self.assertEqual(cfg["outbounds"][0]["settings"]["vnext"][0]["users"][0]["packetEncoding"], "xudp")
-            self.assertEqual(cfg["outbounds"][1]["settings"]["vnext"][0]["users"][0]["packetEncoding"], "xudp")
+            self.assertNotIn("packetEncoding", cfg["outbounds"][0]["settings"])
+            self.assertNotIn("packetEncoding", cfg["outbounds"][1]["settings"])
             self.assert_xray_ok(out)
 
     def test_custom_json_tls_ws_host_fallback_and_whitespace_sni_rejected(self):

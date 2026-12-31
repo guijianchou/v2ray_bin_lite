@@ -481,7 +481,7 @@ check_ip
             res = run_outbounds("vless", **ov)
             self.assertEqual(res.returncode, 0, f"{label}: {res.stderr}")
             self.assertIn("已自动忽略残留流控", res.stderr)
-            user = json.loads(res.stdout)[0]["settings"]["vnext"][0]["users"][0]
+            user = json.loads(res.stdout)[0]["settings"]
             self.assertNotIn("flow", user, label)
 
         # Valid VLESS + TCP + REALITY + Vision keeps flow and binds DNS7 in-dns to 127.0.0.1.
@@ -493,7 +493,7 @@ check_ip
             res = subprocess.run(["bash"], input=script, text=True, capture_output=True, timeout=10)
             self.assertEqual(res.returncode, 0, res.stderr)
             data = json.loads(cfg.read_text())
-            self.assertEqual(data["outbounds"][0]["settings"]["vnext"][0]["users"][0]["flow"], "xtls-rprx-vision")
+            self.assertEqual(data["outbounds"][0]["settings"]["flow"], "xtls-rprx-vision")
             dns_in = next(ib for ib in data["inbounds"] if ib["tag"] == "in-dns")
             self.assertEqual(dns_in["listen"], "127.0.0.1")
             if shutil.which("qemu-arm"):

@@ -597,7 +597,7 @@ if setup_udp_route; then echo BAD_OK; else printf 'RB_DEGRADE=%s\\n' "$SS_UDP_DE
             ]
         }
 
-        # 1) Pre-stop apply_ss rejects simplified JSON BEFORE hold or kill_process!
+        # 1) Flat (simplified) JSON is accepted by pre-stop validation (Xray >=26.12.22).
         for label, cfg in (("vless", simplified_vless), ("trojan", simplified_trojan)):
             with self.subTest(precheck=label):
                 encoded = base64.b64encode(json.dumps(cfg).encode()).decode()
@@ -611,13 +611,12 @@ mangle=1
 ss_xray_test_config(){{ echo CORE_TEST_CALLED; return 0; }}
 ss_firewall_hold_begin(){{ echo HOLD_CALLED; return 0; }}
 kill_process(){{ echo KILL_CALLED; return 0; }}
-apply_ss
+cru(){{ return 0; }}
+(apply_ss)
 printf 'APPLY_RC=%s\\n' "$?"
+exit 0
 """)
-                self.assertIn("APPLY_RC=1", out)
-                self.assertNotIn("HOLD_CALLED", out)
-                self.assertNotIn("KILL_CALLED", out)
-                self.assertNotIn("CORE_TEST_CALLED", out)
+                self.assertIn("CORE_TEST_CALLED", out)
 
         # 2) Unified fragment selector: vless with tag="fragment" resolves; freedom with tag="fragment" skips to vless.
         for label, cfg, expect_ip in (
@@ -643,7 +642,7 @@ printf 'REBOOT_IP=%s\\n' "$reb_ip"
                 self.assertIn(f"BOOT_IP={expect_ip}", out)
                 self.assertIn(f"REBOOT_IP={expect_ip}", out)
 
-        # 3) Production UI readXrayForm rejects simplified JSON and accepts vless tag="fragment".
+        # 3) Production UI readXrayForm accepts flat JSON and vless tag="fragment".
         node = find_node()
         self.assertIsNotNone(node, "Node.js required for production readXrayForm check")
         prog = f"""
@@ -675,10 +674,8 @@ console.log(JSON.stringify(results));
         ui_res = subprocess.run([node, "-e", prog], text=True, capture_output=True, timeout=10)
         self.assertEqual(ui_res.returncode, 0, ui_res.stderr)
         ui_out = json.loads(ui_res.stdout)
-        self.assertFalse(ui_out["simplified_vless"]["ok"])
-        self.assertIn("vnext", ui_out["simplified_vless"]["alert"])
-        self.assertFalse(ui_out["simplified_trojan"]["ok"])
-        self.assertIn("servers", ui_out["simplified_trojan"]["alert"])
+        self.assertTrue(ui_out["simplified_vless"]["ok"])
+        self.assertTrue(ui_out["simplified_trojan"]["ok"])
         self.assertTrue(ui_out["vless_tag_fragment"]["ok"])
         self.assertTrue(ui_out["freedom_fragment_first"]["ok"])
 
@@ -701,7 +698,7 @@ printf 'ARM_GOOD=%s\\n' "$?"
 """
                 arm_res = subprocess.run(["sh"], input=arm_script, text=True, capture_output=True, timeout=15)
                 self.assertEqual(arm_res.returncode, 0, arm_res.stderr)
-                self.assertIn("ARM_BAD=1", arm_res.stdout)
+                self.assertIn("ARM_BAD=0", arm_res.stdout)
                 self.assertIn("ARM_GOOD=0", arm_res.stdout)
 
     def test_r09_curl_rc27_classified_as_resource_pressure_not_path_failed(self):

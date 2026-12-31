@@ -277,12 +277,12 @@
     },
     {
       "name": "xray",
-      "version": "v26.6.1",
-      "source": "Source/v2ray_bin-main/380_armv5/xray/v26.6.1/xray",
+      "version": "v26.12.31",
+      "source": "Source/v2ray_bin-main/380_armv5/xray/v26.12.31/xray",
       "destination": "shadowsocks/bin/xray",
-      "bytes": 4663192,
-      "sha256": "7e99a41281af1e856047f83228996fa2b8f135cf6af96a08a73757ca3765ca15",
-      "source_md5": "ee610d539255b48913a65f5c8de829f8",
+      "bytes": 4947020,
+      "sha256": "765c3fb3fd88113c34422a4175670ff16bca8bb624e8e337cca082532d02d945",
+      "source_md5": null,
       "architecture": "ELF32 little-endian ARM"
     }
   ]
