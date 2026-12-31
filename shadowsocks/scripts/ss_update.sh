@@ -28,6 +28,13 @@ if [ -f "$(dirname "$0")/ss_socket.sh" ]; then
 elif [ -f "$KSROOT/scripts/ss_socket.sh" ]; then
 	. "$KSROOT/scripts/ss_socket.sh"
 fi
+if [ -f "$(dirname "$0")/ss_lifecycle.sh" ]; then
+	. "$(dirname "$0")/ss_lifecycle.sh"
+elif [ -f "$KSROOT/scripts/ss_lifecycle.sh" ]; then
+	. "$KSROOT/scripts/ss_lifecycle.sh"
+fi
+
+UPDATE_LIFECYCLE_LOCKED=0
 
 if type dbus >/dev/null 2>&1; then
 	eval `dbus export ss 2>/dev/null`
@@ -50,9 +57,17 @@ ss_update_finish(){
 	local result=$?
 	trap - EXIT HUP INT TERM
 	ss_update_cleanup_temps
+	if [ "$UPDATE_LIFECYCLE_LOCKED" = 1 ] && type ss_lifecycle_unlock >/dev/null 2>&1; then
+		ss_lifecycle_unlock
+		UPDATE_LIFECYCLE_LOCKED=0
+	fi
 	rmdir "$LOCK_DIR" >/dev/null 2>&1
+	ss_tool_emit_exit "$result"
 	echo XU6J03M6
-	[ -n "$LOG_FILE" ] && echo XU6J03M6 >> "$LOG_FILE" 2>/dev/null
+	if [ -n "$LOG_FILE" ]; then
+		ss_tool_emit_exit "$result" >> "$LOG_FILE" 2>/dev/null
+		echo XU6J03M6 >> "$LOG_FILE" 2>/dev/null
+	fi
 	exit "$result"
 }
 
@@ -93,38 +108,25 @@ ss_compare_version(){
 	}'
 }
 
-ss_select_curl(){
-	CURL_BIN=""
-	CURL_TOOL=""
-	CURL_CA_FILE=""
-	if [ -n "${SS_CURL_BIN:-}" ] && [ -x "$SS_CURL_BIN" ]; then
-		CURL_BIN="$SS_CURL_BIN"
-		CURL_TOOL=$(basename "$SS_CURL_BIN")
-	elif [ -x "$KSROOT/bin/ss-curl" ] && "$KSROOT/bin/ss-curl" --version >/dev/null 2>&1; then
-		CURL_BIN="$KSROOT/bin/ss-curl"
-		CURL_TOOL="ss-curl"
-	elif type curl >/dev/null 2>&1; then
-		CURL_BIN="curl"
-		CURL_TOOL="curl"
-		[ -r "$KSROOT/ss/rules/ca-bundle.crt" ] && CURL_CA_FILE="$KSROOT/ss/rules/ca-bundle.crt"
-	else
-		return 1
-	fi
-	return 0
+ss_update_select_curl(){
+	# Keep ss-curl selection via shared helper in ss_compat.sh.
+	ss_select_curl "$KSROOT"
 }
 
 ss_curl(){
 	# Usage: ss_curl OUTPUT URL
 	local output="$1" url="$2" rc=0
-	set -- --connect-timeout 15 -L -sS -o "$output"
-	[ -n "$CURL_CA_FILE" ] && set -- "$@" --cacert "$CURL_CA_FILE"
-	if [ "$USE_PROXY" = 1 ]; then
-		set -- "$@" --socks5-hostname 127.0.0.1:23456
+	ss_download_file "$output" "$url" "$USE_PROXY" "v2ray_bin_lite-plugin-update" 15 300 "$KSROOT" || rc=$?
+	if [ "$rc" != 0 ] && [ "$USE_PROXY" = 1 ] && [ "${SS_UPDATE_NO_DIRECT_FALLBACK:-0}" != 1 ] && ss_curl_is_transport_error "$rc"; then
+		ss_update_log "通过本机代理下载失败（curl=${rc}），改用直连重试..."
+		rc=0
+		if ss_download_file "$output" "$url" 0 "v2ray_bin_lite-plugin-update" 15 300 "$KSROOT"; then
+			USE_PROXY=0
+			return 0
+		else
+			rc=$?
+		fi
 	fi
-	if [ "$CURL_TOOL" = "ss-curl" ] || [ -n "${SS_CURL_BIN:-}" ]; then
-		set -- "$@" -f --retry 2 --max-time 300
-	fi
-	"$CURL_BIN" "$@" -H "User-Agent: v2ray_bin_lite-plugin-update" "$url" || rc=$?
 	return "$rc"
 }
 
@@ -223,7 +225,7 @@ if ! mkdir "$LOCK_DIR" 2>/dev/null; then
 	exit 1
 fi
 
-if ! ss_select_curl; then
+if ! ss_update_select_curl; then
 	ss_update_log "找不到可用的下载工具（ss-curl 或 curl），请改用离线安装包。"
 	exit 1
 fi
@@ -384,6 +386,18 @@ if [ -f "$EXTRACT_ROOT/shadowsocks/ss/version" ]; then
 fi
 
 chmod 755 "$EXTRACT_ROOT/shadowsocks/install.sh" >/dev/null 2>&1
+if type ss_lifecycle_lock >/dev/null 2>&1 && type flock >/dev/null 2>&1; then
+	LOCK_FILE=${SS_LIFECYCLE_LOCK:-/var/lock/koolss.lock}
+	if ! ( : >> "$LOCK_FILE" ) 2>/dev/null; then
+		LOCK_FILE="/tmp/koolss.lock"
+	fi
+	if ss_lifecycle_lock; then
+		UPDATE_LIFECYCLE_LOCKED=1
+	else
+		ss_update_log "无法获取插件生命周期锁，请稍后重试。"
+		exit 1
+	fi
+fi
 ss_update_log "校验完成，开始安装。安装脚本会先停止正在运行的插件，完成后按原开关状态重启。"
 if ! sh "$EXTRACT_ROOT/shadowsocks/install.sh"; then
 	ss_update_log "install.sh 执行失败。请查看日志，必要时用离线包重新安装。"

@@ -516,7 +516,7 @@ function openssHint(itemNum) {
 		width = "750px";
 		statusmenu = "<b>SNI 是 TLS 握手时声明的服务器名称。</b>"
 		statusmenu += "</br></br>V2Ray/Xray 节点中对应 streamSettings 的 tlsSettings/realitySettings serverName；Trojan、Trojan-Go、Hysteria2、AnyTLS 中用于指定远端 TLS/SNI 域名。"
-		statusmenu += "</br></br>一般填写证书对应的域名；如果服务端没有要求或已经能从服务器地址推断，可以留空。"
+		statusmenu += "</br></br>启用 TLS / REALITY 或使用 Trojan / Hysteria2 / AnyTLS 时必须填写服务端证书或伪装域名（不可留空；WebSocket 模式未填写时可自动回退使用伪装域名 Host）。"
 		_caption = "tls/xtls域名 (SNI)";
 		return overlib(statusmenu, OFFSETX, -560, OFFSETY, -90, LEFT, STICKY, WIDTH, 'width', CAPTION, _caption, CLOSETITLE, '');
 	} else if (itemNum == 111) {
@@ -711,7 +711,7 @@ function openssHint(itemNum) {
 		statusmenu += "</br></br><font color='#CC0066'><b>Trojan：</b></font>标准 Trojan 客户端，使用服务器、端口、密码和 SNI 等参数。"
 		statusmenu += "</br></br><font color='#CC0066'><b>Trojan-Go：</b></font>支持 WebSocket 混淆、指纹和 Mux 等扩展参数。"
 		statusmenu += "</br></br><font color='#CC0066'><b>Hysteria2：</b></font>使用 Hysteria2 客户端，支持 SNI、允许不安全及下方 Hysteria2 设定；这些扩展设定独立保存在各节点，切换节点会载入对应设置。"
-		statusmenu += "</br></br><font color='#CC0066'><b>AnyTLS：</b></font>使用 AnyTLS 客户端，主要使用服务器、端口、密码和可选 SNI。"
+		statusmenu += "</br></br><font color='#CC0066'><b>AnyTLS：</b></font>使用 AnyTLS 客户端，主要使用服务器、端口、密码和 SNI（必填）。"
 		_caption = "Trojan 类协议";
 		return overlib(statusmenu, OFFSETX, -560, OFFSETY, -90, LEFT, STICKY, WIDTH, 'width', CAPTION, _caption, CLOSETITLE, '');
 	} else if (itemNum == 109) {

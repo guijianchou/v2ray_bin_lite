@@ -10,9 +10,9 @@ case "$update_request" in
 	2) core_bin=xray ;;
 	3) core_bin=naive ;;
 	4) core_bin=hysteria ;;
-	*) echo_date "未知的核心更新请求，已中止。"; echo XU6J03M6; exit 1 ;;
+	*) echo_date "未知的核心更新请求，已中止。"; ss_tool_emit_exit 1; echo XU6J03M6; exit 1 ;;
 esac
-update_work=$(ss_private_dir "/tmp/ss_core_${core_bin}") || exit 1
+update_work=$(ss_private_dir "/tmp/ss_core_${core_bin}") || { ss_tool_emit_exit 1; echo XU6J03M6; exit 1; }
 update_locked=0
 update_changed=0
 update_had_binary=0
@@ -65,6 +65,7 @@ update_cleanup(){
 	rm -rf "$update_work"
 	[ "$update_locked" = 0 ] || ss_lifecycle_unlock
 	if [ "$(dbus get ss_binary_update)" = "$update_request" ]; then dbus remove ss_binary_update >/dev/null 2>&1; fi
+	ss_tool_emit_exit "$result"
 	echo XU6J03M6
 	exit "$result"
 }
@@ -72,22 +73,61 @@ trap update_cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
 url_main="https://raw.githubusercontent.com/cary-sas/v2ray_bin/main/380_armv5/$core_bin"
+if ! ss_select_curl /koolshare; then
+	echo_date "找不到可用的下载工具（ss-curl 或 curl），已中止。"
+	exit 1
+fi
+use_proxy=0
 if ss_update_proxy_wanted; then
 	if ss_update_proxy_ready; then
+		use_proxy=1
 		echo_date "将通过本机 SOCKS 127.0.0.1:23456 下载核心。"
-		alias curlxx='curl --connect-timeout 8 -k --socks5-hostname 127.0.0.1:23456'
 	else
 		echo_date "代理不可用，改用直连。"
-		alias curlxx='curl --connect-timeout 8 -k'
 	fi
 else
 	echo_date "已关闭更新代理，使用常规网络下载。"
-	alias curlxx='curl --connect-timeout 8 -k'
 fi
+
+download_core_file(){
+	local url="$1" output="$2" rc=0
+	ss_download_file "$output" "$url" "$use_proxy" "v2ray_bin_lite-core-update" 15 300 /koolshare || rc=$?
+	if [ "$rc" != 0 ] && [ "$use_proxy" = 1 ] && ss_curl_is_transport_error "$rc"; then
+		echo_date "通过本机代理下载失败（curl=${rc}），改用直连重试..."
+		rc=0
+		if ss_download_file "$output" "$url" 0 "v2ray_bin_lite-core-update" 15 300 /koolshare; then
+			use_proxy=0
+			return 0
+		else
+			rc=$?
+		fi
+	fi
+	return "$rc"
+}
+
+download_core_text(){
+	local url="$1" output="$2" rc=0
+	ss_download_file "-" "$url" "$use_proxy" "v2ray_bin_lite-core-update" 15 60 /koolshare > "$output" || rc=$?
+	if [ "$rc" != 0 ] && [ "$use_proxy" = 1 ] && ss_curl_is_transport_error "$rc"; then
+		echo_date "通过本机代理下载失败（curl=${rc}），改用直连重试..."
+		rc=0
+		if ss_download_file "-" "$url" 0 "v2ray_bin_lite-core-update" 15 60 /koolshare > "$output"; then
+			use_proxy=0
+			return 0
+		else
+			rc=$?
+		fi
+	fi
+	[ "$rc" = 0 ] || rm -f "$output" >/dev/null 2>&1
+	return "$rc"
+}
 
 get_latest_version(){
 	echo_date "检测${core_bin}最新版本..."
-	curlxx "$url_main/latest.txt" > "$update_work/latest.txt" || return 1
+	download_core_text "$url_main/latest.txt" "$update_work/latest.txt" || {
+		echo_date "获取${core_bin}最新版本信息失败，请检查网络。"
+		return 1
+	}
 	V2VERSION=$(tr -d '\r\n' < "$update_work/latest.txt")
 	V2VERSION=${V2VERSION#v}
 	case "$V2VERSION" in ''|*[!0-9A-Za-z._-]*) echo_date "版本信息无效。"; return 1 ;; esac
@@ -110,8 +150,8 @@ get_latest_version_backup(){
 }
 
 update_now(){
-	curlxx "$url_main/$1/md5sum.txt" > "$update_work/md5sum.txt" || return 1
-	curlxx -o "$update_work/${core_bin}" "$url_main/$1/${core_bin}" || return 1
+	download_core_text "$url_main/$1/md5sum.txt" "$update_work/md5sum.txt" || { echo_date "下载 md5sum.txt 失败。"; return 1; }
+	download_core_file "$url_main/$1/${core_bin}" "$update_work/${core_bin}" || { echo_date "下载 ${core_bin} 核心失败。"; return 1; }
 	check_md5sum
 }
 

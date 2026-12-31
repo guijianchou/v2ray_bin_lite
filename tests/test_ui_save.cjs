@@ -86,6 +86,7 @@ function fixture(kind = 'Trojan') {
     ss_basic_hy2_global_json: encode('{"bandwidth":{"up":"20 mbps","down":"80 mbps"}}'),
     ss_basic_hy2_cc_mode: 'brutal', ss_basic_hy2_fast_open: '1', ss_basic_hy2_lazy: '1',
     ssconf_basic_trojan_binary_2: 'Hysteria2', ssconf_basic_name_2: 'HY2',
+    ssconf_basic_trojan_sni_2: 'hy2.example.com',
     ssconf_basic_server_2: 'hy2.example.com', ssconf_basic_port_2: '443',
     ssconf_basic_password_2: encode('demo-password'), ssconf_basic_mode_2: '2',
     ssconf_basic_v2ray_use_json_3: '0', ssconf_basic_v2ray_protocol_3: 'vless',
@@ -404,6 +405,7 @@ test('Supported SS and Trojan editor saves still submit their real updated value
     E('ss_node_table_name').value='Demo edited';
     E('ss_node_table_server').value='edited.example.com';
     E('ss_node_table_port').value='8443';
+    if (flag === 'trojan') E('ss_node_table_trojan_sni').value='edited.example.com';
     c.edit_ss_node_conf(flag);
     const writes=c.requests.filter(request=>request.url.startsWith('/applydb.cgi'));
     assert.equal(writes.length,1);
@@ -513,7 +515,7 @@ test('New HY2 dialog starts with per-node defaults and saves all four fields', (
   assert.equal(E('ss_node_table_hy2_obfs_type').value,'');assert.equal(E('ss_node_table_hy2_obfs_password').value,'');
   assert.equal(E('ss_node_table_hy2_bbr_profile').value,'standard');assert.equal(E('ss_node_table_hy2_cc_mode').value,'brutal');
   assert.equal(E('ss_node_table_hy2_bandwidth_up_value').value,'100');assert.equal(E('ss_node_table_hy2_bandwidth_down_value').value,'200');
-  E('ss_node_table_name').value='New HY2';E('ss_node_table_server').value='new.example.com';E('ss_node_table_port').value='443';E('ss_node_table_password').value='new-auth';
+  E('ss_node_table_name').value='New HY2';E('ss_node_table_server').value='new.example.com';E('ss_node_table_port').value='443';E('ss_node_table_password').value='new-auth';E('ss_node_table_trojan_sni').value='new.example.com';
   c.add_ss_node_conf('trojan');const writes=c.requests.filter(r=>r.url==='/applydb.cgi?p=ssconf_basic');assert.equal(writes.length,1);
   const post=Object.fromEntries(new URLSearchParams(writes[0].data));assert.deepEqual(postedJson(post,5),{bandwidth:{up:'100 mbps',down:'200 mbps'}});
   assert.equal(post.ssconf_basic_hy2_cc_mode_5,'brutal');assert.equal(post.ssconf_basic_hy2_fast_open_5,'1');assert.equal(post.ssconf_basic_hy2_lazy_5,'1');
@@ -1580,6 +1582,160 @@ test('5.4.4 UI: QUIC auto-probe toggle, client-only Vision note, and runtime pol
   assert(css.includes('color-scheme: dark;') && css.includes('.ss-hint-tag') && css.includes('.ss-field-notice'));
   assert(!asp.includes('DNS劫持（原chromecast功能）'));
   assert(asp.includes('ss-hint-tag') && asp.includes('ss-field-notice'));
+});
+
+test('5.4.9 UI: update proxy preserves explicit 0 across node selection and propagates to plugin, rule, and core updates', () => {
+  const {context:c, E} = fixture('VLESS');
+  installVlessPair(c);
+  c.push_data = c.actualPushData;
+  c.showSSLoadingBar = () => {};
+  c.db_ss.ss_basic_update_proxy = '0';
+  c.update_ss_ui(c.db_ss);
+  assert.equal(E('ss_basic_update_proxy').checked, false);
+  // Node selection and saved-node merges must not overwrite the global update-proxy toggle.
+  c.ss_node_sel();
+  assert.equal(E('ss_basic_update_proxy').checked, false);
+  c.mergeSavedMainNode(1);
+  assert.equal(E('ss_basic_update_proxy').checked, false);
+
+  // Unchecking the checkbox without hitting main save() must immediately apply to plugin, rule, and core updates.
+  c.db_ss.ss_basic_update_proxy = '1';
+  E('ss_basic_update_proxy').checked = false;
+  c.confirm = () => true;
+  c.requests.length = 0;
+  c.applySsPackageUpdate();
+  assert.equal(E('ss_apply_plugin_update').disabled, true);
+  assert(c.checkss >= 10000);
+  const pkgReq = c.requests.filter(r => r.url === '/applydb.cgi?p=ss').pop();
+  assert.equal(new URLSearchParams(pkgReq.data).get('ss_basic_update_proxy'), '0');
+  pkgReq.success('ok');
+  assert.equal(E('ss_apply_plugin_update').disabled, false);
+
+  c.db_ss.ss_basic_update_proxy = '1';
+  E('ss_basic_update_proxy').checked = false;
+  c.requests.length = 0;
+  c.updatelist(2);
+  const ruleReq = c.requests.filter(r => r.url === '/applydb.cgi?p=ss').pop();
+  assert.equal(new URLSearchParams(ruleReq.data).get('ss_basic_update_proxy'), '0');
+  ruleReq.success('ok');
+
+  c.db_ss.ss_basic_update_proxy = '1';
+  E('ss_basic_update_proxy').checked = false;
+  c.checkss = 0;
+  c.requests.length = 0;
+  c.require = (deps, cb) => cb({ confirm: (msg, opts, yes) => yes(1), close: () => {} });
+  c.ss_binary_update(2);
+  assert(c.checkss >= 10000);
+  const coreReq = c.requests.filter(r => r.url === '/applydb.cgi?p=ss').pop();
+  assert.equal(new URLSearchParams(coreReq.data).get('ss_basic_update_proxy'), '0');
+});
+
+test('5.4.9 UI: tool log SS_TOOL_END failure halts countdown refresh and version check handles mismatch/fallback', () => {
+  const {context:c, E} = fixture('Trojan');
+  c.refresh_udp_runtime = () => {};
+  c.count_down_close = () => { c.countdownStarted = (c.countdownStarted || 0) + 1; };
+  E('LoadingBar').style.visibility = 'visible';
+  c.get_realtime_log();
+  c.requests.pop().success('校验失败\nSS_TOOL_END 1\nXU6J03M6\n');
+  assert.equal(E('log_content3').value, '校验失败');
+  assert(E('ss_command_log_info').textContent.includes('失败'));
+  assert(E('ss_command_log_info').textContent.includes('1'));
+  assert.equal(c.countdownStarted || 0, 0);
+
+  c.get_realtime_log();
+  c.requests.pop().success('全部更新完成\nSS_TOOL_END 0\nXU6J03M6\n');
+  assert.equal(E('log_content3').value, '全部更新完成');
+  assert(E('ss_command_log_info').textContent.includes('已完成'));
+  assert.equal(c.countdownStarted, 1);
+
+  // Version mismatch clarifies actual Release version and missing .sha256 notice; API error keeps online button available.
+  c.db_ss.ss_basic_version_local = '5.4.8';
+  c.checkSsPackageUpdate();
+  c.requests.pop().success('5.4.10\n');
+  c.requests.pop().success({
+    tag_name: 'v5.4.9', draft: false, prerelease: false,
+    assets: [
+      {name: 'shadowsocks-5.4.9.tar.gz', size: 100, state: 'uploaded'},
+      {name: 'shadowsocks-5.4.9.tar.gz.sha256', size: 90, state: 'uploaded'},
+    ]
+  });
+  assert(E('ss_update_feedback').textContent.includes('仓库版本 5.4.10'));
+  assert(E('ss_update_feedback').textContent.includes('Release 5.4.9'));
+  assert(!E('ss_update_feedback').textContent.includes('未检测到 .sha256'));
+
+  c.checkSsPackageUpdate();
+  c.requests.pop().error({status: 0});
+  c.requests.pop().error({status: 403});
+  assert.equal(E('ss_apply_plugin_update').style.display, '');
+});
+
+test('5.4.9 UI: Reality defaults fingerprint to chrome, dialog enforces SNI, custom/vmess reject IPv6/empty SNI, dead core hides green QUIC badge', () => {
+  const {context:c, E} = fixture('VLESS');
+  installVlessPair(c);
+  c.ss_node_sel();
+  E('ss_node_table_fingerprint').value = '';
+  c.reality_change_off('reality');
+  assert.equal(E('ss_node_table_fingerprint').value, 'chrome');
+
+  E('ss_basic_v2ray_network_security').id = 'ss_basic_v2ray_network_security';
+  E('ss_basic_v2ray_network_security').value = 'reality';
+  E('ss_basic_fingerprint').value = '';
+  c.verifyFields(E('ss_basic_v2ray_network_security'));
+  assert.equal(E('ss_basic_fingerprint').value, 'chrome');
+
+  // Trojan/HY2/AnyTLS dialog add & edit reject empty SNI.
+  for (const bin of ['Hysteria2', 'AnyTLS', 'Trojan']) {
+    c.Add_profile(); c.tabclickhandler(4); c.trojan_change_off(bin);
+    E('ss_node_table_name').value = 'NoSNI';
+    E('ss_node_table_server').value = 'node.example.com';
+    E('ss_node_table_port').value = '443';
+    E('ss_node_table_password').value = 'secret';
+    E('ss_node_table_trojan_sni').value = '';
+    c.requests.length = 0; c.alerts.length = 0;
+    assert.equal(c.add_ss_node_conf('trojan'), false);
+    assert.equal(c.requests.length, 0);
+    assert(c.alerts[0].includes('SNI'));
+  }
+
+  // vmess:// & Custom JSON reject IPv6 and empty TLS SNI, while Custom JSON TLS+WS accepts headers.Host fallback.
+  E('ss_basic_v2ray_use_json').checked = true;
+  E('ss_basic_v2ray_json').value = vmessLink({...vmessImport, add: '2001:db8::1'});
+  assert.equal(c.readXrayForm('ss_basic_'), null);
+  E('ss_basic_v2ray_json').value = vmessLink({...vmessImport, net: 'tcp', host: '', sni: '', tls: 'tls'});
+  assert.equal(c.readXrayForm('ss_basic_'), null);
+  E('ss_basic_v2ray_json').value = JSON.stringify({
+    outbounds: [{
+      protocol: 'vless',
+      settings: {vnext: [{address: '2001:db8::1', port: 443, users: [{id: 'u'}]}]},
+      streamSettings: {network: 'tcp', security: 'tls', tlsSettings: {serverName: 'a.example'}}
+    }]
+  });
+  assert.equal(c.readXrayForm('ss_basic_'), null);
+  E('ss_basic_v2ray_json').value = JSON.stringify({
+    outbounds: [{
+      protocol: 'vless',
+      settings: {vnext: [{address: 'node.example', port: 443, users: [{id: 'u'}]}]},
+      streamSettings: {network: 'ws', security: 'tls', tlsSettings: {}, wsSettings: {headers: {Host: 'ws.example'}}}
+    }]
+  });
+  assert.notEqual(c.readXrayForm('ss_basic_'), null);
+
+  // Dead core (udp_probe=fail) never displays green 'QUIC 已放行'; core_down displays crit chip.
+  c.udp_runtime = {
+    ss_runtime_udp_state: 'quic', ss_runtime_udp_token: 'active-600-1-1',
+    ss_runtime_udp_probe_token: 'active-600-1-1', ss_runtime_udp_probe: 'fail',
+    ss_runtime_exit_generation: '600-1',
+    ss_runtime_quic_policy: 'quic_allowed', ss_runtime_quic_state: 'passed',
+    ss_runtime_quic_meta: 'gen=600-1 target=cloudflare ver=3 code=200 ms=100 reason=ok time=20:00:00'
+  };
+  c.update_udp_indicator();
+  assert(!E('ss_state4').innerHTML.includes('QUIC 已放行'));
+  assert(E('ss_state4').innerHTML.includes('QUIC 状态待核心恢复'));
+
+  c.udp_runtime.ss_runtime_quic_policy = 'prefer_tcp';
+  c.udp_runtime.ss_runtime_quic_state = 'core_down';
+  c.update_udp_indicator();
+  assert(E('ss_state4').innerHTML.includes('核心异常 · QUIC 已回退 TCP'));
 });
 
 console.log(JSON.stringify({ completeSaveRegressions: passed }));

@@ -338,7 +338,7 @@ function mergeSavedMainNode(node) {
 	if (String(node) != E("ssconf_basic_node").value) return;
 	var draft = captureMainNodeForm(), baseline = mainNodeBaseline;
 	if (!baseline || baseline.node != draft.node) return;
-	update_ss_ui(ssconf_node2obj(node));
+	update_ss_ui(ssconf_node2obj(node), true);
 	loadHy2NodeForm(node);
 	mainNodeBaseline = captureMainNodeForm();
 	var dirtyHy2 = false;
@@ -868,6 +868,13 @@ function updateXrayCapabilities(prefix) {
 }
 function readXrayForm(prefix) {
 	try {
+		function isV6(host) {
+			if (typeof isIpv6NodeAddress === "function") return isIpv6NodeAddress(host);
+			host = String(host || "").replace(/^\s+|\s+$/g, "");
+			if (!host) return false;
+			if (host.charAt(0) == "[" && host.charAt(host.length - 1) == "]") return true;
+			return host.indexOf(":") != -1;
+		}
 		if (!E(prefix + "v2ray_use_json").checked) {
 			var protocol = $.trim(E(prefix + "v2ray_protocol").value);
 			var network = $.trim(E(prefix + "v2ray_network").value);
@@ -894,7 +901,7 @@ function readXrayForm(prefix) {
 			if (!server) {
 				throw new Error("服务器地址不能为空。");
 			}
-			if (isIpv6NodeAddress(server)) {
+			if (isV6(server)) {
 				throw new Error("本插件不支持 IPv6 节点地址，请改用域名或 IPv4。");
 			}
 			if (!/^[1-9][0-9]*$/.test(port) || Number(port) > 65535) {
@@ -923,7 +930,7 @@ function readXrayForm(prefix) {
 					throw new Error("REALITY shortId 必须为空或 2-16 位偶数长度十六进制字符串。");
 				}
 			}
-			return {
+			var result = {
 				v2ray_use_json: "0", v2ray_json: "",
 				server: server, port: port,
 				v2ray_uuid: uuid, v2ray_alterid: alterid,
@@ -936,6 +943,14 @@ function readXrayForm(prefix) {
 				xray_publicKey: publicKey,
 				xray_shortId: shortId
 			};
+			if (protocol == "vless" && security == "reality") {
+				var fp = E(prefix + "fingerprint") ? $.trim(E(prefix + "fingerprint").value) : "";
+				if (!fp || fp == "none") {
+					result.fingerprint = "chrome";
+					if (E(prefix + "fingerprint")) E(prefix + "fingerprint").value = "chrome";
+				}
+			}
+			return result;
 		}
 		var text = $.trim(E(prefix + "v2ray_json").value);
 		if (/^vmess:\/\//i.test(text)) {
@@ -952,6 +967,7 @@ function readXrayForm(prefix) {
 			}
 			var server = $.trim(field("add")), port = field("port"), uuid = $.trim(field("id"));
 			if (!server || /\s/.test(server)) throw new Error("VMess 服务器地址不能为空或包含空白。");
+			if (isV6(server)) throw new Error("本插件不支持 IPv6 节点地址，请改用域名或 IPv4。");
 			if (!/^[0-9]+$/.test(port) || Number(port) < 1 || Number(port) > 65535) throw new Error("VMess 端口必须在 1-65535 之间。");
 			if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(uuid)) throw new Error("VMess UUID 格式错误。");
 			var network = field("net", "tcp"), security = field("tls", "none") || "none", alterid = field("aid", "0");
@@ -960,12 +976,16 @@ function readXrayForm(prefix) {
 			if (!/^[0-9]+$/.test(alterid)) throw new Error("VMess alterId 格式错误。");
 			var message = xrayCapabilityError("vmess", network, security, E(prefix + "fragment").checked, network == "tcp" ? field("type", "none") : "none");
 			if (message) throw new Error(message);
+			var vmessHost = $.trim(field("host")), vmessSni = $.trim(field("sni", field("tlshost")));
+			if (security == "tls" && !vmessSni && !(network == "ws" && vmessHost)) {
+				throw new Error("TLS 需要填写 SNI，不能为空。");
+			}
 			return {server: server, port: String(Number(port)), v2ray_uuid: uuid, v2ray_alterid: alterid,
 				v2ray_protocol: "vmess", v2ray_security: field("scy", "auto"), v2ray_network: network,
 				v2ray_headtype_tcp: network == "tcp" ? field("type", "none") : "none", v2ray_headtype_kcp: "none",
-				v2ray_network_host: field("host"), v2ray_network_path: field("path"),
+				v2ray_network_host: vmessHost, v2ray_network_path: field("path"),
 				v2ray_serviceName: network == "grpc" ? field("serviceName", field("path")) : "",
-				v2ray_network_tlshost: field("sni", field("tlshost")), v2ray_network_flow: "",
+				v2ray_network_tlshost: vmessSni, v2ray_network_flow: "",
 				v2ray_network_security: security, xray_publicKey: "", xray_shortId: "",
 				v2ray_use_json: "0", v2ray_json: ""};
 		}
@@ -987,15 +1007,40 @@ function readXrayForm(prefix) {
 		if (primary) {
 			var pProto = primary.protocol || "";
 			var pSet = (primary.settings && typeof primary.settings == "object" && !Array.isArray(primary.settings)) ? primary.settings : {};
+			var pAddr = "";
 			if (pProto === "vless" || pProto === "vmess") {
 				var vnext0 = (Array.isArray(pSet.vnext) && pSet.vnext.length && pSet.vnext[0] && typeof pSet.vnext[0] == "object") ? pSet.vnext[0] : null;
 				if (!vnext0 || typeof vnext0.address != "string" || !$.trim(vnext0.address)) {
 					throw new Error("自定义 JSON 的 " + pProto + " 主出站缺少标准 settings.vnext[0].address 结构（暂不支持简式 settings.address 写法），请改用标准 vnext/users 结构。");
 				}
+				pAddr = $.trim(vnext0.address);
 			} else if (pProto === "socks" || pProto === "trojan" || pProto === "trojan-go" || pProto === "shadowsocks") {
 				var srv0 = (Array.isArray(pSet.servers) && pSet.servers.length && pSet.servers[0] && typeof pSet.servers[0] == "object") ? pSet.servers[0] : null;
 				if (!srv0 || typeof srv0.address != "string" || !$.trim(srv0.address)) {
 					throw new Error("自定义 JSON 的 " + pProto + " 主出站缺少标准 settings.servers[0].address 结构（暂不支持简式 settings.address 写法），请改用标准 servers 结构。");
+				}
+				pAddr = $.trim(srv0.address);
+			}
+			if (pAddr && isV6(pAddr)) {
+				throw new Error("本插件不支持 IPv6 节点地址，请改用域名或 IPv4。");
+			}
+			var pStream = (primary.streamSettings && typeof primary.streamSettings == "object" && !Array.isArray(primary.streamSettings)) ? primary.streamSettings : {};
+			var pSec = $.trim(String(pStream.security || "none"));
+			if (pSec === "tls" || pSec === "reality") {
+				var pSni = "";
+				if (pSec === "tls") {
+					var tlsSet = (pStream.tlsSettings && typeof pStream.tlsSettings == "object") ? pStream.tlsSettings : {};
+					pSni = $.trim(String(tlsSet.serverName || ""));
+					if (!pSni && (pStream.network || "") === "ws" && pStream.wsSettings && typeof pStream.wsSettings == "object") {
+						var wsHdr = (pStream.wsSettings.headers && typeof pStream.wsSettings.headers == "object") ? pStream.wsSettings.headers : {};
+						pSni = $.trim(String(pStream.wsSettings.host || wsHdr.Host || wsHdr.host || ""));
+					}
+				} else {
+					var realSet = (pStream.realitySettings && typeof pStream.realitySettings == "object") ? pStream.realitySettings : {};
+					pSni = $.trim(String(realSet.serverName || ""));
+				}
+				if (!pSni) {
+					throw new Error("自定义 JSON 的 TLS/REALITY 出站缺少 SNI（serverName），请补全后再保存。");
 				}
 			}
 		}
@@ -1242,6 +1287,9 @@ function push_data(obj, savedNode, title) {
 		contentType: "application/x-www-form-urlencoded",
 		dataType: 'text',
 		error: function() {
+			if (obj.SystemCmd === "ss_update.sh" && E("ss_apply_plugin_update")) {
+				E("ss_apply_plugin_update").disabled = false;
+			}
 			if (requestId && ssCommandRequest === requestId && activeLogReads.command) {
 				activeLogReads.command.pendingPost = false;
 				activeLogReads.command.postDoneAt = Date.now();
@@ -1258,6 +1306,9 @@ function push_data(obj, savedNode, title) {
 			alert("配置保存失败，请重试。");
 		},
 		success: function(response) {
+			if (obj.SystemCmd === "ss_update.sh" && E("ss_apply_plugin_update")) {
+				E("ss_apply_plugin_update").disabled = false;
+			}
 			if (requestId && ssCommandRequest === requestId && activeLogReads.command) {
 				activeLogReads.command.pendingPost = false;
 				activeLogReads.command.postDoneAt = Date.now();
@@ -1302,7 +1353,13 @@ function decode_show() {
 	loadHy2GlobalForm();
 }
 
-function update_ss_ui(obj) {
+function currentUpdateProxyValue() {
+	var el = E("ss_basic_update_proxy");
+	if (el) return el.checked ? "1" : "0";
+	return db_ss.ss_basic_update_proxy == "0" ? "0" : "1";
+}
+
+function update_ss_ui(obj, nodeOnly) {
 	//console.log("test2", obj);
 	var node_sel = obj["ssconf_basic_node"];
 	for (var field in obj) {
@@ -1324,7 +1381,8 @@ function update_ss_ui(obj) {
 			el.value = obj[field];
 		}
 	}
-	if (E("ss_basic_update_proxy")) {
+	if (E("ss_basic_update_proxy") && !nodeOnly &&
+		(obj === db_ss || Object.prototype.hasOwnProperty.call(obj, "ss_basic_update_proxy") || !Object.prototype.hasOwnProperty.call(obj, "ss_basic_server"))) {
 		E("ss_basic_update_proxy").checked = obj.ss_basic_update_proxy != "0";
 	}
 	E("ss_basic_password").value = Base64.decode(E("ss_basic_password").value);
@@ -1518,12 +1576,14 @@ function update_udp_indicator() {
 	if (modes[state] && !stopped) {
 		html += local ? statusChip(local[0], local[1]) : statusChip("skip", "等待检测");
 		if (qPolicy === "quic_allowed") {
-			if (qState === "suspect") html += statusChip("warn", "QUIC 复核中");
+			if (probe === "fail") html += statusChip("warn", "QUIC 状态待核心恢复");
+			else if (qState === "suspect") html += statusChip("warn", "QUIC 复核中");
 			else if (qState === "resource_pressure") html += statusChip("warn", "QUIC 已放行 · 本机内存不足");
 			else if (qState === "probe_error") html += statusChip("warn", "QUIC 已放行 · 探测/控制异常");
 			else html += statusChip("ok", "QUIC 已放行");
 		} else if (qPolicy === "prefer_tcp") {
-			if (qState === "pending") html += statusChip("skip", "QUIC 探测中 · 暂优先 TCP");
+			if (qState === "core_down") html += statusChip("crit", "核心异常 · QUIC 已回退 TCP");
+			else if (qState === "pending") html += statusChip("skip", "QUIC 探测中 · 暂优先 TCP");
 			else if (qState === "recovering") html += statusChip("skip", "QUIC 恢复复核 · 暂优先 TCP");
 			else if (qState === "node_down") html += statusChip("crit", "节点暂不可达");
 			else if (qState === "resource_pressure") html += statusChip("warn", "本机内存不足 · 暂优先 TCP");
@@ -1531,6 +1591,8 @@ function update_udp_indicator() {
 			else html += statusChip("warn", "QUIC 失败 · 已回退 TCP");
 		} else if (qPolicy === "unavailable" && qState === "unsupported") {
 			html += statusChip("idle", "自动 QUIC 不适用");
+		} else if (qPolicy === "unavailable" && qState === "core_down") {
+			html += statusChip("crit", "核心异常 · QUIC 不可用");
 		}
 		if (state === "quic" && setting.indexOf("Game端口未配置") !== -1) html += statusChip("warn", "游戏端口未生效");
 		if (probe !== "fail" && probe !== "unsupported") {
@@ -1805,6 +1867,10 @@ function maskAccountSecrets() {
 function verifyFields(r) {
 	if (r && r.id === "ss_node_table_v2ray_use_json") maskEditorSecrets();
 	if (r && (r.id === "ss_basic_trojan_binary" || r.id === "ss_basic_v2ray_use_json")) maskAccountSecrets();
+	if (r && r.id === "ss_basic_v2ray_network_security" && r.value === "reality" &&
+		E("ss_basic_fingerprint") && (!E("ss_basic_fingerprint").value || E("ss_basic_fingerprint").value === "none")) {
+		E("ss_basic_fingerprint").value = "chrome";
+	}
 	updateXrayCapabilities("ss_basic_");
 	updateXrayCapabilities("ss_node_table_");
 	// some variable
@@ -2300,6 +2366,8 @@ function reality_change_off(xy){
 	if (xy != "reality") {
 		E("ss_node_table_xray_publicKey").value = "";
 		E("ss_node_table_xray_shortId").value = "";
+	} else if (E("ss_node_table_fingerprint") && (!E("ss_node_table_fingerprint").value || E("ss_node_table_fingerprint").value == "none")) {
+		E("ss_node_table_fingerprint").value = "chrome";
 	}
 	verifyFields();
 }
@@ -2314,7 +2382,7 @@ function ss_node_sel(s) {
 			for (var key in ssconf_node2obj("0")) {
 				if (key.indexOf("ss_basic_") == 0) current[key] = db_ss[key] || "";
 			}
-			update_ss_ui(current);
+			update_ss_ui(current, true);
 			loadHy2NodeForm("0");
 			mainNodeBaseline = captureMainNodeForm();
 			verifyFields();
@@ -2326,7 +2394,7 @@ function ss_node_sel(s) {
 			return false;
 		}
 		var obj = ssconf_node2obj(node_sel);
-		update_ss_ui(obj);
+		update_ss_ui(obj, true);
 		loadHy2NodeForm(node_sel);
 		mainNodeBaseline = captureMainNodeForm();
 	}
@@ -2878,6 +2946,16 @@ function add_ss_node_conf(flag) { //点击添加按钮动作
 	var hy2_on = flag == "trojan" && E("ss_node_table_trojan_binary").value == "Hysteria2";
 	if (hy2_on && !validateHy2GlobalJson("ss_node_table_")) return false;
 	if (!rejectIpv6NodeAddress(E("ss_node_table_server") ? E("ss_node_table_server").value : "")) return false;
+	if (flag == "trojan") {
+		var trojanBin = E("ss_node_table_trojan_binary") ? E("ss_node_table_trojan_binary").value : "";
+		var trojanSni = E("ss_node_table_trojan_sni") ? $.trim(E("ss_node_table_trojan_sni").value) : "";
+		var trojanHost = E("ss_node_table_v2ray_network_host") ? $.trim(E("ss_node_table_v2ray_network_host").value) : "";
+		if (!trojanSni && !(trojanBin == "Trojan-Go" && trojanHost)) {
+			alert("TLS 需要填写 SNI，不能为空。");
+			if (E("ss_node_table_trojan_sni")) E("ss_node_table_trojan_sni").focus();
+			return false;
+		}
+	}
 	var savedSession = nodeEditorSession;
 	var ns = {};
 	var p = "ssconf_basic";
@@ -3103,7 +3181,7 @@ function apply_this_ss_node(s) { //应用此节点
 	var node_sel = node;
 	var obj = ssconf_node2obj(node_sel);
 	E("ssconf_basic_node").value = node;
-	update_ss_ui(obj);
+	update_ss_ui(obj, true);
 	loadHy2NodeForm(node_sel);
 	mainNodeBaseline = captureMainNodeForm();
 	verifyFields();
@@ -3238,6 +3316,16 @@ function edit_ss_node_conf(flag) { //编辑节点功能，数据重写
 	var hy2_on = flag == "trojan" && E("ss_node_table_trojan_binary").value == "Hysteria2";
 	if (hy2_on && !validateHy2GlobalJson("ss_node_table_")) return false;
 	if (!rejectIpv6NodeAddress(E("ss_node_table_server") ? E("ss_node_table_server").value : "")) return false;
+	if (flag == "trojan") {
+		var trojanBin = E("ss_node_table_trojan_binary") ? E("ss_node_table_trojan_binary").value : "";
+		var trojanSni = E("ss_node_table_trojan_sni") ? $.trim(E("ss_node_table_trojan_sni").value) : "";
+		var trojanHost = E("ss_node_table_v2ray_network_host") ? $.trim(E("ss_node_table_v2ray_network_host").value) : "";
+		if (!trojanSni && !(trojanBin == "Trojan-Go" && trojanHost)) {
+			alert("TLS 需要填写 SNI，不能为空。");
+			if (E("ss_node_table_trojan_sni")) E("ss_node_table_trojan_sni").focus();
+			return false;
+		}
+	}
 	var savedSession = nodeEditorSession;
 	var ns = {};
 	var p = "ssconf_basic";
@@ -3504,6 +3592,7 @@ function updatelist(action) {
 	dbus["ss_basic_gfwlist_update"] = E("ss_basic_gfwlist_update").checked ? '1' : '0';
 	dbus["ss_basic_chnroute_update"] = E("ss_basic_chnroute_update").checked ? '1' : '0';
 	dbus["ss_basic_cdn_update"] = E("ss_basic_cdn_update").checked ? '1' : '0';
+	dbus["ss_basic_update_proxy"] = currentUpdateProxyValue();
 	submitToolAction("rules", "ss_rules_info", ["ss_rules_save", "ss_rules_update"], "8", dbus,
 		action == 1 ? "保存规则更新计划" : "立即更新规则");
 }
@@ -3538,6 +3627,27 @@ function checkSsPackageUpdate() {
 		status.textContent = message;
 		button.disabled = false;
 	}
+	function findReleasePackage(assets, version) {
+		var pkg = null, hasSha = false;
+		for (var i = 0; i < assets.length; i++) {
+			var asset = assets[i];
+			if (!asset || asset.state != "uploaded" || asset.size <= 0) continue;
+			if (!pkg && (asset.name == "shadowsocks-" + version + ".tar.gz" || asset.name == "shadowsocks.tar.gz")) {
+				pkg = asset;
+			}
+		}
+		if (pkg) {
+			var shaName = pkg.name + ".sha256";
+			for (var j = 0; j < assets.length; j++) {
+				var shaAsset = assets[j];
+				if (shaAsset && shaAsset.state == "uploaded" && shaAsset.size > 0 && shaAsset.name == shaName) {
+					hasSha = true;
+					break;
+				}
+			}
+		}
+		return {asset: pkg, hasSha: hasSha};
+	}
 	$.ajax({
 		url: "https://raw.githubusercontent.com/guijianchou/v2ray_bin_lite/main/shadowsocks/ss/version",
 		dataType: "text", cache: false, timeout: 8000,
@@ -3546,24 +3656,25 @@ function checkSsPackageUpdate() {
 			$.ajax({
 				url: "https://api.github.com/repos/guijianchou/v2ray_bin_lite/releases/latest",
 				dataType: "json", cache: false, timeout: 8000,
-				error: function() { finish("无法读取 GitHub 版本，请稍后重试。"); },
+				error: function() {
+					if (online) online.style.display = "";
+					finish("无法读取 GitHub 版本，请稍后重试，或点击「在线更新」由路由器直接检查。");
+				},
 				success: function(release) {
 					var remote = release && ssPackageVersion(release.tag_name);
 					if (!remote || release.draft || release.prerelease) { finish("无法读取 GitHub 版本，请稍后重试。"); return; }
 					var difference = ssComparePackageVersion(remote, local);
 					if (difference == 0) { finish("已是最新版本。"); return; }
 					if (difference < 0) { finish("本机版本高于 Release 版本 " + remote + "。"); return; }
-					var assets = release.assets || [];
-					for (var i = 0; i < assets.length; i++) {
-						var asset = assets[i];
-						if (!asset || asset.state != "uploaded" || asset.size <= 0 ||
-						    (asset.name != "shadowsocks-" + remote + ".tar.gz" && asset.name != "shadowsocks.tar.gz")) continue;
+					var found = findReleasePackage(release.assets || [], remote);
+					if (found.asset) {
 						link.href = "https://github.com/guijianchou/v2ray_bin_lite/releases/download/" +
-							encodeURIComponent(release.tag_name) + "/" + encodeURIComponent(asset.name);
+							encodeURIComponent(release.tag_name) + "/" + encodeURIComponent(found.asset.name);
 						link.textContent = "下载 " + remote + " 离线包";
 						link.style.display = "";
 						if (online) online.style.display = "";
-						finish("Release 版本 " + remote + "。可一键在线更新，或下载后在软件中心的离线安装页面上传。");
+						var shaNote = found.hasSha ? "" : "（未检测到 .sha256 校验文件，在线更新将校验后决定是否安装。）";
+						finish("Release 版本 " + remote + "。可一键在线更新，或下载后在软件中心的离线安装页面上传。" + shaNote);
 						return;
 					}
 					finish("Release 版本 " + remote + "。暂无可升级的已发布离线包。");
@@ -3582,22 +3693,26 @@ function checkSsPackageUpdate() {
 				url: "https://api.github.com/repos/guijianchou/v2ray_bin_lite/releases/latest",
 				dataType: "json", cache: false, timeout: 8000,
 				error: function(xhr) {
-					finish(info + (xhr && xhr.status == 404 ? "暂无已发布的离线包。" : "无法查询发布包，可稍后重试。"));
+					if (xhr && xhr.status == 404) {
+						finish(info + "暂无已发布的离线包。");
+						return;
+					}
+					if (online) online.style.display = "";
+					finish(info + "无法查询发布包（可能受网络或 GitHub 限流影响），可稍后重试，或点击「在线更新」由路由器直接检查。");
 				},
 				success: function(release) {
 					var version = release && ssPackageVersion(release.tag_name);
 					if (version && !release.draft && !release.prerelease && ssComparePackageVersion(version, local) > 0) {
-						var assets = release.assets || [];
-						for (var i = 0; i < assets.length; i++) {
-							var asset = assets[i];
-							if (!asset || asset.state != "uploaded" || asset.size <= 0 ||
-							    (asset.name != "shadowsocks-" + version + ".tar.gz" && asset.name != "shadowsocks.tar.gz")) continue;
+						var found = findReleasePackage(release.assets || [], version);
+						if (found.asset) {
 							link.href = "https://github.com/guijianchou/v2ray_bin_lite/releases/download/" +
-								encodeURIComponent(release.tag_name) + "/" + encodeURIComponent(asset.name);
+								encodeURIComponent(release.tag_name) + "/" + encodeURIComponent(found.asset.name);
 							link.textContent = "下载 " + version + " 离线包";
 							link.style.display = "";
 							if (online) online.style.display = "";
-							finish(info + "可一键在线更新，或下载后在软件中心的离线安装页面上传。");
+							var releaseInfo = version === remote ? info : ("仓库版本 " + remote + "，最新已发布 Release " + version + "。");
+							var shaNote = found.hasSha ? "" : "（未检测到 .sha256 校验文件，在线更新将校验后决定是否安装。）";
+							finish(releaseInfo + "可一键在线更新，或下载后在软件中心的离线安装页面上传。" + shaNote);
 							return;
 						}
 					}
@@ -3609,10 +3724,14 @@ function checkSsPackageUpdate() {
 }
 
 function applySsPackageUpdate() {
+	var online = E("ss_apply_plugin_update");
+	if (online && online.disabled) return;
 	if (!confirm("在线更新会下载并安装本项目发布包，过程中代理可能短暂中断。请不要刷新页面。继续？")) return;
 	db_ss.ss_basic_action = "7";
-	$("#log_content3").attr("rows", "20");
-	push_data({SystemCmd: "ss_update.sh", action_mode: " Refresh ", current_page: "Main_Ss_Content.asp"}, undefined, "在线更新插件");
+	checkss = 10001;
+	if (online) online.disabled = true;
+	push_data({SystemCmd: "ss_update.sh", ss_basic_update_proxy: currentUpdateProxyValue(),
+		action_mode: " Refresh ", current_page: "Main_Ss_Content.asp"}, undefined, "在线更新插件");
 }
 
 function setStatusPower(off) {
@@ -3888,8 +4007,15 @@ function startApplyLog(source, id, firmwareLog) {
 						return;
 					}
 					var marker = /(?:(?:^|\n)XU6J03M6\s*)+$/.exec(norm);
-					updateLogText(area, marker ? norm.slice(0, marker.index) : norm);
-					if (marker) { finish("本次操作已完成。", 0); return; }
+					var body = marker ? norm.slice(0, marker.index) : norm;
+					var toolEnd = /(?:^|\n)SS_TOOL_END ([0-9]+)\s*$/.exec(body);
+					if (toolEnd) body = body.slice(0, toolEnd.index);
+					updateLogText(area, body);
+					if (marker) {
+						if (toolEnd) done(Number(toolEnd[1]));
+						else finish("本次操作已完成。", 0);
+						return;
+					}
 					if (firmwareLog && !norm) { finish("当前命令日志为空。"); return; }
 				} else {
 					var read = parseApplyStream(output, id);
@@ -4316,8 +4442,9 @@ function ss_binary_update(binary_update) {
 		}, function(index) {
 			layer.close(index);
 			db_ss.ss_basic_action = "15";
-			$("#log_content3").attr("rows", "20");
+			checkss = 10001;
 			push_data({SystemCmd: "ss_v2ray_xray.sh", ss_binary_update: binary_update,
+				ss_basic_update_proxy: currentUpdateProxyValue(),
 				action_mode: " Refresh ", current_page: "Main_Ss_Content.asp"}, undefined, "更新 " + core + " 核心");
 		});
 	});
@@ -4886,7 +5013,7 @@ function set_cron(action) {
 																	<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(110)">tls/xtls域名 (SNI)</a>
 																</th>
 																<td>
-																	<input type="text" name="ss_node_table_v2ray_network_tlshost" id="ss_node_table_v2ray_network_tlshost" class="input_ss_table"  placeholder="没有请留空"  style="width:342px;" maxlength="300" value="" />
+																	<input type="text" name="ss_node_table_v2ray_network_tlshost" id="ss_node_table_v2ray_network_tlshost" class="input_ss_table"  placeholder="必填（WS 可回退伪装域名）"  style="width:342px;" maxlength="300" value="" />
 																</td>
 															</tr>
 															<tr id="xray_publicKey_tr" style="display: none;">
@@ -4894,7 +5021,7 @@ function set_cron(action) {
 																	<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(113)">公钥 (publicKey)</a>
 																</th>
 																<td>
-																	<input type="text" name="ss_node_table_xray_publicKey" id="ss_node_table_xray_publicKey" class="input_ss_table"  placeholder="没有请留空"  style="width:342px;" maxlength="300" value="" />
+																	<input type="text" name="ss_node_table_xray_publicKey" id="ss_node_table_xray_publicKey" class="input_ss_table"  placeholder="必填：43位 Base64URL 公钥"  style="width:342px;" maxlength="300" value="" />
 																</td>
 															</tr>
 															<tr id="xray_shortId_tr" style="display: none;">
@@ -4902,7 +5029,7 @@ function set_cron(action) {
 																	<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(115)">shortId</a>
 																</th>
 																<td>
-																	<input type="text" name="ss_node_table_xray_shortId" id="ss_node_table_xray_shortId" class="input_ss_table"  placeholder="没有请留空"  style="width:342px;" maxlength="300" value="" />
+																	<input type="text" name="ss_node_table_xray_shortId" id="ss_node_table_xray_shortId" class="input_ss_table"  placeholder="可选（偶数位十六进制，最多16位）"  style="width:342px;" maxlength="300" value="" />
 																</td>
 															</tr>
 															<tr id="trojan_sni_tr" style="display: none;">
@@ -4910,7 +5037,7 @@ function set_cron(action) {
 																	<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(110)">tls/xtls域名 (SNI)</a>
 																</th>
 																<td>
-																	<input type="text" name="ss_node_table_trojan_sni" id="ss_node_table_trojan_sni" class="input_ss_table"  placeholder="没有请留空"  style="width:342px;" maxlength="300" value="" />
+																	<input type="text" name="ss_node_table_trojan_sni" id="ss_node_table_trojan_sni" class="input_ss_table"  placeholder="必填：服务端证书域名 (SNI)"  style="width:342px;" maxlength="300" value="" />
 																</td>
 															</tr>
 												<tr id="ss_node_table_hy2_settings_tr" class="ss-hy2-row" style="display:none;">
@@ -5396,7 +5523,7 @@ function set_cron(action) {
 														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(113)"><font color="#ffcc00">公钥 (publicKey)</font></a>
 													</th>
 													<td>
-														<input aria-label="公钥 (publicKey)" type="text" name="ss_basic_xray_publicKey" id="ss_basic_xray_publicKey" class="input_ss_table" style="width:300px;" placeholder="没有请留空" maxlength="300" value=""/>
+														<input aria-label="公钥 (publicKey)" type="text" name="ss_basic_xray_publicKey" id="ss_basic_xray_publicKey" class="input_ss_table" style="width:300px;" placeholder="必填：43位 Base64URL 公钥" maxlength="300" value=""/>
 													</td>
 												</tr>
 												<tr id="xray_shortId_basic_tr" style="display: none;">
@@ -5404,7 +5531,7 @@ function set_cron(action) {
 														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(115)"><font color="#ffcc00">shortId</font></a>
 													</th>
 													<td>
-														<input aria-label="shortId" type="text" name="ss_basic_xray_shortId" id="ss_basic_xray_shortId" class="input_ss_table" style="width:300px;" placeholder="没有请留空" maxlength="300" value=""/>
+														<input aria-label="shortId" type="text" name="ss_basic_xray_shortId" id="ss_basic_xray_shortId" class="input_ss_table" style="width:300px;" placeholder="可选（偶数位十六进制，最多16位）" maxlength="300" value=""/>
 													</td>
 												</tr>
 												<tr id="v2ray_network_tlshost_basic_tr" style="display: none;">
@@ -5412,14 +5539,14 @@ function set_cron(action) {
 														<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(110)"><font color="#ffcc00">TLS / XTLS 域名（SNI）</font></a>
 													</th>
 													<td>
-														<input aria-label="TLS / XTLS 域名（SNI）" type="text" name="ss_basic_v2ray_network_tlshost" id="ss_basic_v2ray_network_tlshost" class="input_ss_table" style="width:300px;" placeholder="没有请留空" maxlength="300" value=""/>
+														<input aria-label="TLS / XTLS 域名（SNI）" type="text" name="ss_basic_v2ray_network_tlshost" id="ss_basic_v2ray_network_tlshost" class="input_ss_table" style="width:300px;" placeholder="必填（WS 可回退伪装域名）" maxlength="300" value=""/>
 													</td>
 												</tr>
 
 												<tr id="trojan_sni_basic_tr" style="display: none;">												
 													<th width="35%"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(110)">TLS / XTLS 域名（SNI）</a></th>
 													<td>
-														<input aria-label="TLS / XTLS 域名（SNI）" type="text" name="ss_basic_trojan_sni" id="ss_basic_trojan_sni" class="input_ss_table"  style="width:300px;" placeholder="没有请留空" maxlength="300" value=""/>
+														<input aria-label="TLS / XTLS 域名（SNI）" type="text" name="ss_basic_trojan_sni" id="ss_basic_trojan_sni" class="input_ss_table"  style="width:300px;" placeholder="必填：服务端证书域名 (SNI)" maxlength="300" value=""/>
 													</td>
 												</tr>
 												<tr id="ss_basic_hy2_settings_tr" class="ss-hy2-row" style="display:none;">

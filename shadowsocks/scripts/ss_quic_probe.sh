@@ -63,16 +63,24 @@ work=$(ss_private_dir /tmp/ss-quic-probe) || exit 1
 trap 'ss_egress_close_socks; rm -rf "$work"' EXIT
 trap 'exit 1' INT HUP TERM
 
-identity_ok(){
+session_identity_ok(){
 	local tok
 	[ "$(dbus get ss_basic_enable 2>/dev/null)" = "1" ] || return 1
 	[ "$(dbus get ss_runtime_exit_generation 2>/dev/null)" = "$O_GEN" ] || return 1
 	[ "$(dbus get ss_runtime_config_revision 2>/dev/null)" = "$O_REV" ] || return 1
 	tok=$(dbus get ss_runtime_udp_token 2>/dev/null)
 	case "$tok" in rebuilding-*) return 1 ;; esac
+	return 0
+}
+
+core_alive_ok(){
 	[ "$(ss_process_start_time "$CORE_PID")" = "$CORE_TIME" ] || return 1
 	ss_process_ports_ready "$CORE_PID" "" "$TPROXY_PORT $PORT1 $PORT2" || return 1
 	return 0
+}
+
+identity_ok(){
+	session_identity_ok && core_alive_ok
 }
 
 select_h3_curl(){
@@ -231,7 +239,7 @@ quic_guard_present(){
 }
 
 commit_result(){
-	local new_state="$1" new_policy="$2" reason="$3" fail_n="$4" pass_n="$5" degraded_flag="$6" ok_up="$7"
+	local new_state="$1" new_policy="$2" reason="$3" fail_n="$4" pass_n="$5" degraded_flag="$6" ok_up="$7" allow_dead_core="${8:-0}"
 	local orig_bypass=0 has_bypass=0 want_bypass=1 guard_ok=0 safety_repair=0 gate_rc=0 publish_rc=0 gate_recovery=0
 	local pre_rules="" raw_rules="" pre_rc=0 expected_rules="" post_rules="" post_rc=0 now_time="" baseline_ok=1
 	local txn_file="${SS_QUIC_GATE_TXN_FILE:-${RULES_FILE}.txn}" txn_line="" txn_expect="" rb_rc=0
@@ -242,7 +250,12 @@ commit_result(){
 	flock -x 8 2>/dev/null || exit 1
 	exec 6>> "$STATE_LOCK"
 	flock -x 6 2>/dev/null || exit 1
-	identity_ok || exit 0
+	if [ "$allow_dead_core" = 1 ]; then
+		session_identity_ok || exit 0
+		core_alive_ok && exit 0
+	else
+		identity_ok || exit 0
+	fi
 	[ "$new_policy" = "quic_allowed" ] && want_bypass=0 || want_bypass=1
 	mangle_has_udp443_return || gate_rc=$?
 	case "$gate_rc" in 0) orig_bypass=1 ;; 1) orig_bypass=0 ;; *) orig_bypass=unknown ;; esac
@@ -393,7 +406,12 @@ commit_non_path_error(){
 	fi
 }
 
-identity_ok || exit 0
+session_identity_ok || exit 0
+if ! core_alive_ok; then
+	PROBE_TARGET="core"; PROBE_VER="0"; PROBE_CODE="0"; PROBE_MS="0"
+	commit_result "core_down" "prefer_tcp" "core_process_down" 2 0 1 0 1
+	exit 0
+fi
 
 prev_meta=$(dbus get ss_runtime_quic_meta 2>/dev/null || :)
 prev_gen=$(meta_field "$prev_meta" gen 2>/dev/null || :)
