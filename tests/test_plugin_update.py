@@ -234,7 +234,10 @@ class PluginUpdateTests(unittest.TestCase):
         self.assertIn("shadowsocks.tar.gz", curl_log)
 
     def test_shell_syntax(self):
-        for shell in (["/bin/sh", "-n"], ["busybox", "ash", "-n"]):
+        shells = [["/bin/sh", "-n"]]
+        if shutil.which("busybox"):
+            shells.append(["busybox", "ash", "-n"])
+        for shell in shells:
             result = subprocess.run(shell + [str(SCRIPT)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
 

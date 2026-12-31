@@ -59,7 +59,7 @@ class DnsXrayPathTests(unittest.TestCase):
             conf = root / "postconf.sh"
             conf.write_text(script, encoding="utf-8")
             env = dict(os.environ, PATH=f"{tools}:{os.environ['PATH']}")
-            shell = ["busybox", "ash"] if Path("/bin/busybox").exists() or __import__("shutil").which("busybox") else ["sh"]
+            shell = ["busybox", "ash"] if Path("/bin/busybox").exists() or __import__("shutil").which("busybox") else ["bash"]
             result = subprocess.run(shell + [str(conf), str(etc / "dnsmasq.conf")],
                                     env=env, text=True, capture_output=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)

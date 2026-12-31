@@ -2178,10 +2178,10 @@ write_cron_job(){
 	cru d ssudpstat >/dev/null 2>&1
 	cru a ssudpstat "*/5 * * * * /bin/sh /koolshare/ss/cru/udp.sh"
 	cru d ss_exit_ip >/dev/null 2>&1
-	cru a ss_exit_ip "*/5 * * * * /bin/sh /koolshare/scripts/ss_exit_ip.sh"
+	cru a ss_exit_ip "1-56/5 * * * * /bin/sh /koolshare/scripts/ss_exit_ip.sh"
 	cru d ss_quic_probe >/dev/null 2>&1
 	if [ "${SS_QUIC_AUTO_ACTIVE:-0}" = "1" ] && [ "$mangle" = "1" ]; then
-		cru a ss_quic_probe "*/5 * * * * /bin/sh /koolshare/scripts/ss_quic_probe.sh"
+		cru a ss_quic_probe "2-57/5 * * * * /bin/sh /koolshare/scripts/ss_quic_probe.sh"
 	fi
 }
 
@@ -3239,7 +3239,17 @@ write_udp_runtime_state(){
 		esac
 	fi
 	if [ "${SS_QUIC_AUTO_REASON:-}" = guard_failed ] && [ "$mangle" = 1 ]; then
-		txt="$txt；QUIC守卫不可用，已停用自动回退并保留UDP/443接管，普通Vision可能等待客户端超时回退"
+		if [ "${SS_QUIC_GUARD_FALLBACK_TPROXY:-0}" = "1" ]; then
+			txt="$txt；QUIC守卫不可用，已停用自动回退并保留UDP/443接管"
+		elif [ "${SS_VISION_NO_UDP443:-0}" = "1" ]; then
+			if [ "${FORWARD_GUARD_ACTIVE:-0}" = "1" ]; then
+				txt="普通 Vision：QUIC守卫不可用，UDP/443 跳过 TPROXY 并由大陆白名单 FORWARD 兜底拒绝促回退 TCP；黑名单非443 UDP 保持代理"
+			else
+				txt="普通 Vision：QUIC守卫不可用且当前模式无 FORWARD 兜底，UDP/443 跳过 TPROXY 按系统路由直连；黑名单非443 UDP 保持代理"
+			fi
+		else
+			txt="$txt；QUIC守卫不可用，已停用自动回退并保留UDP/443接管，普通Vision可能等待客户端超时回退"
+		fi
 	fi
 	# 用独立短发布锁原子写入档位、新代际 token 并清空上一代探针样本，随后立刻释放，避免与同步调用的 cru/udp.sh 死锁。
 	lock=$(ss_udp_state_lock_file)
@@ -3495,6 +3505,7 @@ apply_nat_rules(){
 		echo_date "无法将过渡保护提升到 FORWARD 首位；保留当前核心、接管规则及过渡保护。"
 		return 1
 	}
+	SS_QUIC_GUARD_FALLBACK_TPROXY=0
 	if ! apply_quic_guard; then
 		was_quic_auto="${SS_QUIC_AUTO_ACTIVE:-0}"
 		SS_QUIC_AUTO_ACTIVE=0
@@ -3508,9 +3519,12 @@ apply_nat_rules(){
 				ss_firewall_hold_promote_if_active >/dev/null 2>&1 || :
 				return 1
 			fi
+			SS_QUIC_GUARD_FALLBACK_TPROXY=1
 			echo_date "QUIC守卫不可用：已停用自动回退，保留UDP/443 TPROXY与Game/黑名单接管，避免放回系统转发。"
+		elif [ "${FORWARD_GUARD_ACTIVE:-0}" = "1" ]; then
+			echo_date "QUIC守卫不可用：普通 Vision 保持 UDP/443 跳过（大陆白名单由 FORWARD 兜底拒绝），不把 UDP/443 送入会拒绝该流量的核心。"
 		else
-			echo_date "QUIC守卫不可用：普通 Vision 保持 UDP/443 跳过与 FORWARD 拒绝，不把 UDP/443 送入会拒绝该流量的核心。"
+			echo_date "QUIC守卫不可用：普通 Vision 保持 UDP/443 跳过（当前模式无 FORWARD 兜底，UDP/443 将按系统路由直连），不把 UDP/443 送入会拒绝该流量的核心。"
 		fi
 	fi
 	ss_firewall_hold_promote_if_active || {
@@ -3977,13 +3991,47 @@ is_retired_node_selected(){
 	[ "$ss_basic_type" == "2" ] || is_retired_haproxy_node || is_retired_xray_aggregate_node
 }
 
-# 无副作用前置预检：在停掉现有核心与撤销防火墙前校验新 Xray 候选配置，
+# 无副作用前置预检：在停掉现有核心与撤销防火墙前校验新候选配置，
 # 坏配置直接中止切换并保持当前在线代理不中断；通过时复用同一 MD5 缓存。
 ss_precheck_candidate_config(){
 	local cand_dir="" cand_raw="" cand_cfg="" socks_port=23456 dns_port=""
-	local ss_basic_server="${SS_CONFIG_SERVER_ORIGINAL:-$ss_basic_server}" rc=0
+	local ss_basic_server="${SS_CONFIG_SERVER_ORIGINAL:-$ss_basic_server}" rc=0 sni=""
+	local cand_sni="${ss_basic_trojan_sni:-}" hy2_node="" hy2_srv=""
+	if [ "$ss_basic_type" = "4" ] && [ "$ss_basic_trojan_binary" = "Hysteria2" ]; then
+		if [ "${SS_CONFIG_FROZEN:-}" = 1 ] && type ss_hy2_snapshot_get >/dev/null 2>&1; then
+			hy2_node=$(ss_hy2_snapshot_get ssconf_basic_node "$SS_CONFIG_SNAPSHOT")
+			if ss_hy2_valid_node "$hy2_node" && [ "$hy2_node" != "0" ]; then
+				hy2_srv=$(ss_hy2_snapshot_get "ssconf_basic_server_${hy2_node}" "$SS_CONFIG_SNAPSHOT")
+				[ -n "$hy2_srv" ] && ss_basic_server="$hy2_srv"
+				cand_sni=$(ss_hy2_snapshot_get "ssconf_basic_trojan_sni_${hy2_node}" "$SS_CONFIG_SNAPSHOT")
+			fi
+		elif type ss_hy2_current_node >/dev/null 2>&1 && type dbus >/dev/null 2>&1; then
+			hy2_node=$(ss_hy2_current_node)
+			if [ "$hy2_node" != "0" ] && [ "$(dbus get "ssconf_basic_trojan_binary_${hy2_node}")" = "Hysteria2" ]; then
+				hy2_srv=$(dbus get "ssconf_basic_server_${hy2_node}")
+				[ -n "$hy2_srv" ] && ss_basic_server="$hy2_srv"
+				cand_sni=$(dbus get "ssconf_basic_trojan_sni_${hy2_node}")
+			fi
+		fi
+	fi
+	if type ss_reject_ipv6_server >/dev/null 2>&1 && ! ss_reject_ipv6_server "$ss_basic_server"; then
+		echo_date "！！！新配置前置预检未通过，已保留当前运行中的代理与防火墙规则，未执行切换。"
+		return 1
+	fi
 	case "$ss_basic_type:$ss_basic_trojan_binary:$SS2022:$ss_basic_v2ray_use_json" in
 		3:*:Y:*|3:*:*:0|3:*:*:1|4:Trojan:*:*|4:Trojan-Go:*:*) ;;
+		4:Hysteria2:*:*|4:AnyTLS:*:*)
+			if type ss_xray_trim >/dev/null 2>&1; then
+				sni=$(ss_xray_trim "$cand_sni")
+			else
+				sni=$(printf '%s' "$cand_sni" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+			fi
+			if [ -z "$sni" ]; then
+				echo_date "${ss_basic_trojan_binary} 需要填写 SNI，不能为空。"
+				echo_date "！！！新配置前置预检未通过，已保留当前运行中的代理与防火墙规则，未执行切换。"
+				return 1
+			fi
+			return 0 ;;
 		*) return 0 ;;
 	esac
 	cand_dir=$(ss_private_dir /tmp/ss-precheck) || {

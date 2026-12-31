@@ -9,14 +9,27 @@ eval `dbus export ss`
 source /koolshare/scripts/base.sh
 . "$(dirname "$0")/ss_compat.sh"
 download_rule_file(){
-	local url="$1" path="$2"
-	set -- --connect-timeout 8 -k -fsS
-	[ "$use_proxy" = 1 ] && set -- "$@" --socks5-hostname 127.0.0.1:23456
-	curl "$@" -o "$path" "$url"
+	local url="$1" path="$2" rc=0
+	ss_download_file "$path" "$url" "$use_proxy" "v2ray_bin_lite-rule-update" 15 120 /koolshare || rc=$?
+	if [ "$rc" != 0 ] && [ "$use_proxy" = 1 ] && ss_curl_is_transport_error "$rc"; then
+		echo_date "通过本机代理下载失败（curl=${rc}），改用直连重试..."
+		rc=0
+		if ss_download_file "$path" "$url" 0 "v2ray_bin_lite-rule-update" 15 120 /koolshare; then
+			use_proxy=0
+			return 0
+		else
+			rc=$?
+		fi
+	fi
+	return "$rc"
 }
 start_update(){
-	local use_proxy=0
+	local use_proxy=0 rule_failed=0
 	url_main="https://raw.githubusercontent.com/qxzg/Actions/master/fancyss_rules"
+	if ! ss_select_curl /koolshare; then
+		echo_date "找不到可用的下载工具（ss-curl 或 curl），已中止。"
+		return 1
+	fi
 	if ss_update_proxy_wanted; then
 		if ss_update_proxy_ready; then
 			use_proxy=1
@@ -71,12 +84,14 @@ start_update(){
 					echo_date 【更新成功】你的gfwlist已经更新到最新了哦~
 				else
 					echo_date "gfwlist 下载或校验失败，保留当前规则。"
+					rule_failed=1
 				fi
 			else
 				echo_date 检测到gfwlist本地版本号和在线版本号相同，不进行更新!
 			fi
 		else
 			echo_date gfwlist文件下载失败！
+			rule_failed=1
 		fi
 	else
 		echo_date 然而你并没有勾选gfwlist更新！
@@ -98,12 +113,14 @@ start_update(){
 					echo_date 【更新成功】你的chnroute已经更新到最新了哦~
 				else
 					echo_date "chnroute 下载或校验失败，保留当前规则。"
+					rule_failed=1
 				fi
 			else
 				echo_date 检测到chnroute本地版本号和在线版本号相同，不进行更新!
 			fi
 		else
 			echo_date chnroute文件下载失败！
+			rule_failed=1
 		fi
 	else
 		echo_date 然而你并没有勾选chnroute更新！
@@ -124,12 +141,14 @@ start_update(){
 					echo_date 【更新成功】你的cdn名单已经更新到最新了哦~
 				else
 					echo_date "cdn 下载或校验失败，保留当前规则。"
+					rule_failed=1
 				fi
 			else
 				echo_date 检测到cdn名单本地版本号和在线版本号相同，不进行更新!
 			fi
 		else
 			echo_date cdn名单文件下载失败！
+			rule_failed=1
 		fi
 	else
 		echo_date 然而你并没有勾选cdn名单更新！
@@ -153,6 +172,7 @@ start_update(){
 		sh /koolshare/ss/ssconfig.sh restart
 	fi
 	echo ==================================================================================================
+	return "$rule_failed"
 }
 
 change_cru(){
@@ -167,6 +187,7 @@ change_cru(){
 }
 
 
+rule_rc=0
 case $ss_basic_update_action in
 1)
 	#save only
@@ -180,13 +201,16 @@ case $ss_basic_update_action in
 	ss_basic_chnroute_update=1
 	ss_basic_cdn_update=1
 	change_cru
-	start_update
+	start_update || rule_rc=$?
 	dbus remove ss_basic_update_action
 	;;
 *)
 	#this is for autoupdate
 	change_cru
-	start_update
+	start_update || rule_rc=$?
 	dbus remove ss_basic_update_action
 	;;
 esac
+ss_tool_emit_exit "$rule_rc"
+echo XU6J03M6
+exit "$rule_rc"

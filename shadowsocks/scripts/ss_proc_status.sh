@@ -697,6 +697,7 @@ EOF
 				  + (if ($o.streamSettings.tcpSettings.header.type // "") != "" then "tcpHeader=[" + $o.streamSettings.tcpSettings.header.type + "] " else "" end)
 				  + "security=[" + ($o.streamSettings.security | non_empty("none")) + "] "
 				  + "flow=[" + ($o.settings.vnext[0].users[0].flow | non_empty("none")) + "] "
+				  + (if ($o.protocol // "") == "vless" then "packetEncoding=[" + ($o.settings.vnext[0].users[0].packetEncoding | non_empty("none")) + "] " else "" end)
 				  + (if ($ou.tag // "") == "agentout-udp" then "udp_flow=[" + ($ou.settings.vnext[0].users[0].flow | non_empty("none")) + "] " else "" end)
 				  + "mux=[" + (if $o.mux.enabled == true then "on" else "off" end) + "] "
 				  + "sniffing=[" + (if $in.sniffing.enabled == true then "on" else "off" end) + "] "
