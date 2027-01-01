@@ -43,7 +43,16 @@
 
 当前包内主要组件：Xray **26.6.1**、Hysteria2 **2.14.1**、shadowsocks-libev **3.3.6**、Trojan-Go **0.10.10**、AnyTLS **0.0.13-merlin.1**、ss-curl **8.10.1**。完整 **26 个二进制**的来源、版本和 SHA-256 见清单；这里列的是包内版本。
 
-本项目基于 [cary-sas/v2ray_bin](https://github.com/cary-sas/v2ray_bin)，其上游衍生自 [fancyss_arm380](https://github.com/hq450/fancyss_history_package/tree/master/legacy/fancyss_arm380)。R7000 是主要验证设备；同为 380 平台不代表其他机型、固件版本都已实测。
+本项目基于 [cary-sas/v2ray_bin](https://github.com/cary-sas/v2ray_bin)，其上游衍生自 [fancyss_arm380](https://github.com/hq450/fancyss_history_package/tree/master/legacy/fancyss_arm380)。离线包仅适用于 koolshare 梅林 380 改版固件（上游标注最新 X7.9.1）、Linux 内核 2.6.36.4、ARMv7 的机型。参考上游支持机型如下：
+
+| 系列 | 机型 |
+|---|---|
+| 华硕 | RT-AC56U、RT-AC68U、RT-AC66U-B1、RT-AC1900P、RT-AC87U、RT-AC88U、RT-AC3100、RT-AC3200、RT-AC5300 |
+| 网件 | R6300V2、R6400、R6900、R7000、R8000、R8500 |
+| Linksys EA | EA6200、EA6400、EA6500v2、EA6700、EA6900 |
+| 华为 | WS880 |
+
+其中 **R7000 是本项目的主要验证设备**，其余机型为上游平台支持范围，未逐台实测；同为 380 平台不代表其他机型、固件版本都已验证，安装前请先备份并保留可回退的安装包。
 
 ## 2. 安装与升级
 
