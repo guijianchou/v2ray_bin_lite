@@ -71,9 +71,9 @@ UDP/53 留给 DNS 链路。“游戏模式”是另一个仅面向 SS-libev 的�
 
 ## 4. DNS、SSH 与状态解读
 
-![服务状态：代理开关、国内外出口、UDP 与 DNS 状态](docs/images/ui-status.jpg)
+![服务状态：代理开关、代理核心与累计流量、分流与 DNS、国内外出口](docs/images/ui-status.jpg)
 
-> 图中出口 IP 为示例地址。服务状态与运行状态区集中显示当前版本、国内外出口与连接耗时、UDP 代理与 DNS 劫持状态，下表说明各项的解读方式。
+> 图中出口 IP、流量与内存数据均为示例值。顶栏集成代理开关、版本与路由器端检查更新反馈；下方三段总览分别展示代理核心（运行时间、本次节点累计上传/下载流量、内存与空闲内存）、当前节点/分流模式与 DNS 启用模式，以及国内外出口 IPv4、连通性延迟与 TCP/UDP 转发计数，下表说明各项的解读方式。
 
 **DNS 劫持**只改道 LAN 的 UDP/53 到本机 dnsmasq，不专门拦截 DoH/DoT；TCP/53 不被劫持到本机 dnsmasq，但仍可能按普通 TCP 代理规则被代理。dnsmasq-fastlookup 必须通过配置检查并成功挂载才算生效，详细状态会展示实际结果；已挂载状态下重新应用不会重复预检。全局设定中另有中国 DNS 选择、节点域名解析方式（dns2socks / ss-tunnel / cdns / chinadns1 / chinadns2 / https_dns_proxy / v2ray_dns / 直连 / SmartDNS / ChinaDNS-NG）与自定义 dnsmasq 配置。
 
