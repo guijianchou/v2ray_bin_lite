@@ -802,41 +802,90 @@ test('Rule updates cannot advance the node baseline or erase an unsaved main dra
   assert.equal(E('ss_basic_server').value,'unsaved-main.example.com');
 });
 
-test('Version checks are explicit, compare numeric components, and offer an actual published package for offline installation', () => {
+test('Version checks run router-side via ss_update_check.sh with Update Style 1 feedback and API vs network error distinction', () => {
   const {context:c,E}=fixture('Trojan');c.db_ss.ss_basic_version_local='5.3.9';c.version_show();
-  assert.equal(c.requests.length,0);assert.equal(E('ss_local_version_label').textContent,'当前版本：5.3.9');
-  const check=()=>{c.checkSsPackageUpdate();const req=c.requests.pop();assert.equal(req.url,'https://raw.githubusercontent.com/guijianchou/v2ray_bin_lite/main/shadowsocks/ss/version');return req;};
-  const text=()=>E('ss_update_feedback').textContent;
-  check().success('5.3.9\n');assert(text().includes('已是最新'));
-  check().success('5.3.8');assert(text().includes('本机版本高于'));
-  check().success('5.3.X');assert(text().includes('格式无效'));
-  check().error({status:0});
-  let rawFallback=c.requests.pop();assert.equal(rawFallback.url,'https://api.github.com/repos/guijianchou/v2ray_bin_lite/releases/latest');
-  rawFallback.error({status:0});assert(text().includes('重试'));assert(!E('ss_check_update').disabled);
-  check().error({status:503});
-  c.requests.pop().success({tag_name:'v5.3.10',draft:false,prerelease:false,assets:[{name:'shadowsocks-5.3.10.tar.gz',size:20,state:'uploaded'}]});
+  assert.equal(c.requests.length,0);assert.equal(E('ss_local_version_label').textContent,'v5.3.9');
+  assert(c.ssComparePackageVersion('5.3.10','5.3.9') > 0);
+  assert.equal(c.ssPackageVersion('v5.5.1\n'), '5.5.1');
+  const html=()=>E('ss_update_feedback').innerHTML;
+  const startCheck=()=>{
+    c.requests.length=0;c.timers.length=0;
+    c.checkSsPackageUpdate();
+    const post=c.requests.shift();
+    assert.equal(post.url,'/applydb.cgi?p=ss');
+    const p=Object.fromEntries(new URLSearchParams(post.data));
+    assert.equal(p.SystemCmd,'ss_update_check.sh');
+    assert(p.ss_update_check_req);
+    assert(E('ss_check_update').disabled);
+    assert(html().includes('st-info') && html().includes('st-pulse') && html().includes('正在检查更新'));
+    post.success('ok');
+    return p.ss_update_check_req;
+  };
+  const deliver=(reqId, kv)=>{
+    const poll=c.requests.shift();
+    assert.equal(poll.url,'/dbconf?p=ss_runtime');
+    c.db_ss_runtime={ss_runtime_update_check:`v=1 req=${reqId} ${kv} time=12:00:00`};
+    poll.success();
+  };
+  // Live retry -> fallback -> latest
+  let rid=startCheck();
+  deliver(rid,'state=checking_proxy try=2 max=3');
+  assert(E('ss_check_update').disabled && html().includes('代理重试 2/3'));
+  c.timers.shift()();
+  deliver(rid,'state=fallback_direct try=3 max=3');
+  assert(E('ss_check_update').disabled && html().includes('改直连检查'));
+  c.timers.shift()();
+  deliver(rid,'state=latest local=5.3.9 remote=5.3.9 via=fallback_direct');
+  assert(!E('ss_check_update').disabled && html().includes('st-ok') && html().includes('已是最新版本'));
+  assert(E('ss_update_feedback').title.includes('回退直连'));
+
+  // Ahead of repo
+  rid=startCheck();
+  deliver(rid,'state=ahead local=5.3.9 remote=5.3.8 via=proxy');
+  assert(html().includes('st-ok') && html().includes('高于仓库 v5.3.8'));
+
+  // Update available with package & .sha256
+  rid=startCheck();
+  c.checkSsPackageUpdate(); // duplicate click while disabled is ignored
+  assert.equal(c.requests.length,1);
+  deliver(rid,'state=update_available local=5.3.9 remote=5.3.10 release=5.3.10 tag=v5.3.10 asset=shadowsocks-5.3.10.tar.gz sha=1 via=proxy');
+  assert(html().includes('st-warn') && html().includes('发现新版本 v5.3.10'));
   assert.equal(E('ss_update_download').href,'https://github.com/guijianchou/v2ray_bin_lite/releases/download/v5.3.10/shadowsocks-5.3.10.tar.gz');
-  assert(text().includes('Release 版本'));
-  check().success('v5.3.10\n');c.checkSsPackageUpdate();assert.equal(c.requests.length,1);
-  let release=c.requests.pop();assert.equal(release.url,'https://api.github.com/repos/guijianchou/v2ray_bin_lite/releases/latest');
-  release.error({status:404});assert(text().includes('暂无已发布'));assert.equal(E('ss_update_download').style.display,'none');
-  check().success('5.3.10');c.requests.pop().success({tag_name:'v5.3.10',assets:[{name:'source.tar.gz',size:20,state:'uploaded'}]});assert(text().includes('暂无可升级'));
-  check().success('5.3.10');c.requests.pop().success({tag_name:'v5.3.10',assets:[{name:'shadowsocks-5.3.10.tar.gz',size:20,state:'uploaded'}]});
-  assert.equal(E('ss_update_download').href,'https://github.com/guijianchou/v2ray_bin_lite/releases/download/v5.3.10/shadowsocks-5.3.10.tar.gz');
-  assert.equal(E('ss_update_download').style.display,'');assert.equal(E('ss_apply_plugin_update').style.display,'');
-  assert(text().includes('离线安装'));assert(text().includes('在线更新'));
+  assert.equal(E('ss_update_download').textContent,'离线包 ↗');
+  assert.equal(E('ss_update_download').style.display,'');
+  assert.equal(E('ss_apply_plugin_update').style.display,'');
+
+  // No published package yet
+  rid=startCheck();
+  deliver(rid,'state=no_release local=5.3.9 remote=5.3.10 release=- via=proxy');
+  assert(html().includes('st-idle') && html().includes('暂无发布包'));
+  assert.equal(E('ss_update_download').style.display,'none');
+  assert.equal(E('ss_apply_plugin_update').style.display,'none');
+
+  // GitHub API error (no direct fallback) vs network error (exhausted proxy 3x + direct)
+  rid=startCheck();
+  deliver(rid,'state=err_api local=5.3.9 remote=5.3.10 code=403 via=proxy');
+  assert(html().includes('st-warn') && html().includes('GitHub API 限流 (403)'));
+  assert(E('ss_update_feedback').title.includes('未回退直连'));
+  assert.equal(E('ss_apply_plugin_update').style.display,'none');
+
+  rid=startCheck();
+  deliver(rid,'state=err_github local=5.3.9 code=503 via=proxy');
+  assert(html().includes('st-warn') && html().includes('GitHub 返回错误 (503)'));
+  assert(E('ss_update_feedback').title.includes('未回退直连'));
+
+  rid=startCheck();
+  deliver(rid,'state=err_network local=5.3.9 remote=- code=7 fallback=1 via=fallback_direct');
+  assert(html().includes('st-crit') && html().includes('代理3次及直连均失败'));
 });
 
-test('Update proxy checkbox defaults on unless the saved value is explicitly 0', () => {
-  const {context:c,E}=fixture('Trojan');
-  c.update_ss_ui({});
-  assert.equal(E('ss_basic_update_proxy').checked, true);
-  c.update_ss_ui({ss_basic_update_proxy: ''});
-  assert.equal(E('ss_basic_update_proxy').checked, true);
-  c.update_ss_ui({ss_basic_update_proxy: '0'});
-  assert.equal(E('ss_basic_update_proxy').checked, false);
-  c.update_ss_ui({ss_basic_update_proxy: '1'});
-  assert.equal(E('ss_basic_update_proxy').checked, true);
+test('Update proxy checkbox is removed from main form and ss_update_check_req is ephemeral', () => {
+  const {context:c}=fixture('Trojan');
+  c.posts.length=0;
+  c.save();
+  assert.equal(c.posts.pop().ss_basic_update_proxy, undefined);
+  assert(!fs.readFileSync('shadowsocks/webs/Main_Ss_Content.asp','utf8').includes('ss_basic_update_proxy'));
+  assert.equal(c.isEphemeralActionKey('ss_update_check_req'), true);
 });
 
 test('Online plugin update posts ss_update.sh and keeps the offline download link available', () => {
@@ -1118,14 +1167,14 @@ test('Closing diagnostics ignores late responses and returns focus to the launch
 test('Connection status preserves Merlin latency and timestamp and accepts legacy probe markup', () => {
   const {context:c, E} = fixture();
   const old = c.connectionReading("国外链接 【2026-12-01 12:31:08】 <font color='#FF0000'> X</font>");
-  assert(old.includes('检测失败') && old.includes('12:31:08') && old.includes('2026-12-01'));
+  assert(old.includes('连接失败') && old.includes('12:31:08') && old.includes('2026-12-01'));
   const current = c.connectionReading("国内链接 【2026-12-01 12:31:09】 <span class='ss-chip ss-chip-ok'>✓&nbsp;&nbsp;23 ms</span>");
   assert(current.includes('23 ms') && current.includes('12:31:09'));
   assert(c.connectionReading('国外链接 ✓&nbsp;&nbsp;0 ms').includes('0 ms'));
   assert(!c.connectionReading('国外连接 <img src=x>未知').includes('<img'));
   c.get_ss_status_data(); c.db_ss_basic_enable = {ss_basic_enable: '1'};
   c.requests[0].success(); c.requests[1].success(['', '国内链接 ✓ 20 ms']);
-  assert(E('ss_state2').innerHTML.includes('等待首次检测') && E('ss_state3').innerHTML.includes('20 ms'));
+  assert(E('ss_state2').innerHTML.includes('等待检测') && E('ss_state3').innerHTML.includes('20 ms'));
 });
 
 test('Exit IPv4 values attach to the correct path and reject stale and malformed results', () => {
@@ -1135,8 +1184,8 @@ test('Exit IPv4 values attach to the correct path and reject stale and malformed
     c.showExitAddresses({ss_runtime_exit_generation:generation, ss_runtime_exit_report:ips});
   }
   report('21-1','21-1 1.2.3.4 5.6.7.8');
-  assert(dom.innerHTML.includes('IPv4') && dom.innerHTML.includes('1.2.3.4') && dom.getAttribute('data-state')==='ready');
-  assert(foreign.innerHTML.includes('IPv4') && foreign.innerHTML.includes('5.6.7.8') && foreign.getAttribute('data-state')==='ready');
+  assert(dom.innerHTML.includes('1.2.3.4') && dom.getAttribute('data-copy')==='1.2.3.4' && dom.getAttribute('data-state')==='ready');
+  assert(foreign.innerHTML.includes('5.6.7.8') && foreign.getAttribute('data-copy')==='5.6.7.8' && foreign.getAttribute('data-state')==='ready');
   c.refresh_udp_runtime();c.refresh_udp_runtime();assert.equal(c.requests.length,1);
   c.resetExitAddresses();assert(dom.innerHTML.includes('检测中') && dom.getAttribute('data-state')==='pending');
   c.db_ss_runtime={ss_runtime_exit_generation:'21-1',ss_runtime_exit_report:'21-1 1.2.3.4 5.6.7.8'};
@@ -1168,37 +1217,39 @@ test('Exit IPv4 values attach to the correct path and reject stale and malformed
   report('21-3','21-3 8.8.4.4 -');assert(dom.innerHTML.includes('8.8.4.4'));assert(foreign.innerHTML.includes('未确认'));
 });
 
-test('Runtime summary displays mode-aligned UDP/Game packet chips and keeps DNS warnings without detail toggles', () => {
+test('Runtime summary displays mode-aligned TCP/UDP/Game pills and vertical dotted DNS tags with mode', () => {
   const {context:c, E} = fixture();
-  // QUIC + Game shows both UDP包 and Game包 chips.
+  // QUIC + Game shows TCP, UDP and Game pills.
   c.udp_runtime = {ss_runtime_udp_state: 'quic_game', ss_runtime_udp_probe: 'warn',
     ss_runtime_udp_pkts: '128', ss_runtime_udp_game_pkts: '0',
     ss_runtime_udp_probe_text: 'Game端口没有命中', ss_runtime_dns_state: 'default',
-    ss_runtime_dns_fastlookup: 'want_but_off', ss_runtime_dns_query_state: 'degraded'};
+    ss_runtime_dns_fastlookup: 'want_but_off', ss_runtime_dns_query_state: 'degraded',
+    ss_runtime_dns_mode: 'ChinaDNS-NG'};
   c.update_udp_indicator(); c.update_dns_indicator();
   assert(E('ss_state4').innerHTML.includes('核对游戏端口'));
-  assert(E('ss_state4').innerHTML.includes('UDP包') && E('ss_state4').innerHTML.includes('128'));
-  assert(E('ss_state4').innerHTML.includes('Game包') && E('ss_state4').innerHTML.includes('ss-metric-warn'));
+  assert(E('ss_state4').innerHTML.includes('UDP') && E('ss_state4').innerHTML.includes('128'));
+  assert(E('ss_state4').innerHTML.includes('Game') && E('ss_state4').innerHTML.includes('is-warn'));
   assert(E('ss_state4').title.includes('没有命中'));
-  assert(E('ss_state5').innerHTML.includes('fastlookup 未生效') && E('ss_state5').innerHTML.includes('查询超时'));
-  // QUIC-only or full UDP shows UDP包 only (no Game包).
+  assert(E('ss_state5').innerHTML.includes('fastlookup 未生效') && E('ss_state5').innerHTML.includes('ChinaDNS-NG'));
+  assert(E('ss_dns_status').innerHTML.includes('解析超时'));
+  // QUIC-only or full UDP shows UDP pill without Game pill.
   c.udp_runtime = {ss_runtime_udp_state: 'quic', ss_runtime_udp_probe: 'flow',
     ss_runtime_udp_pkts: '55', ss_runtime_udp_game_pkts: '99'};
   c.update_udp_indicator();
-  assert(E('ss_state4').innerHTML.includes('UDP包') && E('ss_state4').innerHTML.includes('55'));
-  assert(!E('ss_state4').innerHTML.includes('Game包'));
+  assert(E('ss_state4').innerHTML.includes('UDP') && E('ss_state4').innerHTML.includes('55'));
+  assert(!E('ss_state4').innerHTML.includes('>Game<'));
   // Fallback parsing from probe text works when structured keys are absent.
   c.udp_runtime = {ss_runtime_udp_state: 'quic_game', ss_runtime_udp_probe: 'ok',
     ss_runtime_udp_probe_text: 'UDP链路就绪；插件TPROXY累计命中77包；Game端口入口累计19包'};
   c.update_udp_indicator();
   assert(E('ss_state4').innerHTML.includes('77') && E('ss_state4').innerHTML.includes('19'));
-  // Off / disabled hides both UDP包 and Game包 and marks rows quiet.
+  // Off / disabled shows UDP 关闭, hides Game pill, and marks rows quiet.
   c.udp_runtime = {ss_runtime_udp_state: 'disabled', ss_runtime_dns_state: 'off', ss_runtime_dns_text:'插件未启用'};
   c.update_udp_indicator(); c.update_dns_indicator(); c.setStatusPower(true);
   assert.equal(E('ss_status1').getAttribute('data-off'), 'true');
   assert.equal(E('ss_state4_row').getAttribute('data-quiet'), 'true');
   assert.equal(E('ss_state5_row').getAttribute('data-quiet'), 'true');
-  assert(!E('ss_state4').innerHTML.includes('UDP包') && !E('ss_state4').innerHTML.includes('Game包'));
+  assert(E('ss_state4').innerHTML.includes('关闭') && !E('ss_state4').innerHTML.includes('>Game<'));
 });
 
 test('Apply POST sends apply_id/len, sets action-specific titles, falls back cleanly, and strips repeated XU6J03M6', () => {
@@ -1324,8 +1375,8 @@ test('5.4.2 UI hardening: F04 unknown counts, DNS query meta, F02 REALITY/Vision
     ss_runtime_dns_state: 'default', ss_runtime_dns_query_state: 'ready',
     ss_runtime_dns_query_source: 'recheck', ss_runtime_dns_query_time: '12:34:56'};
   c.update_udp_indicator(); c.update_dns_indicator();
-  assert(E('ss_state4').innerHTML.includes('UDP包') && !E('ss_state4').innerHTML.includes('>0<'));
-  assert(E('ss_state4').innerHTML.includes('—') && !E('ss_state4').innerHTML.includes('ss-metric-warn'));
+  assert(E('ss_state4').innerHTML.includes('UDP') && !E('ss_state4').innerHTML.includes('>0<'));
+  assert(E('ss_state4').innerHTML.includes('—') && !E('ss_state4').innerHTML.includes('is-warn'));
   assert(E('ss_state5').title.includes('复测 12:34:56'));
   // F02: ws + reality, tcp(http) + reality, bad REALITY publicKey/shortId, and non-numeric port/active-Mux concurrency are rejected.
   for (const bad of [
@@ -1584,53 +1635,37 @@ test('5.4.4 UI: QUIC auto-probe toggle, client-only Vision note, and runtime pol
   assert(asp.includes('ss-hint-tag') && asp.includes('ss-field-notice'));
 });
 
-test('5.4.9 UI: update proxy preserves explicit 0 across node selection and propagates to plugin, rule, and core updates', () => {
+test('5.5.1 UI: plugin, rule, and core updates never submit removed ss_basic_update_proxy and pause polling while running', () => {
   const {context:c, E} = fixture('VLESS');
   installVlessPair(c);
   c.push_data = c.actualPushData;
   c.showSSLoadingBar = () => {};
-  c.db_ss.ss_basic_update_proxy = '0';
-  c.update_ss_ui(c.db_ss);
-  assert.equal(E('ss_basic_update_proxy').checked, false);
-  // Node selection and saved-node merges must not overwrite the global update-proxy toggle.
-  c.ss_node_sel();
-  assert.equal(E('ss_basic_update_proxy').checked, false);
-  c.mergeSavedMainNode(1);
-  assert.equal(E('ss_basic_update_proxy').checked, false);
-
-  // Unchecking the checkbox without hitting main save() must immediately apply to plugin, rule, and core updates.
-  c.db_ss.ss_basic_update_proxy = '1';
-  E('ss_basic_update_proxy').checked = false;
   c.confirm = () => true;
   c.requests.length = 0;
   c.applySsPackageUpdate();
   assert.equal(E('ss_apply_plugin_update').disabled, true);
   assert(c.checkss >= 10000);
   const pkgReq = c.requests.filter(r => r.url === '/applydb.cgi?p=ss').pop();
-  assert.equal(new URLSearchParams(pkgReq.data).get('ss_basic_update_proxy'), '0');
+  assert.equal(new URLSearchParams(pkgReq.data).get('ss_basic_update_proxy'), null);
   pkgReq.success('ok');
   assert.equal(E('ss_apply_plugin_update').disabled, false);
 
-  c.db_ss.ss_basic_update_proxy = '1';
-  E('ss_basic_update_proxy').checked = false;
   c.requests.length = 0;
   c.updatelist(2);
   const ruleReq = c.requests.filter(r => r.url === '/applydb.cgi?p=ss').pop();
-  assert.equal(new URLSearchParams(ruleReq.data).get('ss_basic_update_proxy'), '0');
+  assert.equal(new URLSearchParams(ruleReq.data).get('ss_basic_update_proxy'), null);
   ruleReq.success('ok');
 
-  c.db_ss.ss_basic_update_proxy = '1';
-  E('ss_basic_update_proxy').checked = false;
   c.checkss = 0;
   c.requests.length = 0;
   c.require = (deps, cb) => cb({ confirm: (msg, opts, yes) => yes(1), close: () => {} });
   c.ss_binary_update(2);
   assert(c.checkss >= 10000);
   const coreReq = c.requests.filter(r => r.url === '/applydb.cgi?p=ss').pop();
-  assert.equal(new URLSearchParams(coreReq.data).get('ss_basic_update_proxy'), '0');
+  assert.equal(new URLSearchParams(coreReq.data).get('ss_basic_update_proxy'), null);
 });
 
-test('5.4.9 UI: tool log SS_TOOL_END failure halts countdown refresh and version check handles mismatch/fallback', () => {
+test('5.4.9 UI: tool log SS_TOOL_END failure halts countdown refresh and router version check clarifies release mismatch/sha', () => {
   const {context:c, E} = fixture('Trojan');
   c.refresh_udp_runtime = () => {};
   c.count_down_close = () => { c.countdownStarted = (c.countdownStarted || 0) + 1; };
@@ -1648,25 +1683,35 @@ test('5.4.9 UI: tool log SS_TOOL_END failure halts countdown refresh and version
   assert(E('ss_command_log_info').textContent.includes('已完成'));
   assert.equal(c.countdownStarted, 1);
 
-  // Version mismatch clarifies actual Release version and missing .sha256 notice; API error keeps online button available.
+  // Router-side version check clarifies actual Release version vs repo version and .sha256 presence.
   c.db_ss.ss_basic_version_local = '5.4.8';
+  c.requests.length = 0;
   c.checkSsPackageUpdate();
-  c.requests.pop().success('5.4.10\n');
-  c.requests.pop().success({
-    tag_name: 'v5.4.9', draft: false, prerelease: false,
-    assets: [
-      {name: 'shadowsocks-5.4.9.tar.gz', size: 100, state: 'uploaded'},
-      {name: 'shadowsocks-5.4.9.tar.gz.sha256', size: 90, state: 'uploaded'},
-    ]
-  });
-  assert(E('ss_update_feedback').textContent.includes('仓库版本 5.4.10'));
-  assert(E('ss_update_feedback').textContent.includes('Release 5.4.9'));
-  assert(!E('ss_update_feedback').textContent.includes('未检测到 .sha256'));
-
-  c.checkSsPackageUpdate();
-  c.requests.pop().error({status: 0});
-  c.requests.pop().error({status: 403});
+  const post = c.requests.shift();
+  const reqId = new URLSearchParams(post.data).get('ss_update_check_req');
+  post.success('ok');
+  c.db_ss_runtime = {
+    ss_runtime_update_check: `v=1 req=${reqId} state=update_available local=5.4.8 remote=5.5.2 release=5.5.1 tag=v5.5.1 asset=shadowsocks-5.5.1.tar.gz sha=1 via=proxy time=12:00:00`
+  };
+  c.requests.shift().success();
+  assert(E('ss_update_feedback').innerHTML.includes('发现新版本 v5.5.1'));
+  assert(E('ss_update_feedback').title.includes('仓库版本 v5.5.2'));
+  assert(!E('ss_update_feedback').title.includes('未检测到 .sha256'));
   assert.equal(E('ss_apply_plugin_update').style.display, '');
+
+  // Missing .sha256 is noted in tooltip and API error distinguishes rate limit without fallback.
+  c.requests.length = 0;
+  c.checkSsPackageUpdate();
+  const post2 = c.requests.shift();
+  const reqId2 = new URLSearchParams(post2.data).get('ss_update_check_req');
+  post2.success('ok');
+  c.db_ss_runtime = {
+    ss_runtime_update_check: `v=1 req=${reqId2} state=err_api local=5.4.8 remote=- code=429 via=proxy time=12:00:01`
+  };
+  c.requests.shift().success();
+  assert(E('ss_update_feedback').innerHTML.includes('GitHub API 限流 (429)'));
+  assert(E('ss_update_feedback').title.includes('未回退直连'));
+  assert.equal(E('ss_apply_plugin_update').style.display, 'none');
 });
 
 test('5.4.9 UI: Reality defaults fingerprint to chrome, dialog enforces SNI, custom/vmess reject IPv6/empty SNI, dead core hides green QUIC badge', () => {
@@ -1736,6 +1781,86 @@ test('5.4.9 UI: Reality defaults fingerprint to chrome, dialog enforces SNI, cus
   c.udp_runtime.ss_runtime_quic_state = 'core_down';
   c.update_udp_indicator();
   assert(E('ss_state4').innerHTML.includes('核心异常 · QUIC 已回退 TCP'));
+});
+
+test('5.5.1 UI: P2-A status renders kernel-only core, session traffic, free memory readout, vertical DNS mode, exception banners, and off bar', () => {
+  const {context:c, E} = fixture('VLESS');
+  installVlessPair(c);
+  c.db_ss.ss_basic_enable = '1';
+  c.db_ss.ss_basic_mode = '2';
+  c.db_ss.ssconf_basic_name_1 = 'Tokyo-Reality';
+  c.setStatusPower(false);
+
+  // Healthy Xray snapshot with session traffic (100M / 2.2G), memory (27.1M / 86M 空闲), TCP 1428, and DNS mode.
+  c.udp_runtime = {
+    ss_runtime_active_node: '1',
+    ss_runtime_exit_generation: '900-1',
+    ss_runtime_exit_snapshot: 'v=1 gen=900-1 cn_ip=114.242.19.82 fg_ip=104.28.210.14 time=19:42:08 tool=ss-curl cn=bili:ok fg=dual:ok fg_fail=0',
+    ss_runtime_core_snapshot: 'v=1 gen=900-1 core=Xray ver=26.6.1 state=ok alive=1 tcp3333=1 socks23456=1 rss_kb=27750 free_kb=88064 limit_mb=60 up_s=223200 log_err=0 tcp_pkts=1428 tx_b=104857600 rx_b=2362232012 time=19:42:08',
+    ss_runtime_udp_state: 'quic', ss_runtime_udp_probe: 'ok', ss_runtime_udp_pkts: '83',
+    ss_runtime_dns_state: 'default', ss_runtime_dns_fastlookup: 'on',
+    ss_runtime_dns_mode: 'ChinaDNS-NG', ss_runtime_dns_query_state: 'ready'
+  };
+  c.showExitAddresses(c.udp_runtime);
+  c.update_core_indicator();
+  c.update_udp_indicator();
+  c.update_dns_indicator();
+  c.update_p2a_connectors();
+  c.update_status_banner();
+
+  assert.equal(E('ss_core_name').innerHTML, 'Xray');
+  assert(!E('ss_core_name').innerHTML.includes('VLESS'));
+  assert.equal(E('ss_core_ver').innerHTML, 'v26.6.1');
+  assert.equal(E('ss_core_uptime').innerHTML, '2d 14h');
+  assert.equal(E('ss_core_tx').innerHTML, '100M');
+  assert.equal(E('ss_core_rx').innerHTML, '2.2G');
+  assert(E('ss_core_mem').innerHTML.includes('27.1M / 86M 空闲') && !E('ss_core_mem').innerHTML.includes('剩'));
+  assert.equal(E('ss_core_status').innerHTML, '运行中');
+  assert.equal(E('ss_core_alerts').style.display, 'none');
+  assert.equal(E('ss_active_node_name').innerHTML, 'Tokyo-Reality');
+  assert(E('ss_state5').innerHTML.includes('UDP/53') && E('ss_state5').innerHTML.includes('fastlookup') && E('ss_state5').innerHTML.includes('ChinaDNS-NG'));
+  assert(E('ss_state4').innerHTML.includes('1428') && E('ss_state4').innerHTML.includes('83'));
+  assert.equal(E('ss_status_banner').style.display, 'none');
+
+  // Switching dropdown without applying must NOT trigger any unapplied-switch banner (user explicitly passed on it).
+  E('ssconf_basic_node').value = '2';
+  c.update_status_banner();
+  assert.equal(E('ss_status_banner').style.display, 'none');
+
+  // Core warning (memory >= 80% of 60MiB + log error) shows warn banner and 日志报错 pill.
+  c.udp_runtime.ss_runtime_core_snapshot = 'v=1 gen=900-1 core=Xray ver=26.6.1 state=warn alive=1 tcp3333=1 socks23456=1 rss_kb=53452 free_kb=25600 limit_mb=60 up_s=3600 log_err=1 tcp_pkts=100 tx_b=1048576 rx_b=2097152 time=19:43:00';
+  c.update_core_indicator(); c.update_status_banner();
+  assert.equal(E('ss_core_status').innerHTML, '运行告警');
+  assert(E('ss_core_alerts').innerHTML.includes('日志报错'));
+  assert.equal(E('ss_status_banner').style.display, '');
+  assert(E('ss_status_banner').className.includes('ss-banner-warn') && E('ss_status_banner').innerHTML.includes('错误日志非空'));
+
+  // Dead core (alive=0, tcp3333=0) shows critical banner, :3333 丢失 pill, and dashed red connector.
+  c.udp_runtime.ss_runtime_core_snapshot = 'v=1 gen=900-1 core=HY2 ver=2.14.1 state=crit alive=0 tcp3333=0 socks23456=0 rss_kb=0 free_kb=90112 limit_mb=0 up_s=0 log_err=1 tcp_pkts=0 tx_b=0 rx_b=0 time=19:44:00';
+  c.update_core_indicator(); c.update_p2a_connectors(); c.update_status_banner();
+  assert.equal(E('ss_core_name').innerHTML, 'HY2');
+  assert.equal(E('ss_core_status').innerHTML, '进程异常');
+  assert(E('ss_core_alerts').innerHTML.includes(':3333 丢失'));
+  assert(E('ss_status_banner').className.includes('ss-banner-crit') && E('ss_status_banner').innerHTML.includes('TCP/3333 监听丢失'));
+  assert.equal(E('ss_conn_1_line').getAttribute('stroke-dasharray'), '4 3');
+
+  // Foreign probe failure shows critical foreign unreachable banner when core is healthy.
+  c.udp_runtime.ss_runtime_core_snapshot = 'v=1 gen=900-1 core=HY2 ver=2.14.1 state=ok alive=1 tcp3333=1 socks23456=1 rss_kb=22528 free_kb=92160 limit_mb=0 up_s=900 log_err=0 tcp_pkts=50 tx_b=5242880 rx_b=15728640 time=19:45:00';
+  c.update_core_indicator();
+  c.checkss = 0; c.requests.length = 0;
+  c.get_ss_status_data();
+  c.db_ss_basic_enable = {ss_basic_enable: '1'};
+  c.requests[0].success();
+  c.requests[1].success(['国外链接 【2026-12-31 19:45:01】 X', '国内链接 【2026-12-31 19:45:01】 ✓ 14 ms']);
+  assert(E('ss_status_banner').className.includes('ss-banner-crit') && E('ss_status_banner').innerHTML.includes('国外代理不可达'));
+  assert.equal(E('ss_conn_fg_path').getAttribute('stroke-dasharray'), '4 3');
+  assert(E('ss_fg_pip').className.includes('pip-crit'));
+
+  // Off state collapses topology body and hides banner cleanly.
+  c.setStatusPower(true);
+  assert.equal(E('ss_status_off').style.display, 'flex');
+  assert.equal(E('ss_p2a_body').style.display, 'none');
+  assert.equal(E('ss_status_banner').style.display, 'none');
 });
 
 console.log(JSON.stringify({ completeSaveRegressions: passed }));

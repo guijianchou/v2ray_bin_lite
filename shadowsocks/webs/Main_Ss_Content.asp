@@ -53,34 +53,67 @@
 		max-width: calc(100% - 4px);
 		box-sizing: border-box;
 	}
-	/* 同步保证浏览器缓存旧 shadowsocks.css 时，新版 IP、关闭态与 UDP/Game 计数徽章仍统一对齐 */
-	#ss_status1 .ss-status-cell.ss-runtime-row { grid-template-columns: 60px minmax(0, 1fr); }
-	#ss_status1 .ss-probe-reading { grid-template-columns: minmax(76px, auto) minmax(0, 1fr); }
-	#ss_status1 .ss-probe-reading .ss-chip { white-space: nowrap; }
-	#ss_status1[data-off="true"] .ss-connection-values .ss-probe-reading { display: flex; align-items: center; }
-	#ss_status1 .ss-exit-ip, #ss_status1 .ss-metric-tag {
-		display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px;
-		box-sizing: border-box; border-radius: 5px; background: rgba(0, 0, 0, .18);
-		border: 1px solid rgba(255, 255, 255, .06); white-space: nowrap; line-height: 1; justify-self: start;
-	}
-	#ss_status1 .ss-ip-tag, #ss_status1 .ss-metric-label { font-size: 10.5px; font-weight: 600; color: #c1cfd5; padding-right: 6px; border-right: 1px solid rgba(255, 255, 255, .06); }
-	#ss_status1 .ss-ip-val, #ss_status1 .ss-metric-val { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; font-variant-numeric: tabular-nums; color: #fff; }
-	#ss_status1 #ss_exit_foreign[data-state="ready"] { background: rgba(39, 159, 217, .14); border-color: rgba(97, 181, 222, .36); }
-	#ss_status1 #ss_exit_foreign[data-state="ready"] .ss-ip-tag { color: #61b5de; border-right-color: rgba(97, 181, 222, .26); }
-	#ss_status1 #ss_exit_foreign[data-state="ready"] .ss-ip-val { color: #eef9ff; }
-	#ss_status1 #ss_exit_domestic[data-state="ready"] { background: rgba(110, 207, 214, .12); border-color: rgba(110, 207, 214, .32); }
-	#ss_status1 #ss_exit_domestic[data-state="ready"] .ss-ip-tag { color: #6ecfd6; border-right-color: rgba(110, 207, 214, .24); }
-	#ss_status1 #ss_exit_domestic[data-state="ready"] .ss-ip-val { color: #ebfbfc; }
-	#ss_status1 .ss-exit-ip[data-state="pending"] .ss-ip-val,
-	#ss_status1 .ss-exit-ip[data-state="error"] .ss-ip-val,
-	#ss_status1 .ss-metric-idle .ss-metric-val { color: #c1cfd5; }
-	#ss_status1 .ss-metric-zero .ss-metric-val { color: #dbe3e6; }
-	#ss_status1 .ss-metric-active { border-color: rgba(111, 196, 143, .32); background: rgba(111, 196, 143, .13); }
-	#ss_status1 .ss-metric-active .ss-metric-label { border-right-color: rgba(111, 196, 143, .24); }
-	#ss_status1 .ss-metric-active .ss-metric-val { color: #6fc48f; font-weight: 600; }
-	#ss_status1 .ss-metric-warn { border-color: rgba(232, 184, 73, .36); background: rgba(232, 184, 73, .13); }
-	#ss_status1 .ss-metric-warn .ss-metric-label { border-right-color: rgba(232, 184, 73, .26); }
-	#ss_status1 .ss-metric-warn .ss-metric-val { color: #e8b849; font-weight: 600; }
+	/* 同步保证浏览器缓存旧 shadowsocks.css 时，新版 P2-A 三段拓扑状态栏与检查更新样式仍完整对齐 */
+	#ss_status_shell { background: #37464d; border: 1px solid rgba(255,255,255,.085); border-radius: 10px; box-shadow: inset 0 1px 0 rgba(255,255,255,.045), 0 8px 24px rgba(0,0,0,.20); overflow: hidden; box-sizing: border-box; margin-bottom: 10px; }
+	#ss_switch_show .ss-p2a-head { display: flex; align-items: center; justify-content: space-between; background: #2b3940; padding: 8px 14px; border-bottom: 1px solid rgba(107,143,163,.55); }
+	#ss_switch_show .ss-p2a-title { font-size: 12px; font-weight: 600; letter-spacing: .04em; color: #d2dce0; }
+	#ss_switch_show .ss-p2a-head-actions { display: inline-flex; align-items: center; gap: 6px; }
+	#FormTitle #ss_status_shell .ss-head-btn, #FormTitle #ss_status_shell .ss-ctrl-btn-xs { display: inline-flex; align-items: center; justify-content: center; height: 22px !important; padding: 0 8px !important; font-size: 11px !important; line-height: 1 !important; border-radius: 5px !important; text-decoration: none; white-space: nowrap; }
+	#FormTitle #ss_status_shell .ss-ctrl-btn { display: inline-flex; align-items: center; justify-content: center; height: 25px !important; padding: 0 10px !important; font-size: 11.5px !important; line-height: 1 !important; border-radius: 5px !important; white-space: nowrap; }
+	#ss_switch_show .ss-ctrl-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 11px; padding: 9px 14px; border-bottom: 1px solid rgba(255,255,255,.055); }
+	#ss_switch_show .ss-ctrl-label { font-size: 12.5px; color: #9eb0b8 !important; border-bottom: none; }
+	#ss_switch_show .ss-service-switch { display: inline-flex; align-items: center; gap: 7px; min-height: 22px; font-size: 12.5px; font-weight: 500; color: #f2f6f8; cursor: pointer; }
+	#ss_switch_show .ss-switch-track { display: inline-block; position: relative; width: 32px; height: 17px; box-sizing: border-box; border: 1px solid rgba(158,176,184,.45); border-radius: 17px; background: #2b3940 !important; }
+	#ss_switch_show input:checked + .ss-switch-track { background: #1d7cad !important; border-color: rgba(134,215,255,.65); }
+	#ss_switch_show .ss-vsep { width: 1px; height: 13px; background: rgba(255,255,255,.085); }
+	#ss_switch_show .ss-ver { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: #9eb0b8 !important; }
+	.ss-dot-status { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 500; white-space: nowrap; line-height: 1.3; }
+	.ss-dot-status::before { content: ""; width: 6px; height: 6px; border-radius: 999px; background: currentColor; flex: 0 0 auto; }
+	.ss-dot-status.st-ok { color: #68bf8a; } .ss-dot-status.st-warn { color: #e5b74e; } .ss-dot-status.st-crit { color: #f28b82; } .ss-dot-status.st-info { color: #66b8e0; } .ss-dot-status.st-idle { color: #7b909a; }
+	.ss-dot-status.st-pulse::before { background: transparent; box-shadow: inset 0 0 0 1.5px currentColor; }
+	#ss_status1 { display: block; padding: 0; border-top: none; }
+	#ss_status1 .ss-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 14px; font-size: 12px; line-height: 1.45; border-bottom: 1px solid rgba(255,255,255,.055); }
+	#ss_status1 .ss-banner-crit { background: rgba(242,139,130,.13); border-left: 3px solid #f28b82; color: #ffd9d6; }
+	#ss_status1 .ss-banner-warn { background: rgba(229,183,78,.11); border-left: 3px solid #e5b74e; color: #f6e0a8; }
+	#ss_status1 .ss-banner-info { background: rgba(102,184,224,.11); border-left: 3px solid #66b8e0; color: #d6eef9; }
+	#ss_status1 .ss-off-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px; font-size: 12px; color: #9eb0b8; }
+	#ss_status1[data-off="true"] #ss_p2a_body, #ss_status1[data-off="true"] #ss_status_banner { display: none !important; }
+	#ss_status1[data-off="true"] #ss_status_off { display: flex !important; }
+	#ss_status1 .ss-p2a-body { padding: 10px 14px 11px; }
+	#ss_status1 .ss-p2a-grid { display: grid; grid-template-columns: 176px 20px 176px 22px minmax(0, 1fr); align-items: stretch; }
+	#ss_status1 .ss-p2a-conn { display: flex; align-items: center; justify-content: center; }
+	#ss_status1 .ss-p2a-conn svg { width: 100%; height: 100%; display: block; }
+	#ss_status1 .ss-p2a-exits { display: grid; grid-template-rows: 1fr auto; gap: 7px; min-width: 0; }
+	#ss_status1 .ss-mcard { border-radius: 7px; background: rgba(20,30,36,.34); border: 1px solid rgba(255,255,255,.055); padding: 9px 11px; display: flex; flex-direction: column; gap: 7px; min-width: 0; box-sizing: border-box; }
+	#ss_status1 .ss-mcard.is-warn { border-color: rgba(229,183,78,.42); background: rgba(229,183,78,.06); }
+	#ss_status1 .ss-mcard.is-crit { border-color: rgba(242,139,130,.46); background: rgba(242,139,130,.08); }
+	#ss_status1 .ss-exit-card-fg { padding: 8px 11px; gap: 5px; }
+	#ss_status1 .ss-exit-card-cn { padding: 7px 11px; gap: 4px; }
+	#ss_status1 .ss-mcard-head, #ss_status1 .ss-hero, #ss_status1 .ss-up-line, #ss_status1 .ss-traffic-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+	#ss_status1 .ss-mcard-k { font-size: 11px; font-weight: 600; color: #7b909a !important; border-bottom: none; white-space: nowrap; }
+	#ss_status1 .ss-mid-block { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+	#ss_status1 .ss-hero-val { font-size: 15px; font-weight: 600; color: #f2f6f8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+	#ss_status1 .ss-hero-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums; }
+	#ss_status1 .ss-hero-crit { color: #f28b82; font-size: 13px; font-weight: 500; }
+	#ss_status1 .ss-hero-idle { color: #7b909a; font-size: 13px; font-weight: 400; }
+	#ss_status1 .ss-core-ver, #ss_status1 .ss-check-time { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; color: #7b909a; font-variant-numeric: tabular-nums; white-space: nowrap; }
+	#ss_status1 .ss-up-line, #ss_status1 .ss-traffic-row { font-size: 11.5px; color: #9eb0b8; }
+	#ss_status1 .ss-up-val, #ss_status1 .ss-traffic-v { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #d2dce0; font-variant-numeric: tabular-nums; }
+	#ss_status1 .ss-traffic-band { display: flex; flex-direction: column; gap: 3px; padding-top: 7px; border-top: 1px solid rgba(255,255,255,.055); margin-top: 2px; }
+	#ss_status1 .ss-core-foot { display: flex; flex-direction: column; gap: 5px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,.055); margin-top: auto; }
+	#ss_status1 .ss-node-bold { font-size: 13.5px; font-weight: 700; color: #f2f6f8; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+	#ss_status1 .ss-mode-line { font-size: 11.5px; color: #9eb0b8; line-height: 1.3; }
+	#ss_status1 .ss-dns-stack { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding-top: 7px; border-top: 1px solid rgba(255,255,255,.055); margin-top: 2px; }
+	#ss_status1 .ss-dot-pill, #ss_status1 .ss-mpill { display: inline-flex; align-items: center; gap: 5px; height: 19px; padding: 0 7px; border-radius: 4px; background: rgba(255,255,255,.045); border: 1px solid rgba(255,255,255,.055); font-size: 11px; color: #d2dce0; white-space: nowrap; font-variant-numeric: tabular-nums; line-height: 1; }
+	#ss_status1 .ss-dot-pill::before { content: ""; width: 5px; height: 5px; border-radius: 999px; background: #68bf8a; flex: 0 0 auto; }
+	#ss_status1 .ss-dot-pill.dot-idle::before { background: #7b909a; } #ss_status1 .ss-dot-pill.dot-idle { color: #7b909a; }
+	#ss_status1 .ss-dot-pill.dot-warn, #ss_status1 .ss-mpill.is-warn { background: rgba(229,183,78,.12); border-color: rgba(229,183,78,.32); color: #e5b74e; } #ss_status1 .ss-dot-pill.dot-warn::before { background: #e5b74e; }
+	#ss_status1 .ss-dot-pill.dot-crit, #ss_status1 .ss-mpill.is-crit { background: rgba(242,139,130,.13); border-color: rgba(242,139,130,.34); color: #f28b82; } #ss_status1 .ss-dot-pill.dot-crit::before { background: #f28b82; }
+	#ss_status1 .ss-exit-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; color: #9eb0b8 !important; border-bottom: none; white-space: nowrap; }
+	#ss_status1 .ss-exit-pip { width: 5px; height: 5px; border-radius: 999px; } #ss_status1 .pip-fg { background: #66b8e0; } #ss_status1 .pip-cn { background: #6ac4cc; } #ss_status1 .pip-crit { background: #f28b82; }
+	#ss_status1 .ss-exit-reading { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+	#ss_status1 .ss-foot-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding-top: 5px; border-top: 1px solid rgba(255,255,255,.055); margin-top: auto; }
+	#ss_status1 .ss-fg-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 	#FormTitle .apply_gen { background: transparent !important; background-color: transparent !important; border: 0 !important; box-shadow: none !important; }
 	#FormTitle #apply_button.apply_gen { margin-top: 14px; padding: 12px 0 6px; border-top: 1px solid rgba(255, 255, 255, .055) !important; }
 	#FormTitle #loading_icon.apply_gen { margin-top: 0; padding: 0; }
@@ -130,12 +163,12 @@ function init() {
 
 function hide_elem(){
 	E("head_illustrate").style.display = "none";
+	if (E("ss_status_shell")) E("ss_status_shell").style.display = "none";
 	E("ss_switch_show").style.display = "none";
 	E("ss_status1").style.display = "none";
 	E("tablets").style.display = "none";
 	E("tablet_1").style.display = "none";
 	E("apply_button").style.display = "none";
-	E("ss_switch_show").style.display = "none";
 }
 
 function detect(){
@@ -248,7 +281,7 @@ var HY2_NODE_FIELDS = ["hy2_json", "hy2_cc_mode", "hy2_fast_open", "hy2_lazy"];
 var mainNodeBaseline = null;
 var ssWriteQueue = [], ssWriteBusy = false, ssWriteEpoch = 0, nodeEditorSession = 0;
 function isEphemeralActionKey(key) {
-	return key == "ss_binary_update" || key == "ss_basic_update_action" || key == "ss_basic_reboot_action";
+	return key == "ss_binary_update" || key == "ss_basic_update_action" || key == "ss_basic_reboot_action" || key == "ss_update_check_req";
 }
 function configurationDelta(settings) {
 	var delta = {};
@@ -1146,7 +1179,7 @@ function save(customTitle) {
 	var dbus = {};
 	//key define
 	var params_input = ["ssconf_basic_node", "ss_basic_mode", "ss_basic_server", "ss_basic_port", "ss_basic_method", "ss_basic_ss_v2ray_plugin", "ss_basic_ss_v2ray_plugin_opts", "ss_basic_rss_protocol", "ss_basic_naive_protocol","ss_basic_naive_user","ss_basic_rss_protocol_param", "ss_basic_rss_obfs", "ss_basic_rss_obfs_param", "ssconf_basic_test_node", "ssconf_basic_test_domain", "ss_dns_china", "ss_dns_china_user", "ss_foreign_dns", "ss_dns2socks_user", "ss_chinadns_user", "ss_chinadns1_user",  "ss_sstunnel_user", "ss_direct_user", "ss_basic_rule_update", "ss_basic_rule_update_time", "ss_acl_default_port", "ss_acl_default_mode", "ss_basic_v2ray_uuid", "ss_basic_v2ray_alterid","ss_basic_v2ray_protocol", "ss_basic_v2ray_security", "ss_basic_v2ray_network", "ss_basic_v2ray_headtype_tcp", "ss_basic_v2ray_headtype_kcp", "ss_basic_v2ray_network_host", "ss_basic_v2ray_serviceName", "ss_basic_v2ray_network_path", "ss_basic_v2ray_network_tlshost", "ss_basic_trojan_sni", "ss_basic_trojan_binary", "ss_basic_trojan_network", "ss_basic_fingerprint", "ss_basic_v2ray_network_flow", "ss_basic_v2ray_network_security", "ss_basic_v2ray_mux_concurrency", "ss_basic_xray_publicKey", "ss_basic_xray_shortId",	"ss_reboot_check", "ss_basic_week", "ss_basic_day", "ss_basic_inter_min", "ss_basic_inter_hour", "ss_basic_inter_day", "ss_basic_inter_pre", "ss_basic_time_hour", "ss_basic_time_min", "ss_basic_tri_reboot_time", "ss_basic_tri_reboot_policy", "ss_basic_dnsmasq_fastlookup", "ss_basic_server_resolver", "ss_basic_server_resolver_user", "ss_basic_udp_sync", "ss_basic_udp_sync_game_port", "ss_basic_ssh_port"];
-	var params_check = ["ss_basic_enable", "ss_basic_gfwlist_update", "ss_basic_chnroute_update", "ss_basic_cdn_update", "ss_basic_v2ray_use_json", "ss_basic_v2ray_mux_enable","ss_basic_allowinsecure", "ss_basic_fragment", "ss_basic_dns_hijack", "ss_basic_ssh_bypass", "ss_basic_xray_sniffing", "ss_basic_quic_auto", "ss_basic_update_proxy"];
+	var params_check = ["ss_basic_enable", "ss_basic_gfwlist_update", "ss_basic_chnroute_update", "ss_basic_cdn_update", "ss_basic_v2ray_use_json", "ss_basic_v2ray_mux_enable","ss_basic_allowinsecure", "ss_basic_fragment", "ss_basic_dns_hijack", "ss_basic_ssh_bypass", "ss_basic_xray_sniffing", "ss_basic_quic_auto"];
 	var params_base64_a = ["ss_dnsmasq", "ss_wan_white_ip", "ss_wan_white_domain", "ss_wan_black_ip", "ss_wan_black_domain"];
 	var params_base64_b = ["ss_basic_password", "ss_basic_custom"];
 	// Hysteria2 扩展配置只写当前节点，非 HY2 仅清理该节点遗留字段。
@@ -1353,12 +1386,6 @@ function decode_show() {
 	loadHy2GlobalForm();
 }
 
-function currentUpdateProxyValue() {
-	var el = E("ss_basic_update_proxy");
-	if (el) return el.checked ? "1" : "0";
-	return db_ss.ss_basic_update_proxy == "0" ? "0" : "1";
-}
-
 function update_ss_ui(obj, nodeOnly) {
 	//console.log("test2", obj);
 	var node_sel = obj["ssconf_basic_node"];
@@ -1381,10 +1408,6 @@ function update_ss_ui(obj, nodeOnly) {
 			el.value = obj[field];
 		}
 	}
-	if (E("ss_basic_update_proxy") && !nodeOnly &&
-		(obj === db_ss || Object.prototype.hasOwnProperty.call(obj, "ss_basic_update_proxy") || !Object.prototype.hasOwnProperty.call(obj, "ss_basic_server"))) {
-		E("ss_basic_update_proxy").checked = obj.ss_basic_update_proxy != "0";
-	}
 	E("ss_basic_password").value = Base64.decode(E("ss_basic_password").value);
 	E("ss_basic_v2ray_json").value = do_js_beautify(Base64.decode(E("ss_basic_v2ray_json").value));
 }
@@ -1394,6 +1417,12 @@ var udp_poll_tick = 0;
 var runtimeRead = 0, runtimeReading = false;
 var previousExitGeneration = "", observedExitGeneration = "", exitPending = true;
 var exitWaitingSince = Date.now();
+var p2aState = {
+	coreTone: "idle", coreName: "", coreMemWarn: false, coreLogErr: false, coreTcpLost: false,
+	coreMemMb: "", coreLimitMb: 0, coreTcpPkts: "—",
+	dnsTone: "idle", dnsDetail: "", dnsFail: false, fastWantOff: false, dnsQueryBad: false,
+	fgFailed: false, cnFailed: false, fgPending: true, fgReady: false
+};
 
 function udp_rt(key) {
 	var source = udp_runtime || db_ss;
@@ -1416,8 +1445,11 @@ function refresh_udp_runtime() {
 		complete: function() {
 			if (read !== runtimeRead) return;
 			runtimeReading = false;
+			update_core_indicator();
 			update_udp_indicator();
 			update_dns_indicator();
+			update_p2a_connectors();
+			update_status_banner();
 		}
 	});
 }
@@ -1455,6 +1487,108 @@ function exitReasonLabel(code) {
 	return code;
 }
 
+function formatCoreUptime(secRaw) {
+	if (secRaw === undefined || secRaw === null || secRaw === "" || secRaw === "-" || !/^\d+$/.test(String(secRaw))) return "—";
+	var s = parseInt(secRaw, 10);
+	if (s < 60) return s + "s";
+	var m = Math.floor(s / 60);
+	if (m < 60) return m + "m";
+	var h = Math.floor(m / 60);
+	m = m % 60;
+	if (h < 24) return h + "h " + m + "m";
+	var d = Math.floor(h / 24);
+	h = h % 24;
+	return d + "d " + h + "h";
+}
+
+function formatSessionBytes(raw) {
+	if (raw === undefined || raw === null || raw === "" || raw === "-" || !/^\d+$/.test(String(raw))) return "—";
+	var b = Number(raw);
+	if (!isFinite(b) || b < 0) return "—";
+	if (b < 1024) return Math.round(b) + "B";
+	var kb = b / 1024;
+	if (kb < 1024) return (kb < 10 ? kb.toFixed(1) : Math.round(kb)) + "K";
+	var mb = kb / 1024;
+	if (mb < 1024) return (mb < 100 ? mb.toFixed(1) : Math.round(mb)) + "M";
+	var gb = mb / 1024;
+	return (gb < 100 ? gb.toFixed(1) : Math.round(gb)) + "G";
+}
+
+function copyExitIp(el) {
+	if (!el) return;
+	var ip = el.getAttribute("data-copy");
+	if (!ip || el.getAttribute("data-copying") === "1") return;
+	function flash() {
+		var orig = el.textContent || ip;
+		el.setAttribute("data-copying", "1");
+		el.textContent = "已复制 ✓";
+		setTimeout(function() {
+			el.removeAttribute("data-copying");
+			if (el.getAttribute("data-copy") === ip) el.textContent = orig;
+		}, 900);
+	}
+	if (typeof navigator !== "undefined" && navigator.clipboard && navigator.clipboard.writeText) {
+		navigator.clipboard.writeText(ip).then(flash, flash);
+		return;
+	}
+	if (typeof document !== "undefined" && document.createElement && document.body) {
+		try {
+			var ta = document.createElement("textarea");
+			ta.value = ip;
+			ta.style.position = "fixed";
+			ta.style.opacity = "0";
+			document.body.appendChild(ta);
+			ta.select();
+			document.execCommand("copy");
+			document.body.removeChild(ta);
+		} catch (e) {}
+		flash();
+	}
+}
+
+function resolveActiveNodeName() {
+	var id = udp_rt("ss_runtime_active_node");
+	if (!id || id === "0") id = db_ss.ssconf_basic_node;
+	if (id && id !== "0") {
+		var name = db_ss["ssconf_basic_name_" + id];
+		if (name) return String(name);
+		var host = db_ss["ssconf_basic_server_" + id];
+		if (host) return String(host);
+		return "节点 #" + id;
+	}
+	return db_ss.ss_basic_name || db_ss.ss_basic_server || "未选择节点";
+}
+
+function resolveFallbackCoreName() {
+	var id = udp_rt("ss_runtime_active_node");
+	if (!id || id === "0") id = db_ss.ssconf_basic_node;
+	var type = (id && id !== "0" && typeof db_ss["ssconf_basic_type_" + id] !== "undefined") ? String(db_ss["ssconf_basic_type_" + id]) : String(db_ss.ss_basic_type || "");
+	var tbin = (id && id !== "0" && typeof db_ss["ssconf_basic_trojan_binary_" + id] !== "undefined") ? String(db_ss["ssconf_basic_trojan_binary_" + id]) : String(db_ss.ss_basic_trojan_binary || "");
+	var mth = (id && id !== "0" && typeof db_ss["ssconf_basic_method_" + id] !== "undefined") ? String(db_ss["ssconf_basic_method_" + id]) : String(db_ss.ss_basic_method || "");
+	if (type === "4" || tbin) {
+		if (tbin === "Hysteria2") return "HY2";
+		if (tbin === "AnyTLS") return "AnyTLS";
+		return "Xray";
+	}
+	if (type === "3" || (id && typeof db_ss["ssconf_basic_v2ray_use_json_" + id] !== "undefined")) return "Xray";
+	if (type === "5" || (id && typeof db_ss["ssconf_basic_naive_protocol_" + id] !== "undefined")) return "Naive";
+	if (type === "1" || (id && typeof db_ss["ssconf_basic_rss_protocol_" + id] !== "undefined")) return "SSR";
+	if (mth && (mth.indexOf("2022-") === 0 || mth === "none")) return "Xray";
+	return type ? "SS" : "—";
+}
+
+function resolveDnsModeName() {
+	var mode = udp_rt("ss_runtime_dns_mode");
+	if (mode) return String(mode);
+	var map = {
+		"1": "cdns", "2": "chinadns2", "3": "dns2socks", "4": "ss-tunnel",
+		"5": "chinadns1", "6": "https_dns_proxy", "7": "v2ray_dns",
+		"8": "直连DNS", "9": "SmartDNS", "10": "ChinaDNS-NG"
+	};
+	if (String(db_ss.ss_basic_mode) === "6") return "直连DNS";
+	return map[String(db_ss.ss_foreign_dns || "3")] || "dns2socks";
+}
+
 function showExitAddresses(snapshot) {
 	var off = E("ss_status1").getAttribute("data-off") === "true";
 	var generation = snapshot && snapshot.ss_runtime_exit_generation;
@@ -1471,6 +1605,7 @@ function showExitAddresses(snapshot) {
 	// Old installations may expose only a report row. Never combine it with a separate meta read.
 	var metaMatched = matched && meta.gen === generation;
 	exitPending = !off && !matched && Date.now() - exitWaitingSince < 30000;
+	p2aState.fgPending = exitPending && !p2aState.fgFailed;
 	function set(id, address, metaKey) {
 		var field = E(id);
 		if (!field) return;
@@ -1478,6 +1613,7 @@ function showExitAddresses(snapshot) {
 		if (off) {
 			field.innerHTML = "";
 			field.title = "";
+			field.removeAttribute("data-copy");
 			field.setAttribute("data-state", "off");
 			return;
 		}
@@ -1497,29 +1633,35 @@ function showExitAddresses(snapshot) {
 		}
 		field.setAttribute("data-state", state);
 		if (ok) {
-			field.title = "出口 IPv4：" + address + metaNote;
-		} else if (!snapshot) {
-			field.title = "状态接口读取失败，稍后自动重试";
-		} else if (state === "pending") {
-			field.title = "正在检测出口 IPv4";
+			field.setAttribute("data-copy", address);
+			field.className = "ss-exit-ip ss-hero-val ss-hero-mono";
+			field.title = "点击复制出口 IPv4：" + address + metaNote;
 		} else {
-			field.title = "出口 IPv4 暂未确认（不影响代理上网）" + metaNote;
+			field.removeAttribute("data-copy");
+			field.className = "ss-exit-ip ss-hero-val " + (state === "pending" ? "ss-hero-idle" : "ss-hero-crit");
+			if (!snapshot) field.title = "状态接口读取失败，稍后自动重试";
+			else if (state === "pending") field.title = "正在检测出口 IPv4";
+			else field.title = "出口 IPv4 暂未确认（不影响代理上网）" + metaNote;
 		}
-		field.innerHTML = '<span class="ss-ip-tag">IPv4</span><span class="ss-ip-val">' + tableText(value) + '</span>';
+		field.innerHTML = tableText(value);
+		if (id === "ss_exit_foreign") p2aState.fgReady = ok;
 	}
 	set("ss_exit_foreign", fields[2] || "", "fg");
 	set("ss_exit_domestic", fields[1] || "", "cn");
+	update_p2a_connectors();
+	update_status_banner();
 }
 
 function statusChip(kind, label) {
 	return '<span class="ss-chip ss-chip-' + kind + '">' + tableText(label) + '</span>';
 }
 
-function statusMetric(label, value, kind, title) {
-	var cls = "ss-metric-tag" + (kind ? " ss-metric-" + kind : "");
-	var tip = title ? ' title="' + tableText(title) + '"' : "";
-	return '<span class="' + cls + '"' + tip + '><span class="ss-metric-label">' + tableText(label) +
-		'</span><span class="ss-metric-val">' + tableText(value) + '</span></span>';
+function dotStatusHtml(tone, label, pulse) {
+	return '<span class="ss-dot-status st-' + tone + (pulse ? ' st-pulse' : '') + '">' + tableText(label) + '</span>';
+}
+
+function dotPillHtml(label, cls) {
+	return '<span class="ss-dot-pill' + (cls ? ' ' + cls : '') + '">' + tableText(label) + '</span>';
 }
 
 function runtimePacketCount(directKey, text, pattern, ready) {
@@ -1539,7 +1681,78 @@ function runtimeIndicator(id, html, detail, quiet) {
 	if (!E(id)) return;
 	E(id).innerHTML = html;
 	E(id).title = detail || "";
-	E(id + "_row").setAttribute("data-quiet", quiet ? "true" : "false");
+	if (E(id + "_row")) E(id + "_row").setAttribute("data-quiet", quiet ? "true" : "false");
+}
+
+function update_core_indicator() {
+	var off = E("ss_status1") && E("ss_status1").getAttribute("data-off") === "true";
+	var raw = udp_rt("ss_runtime_core_snapshot") || "";
+	var curGen = udp_rt("ss_runtime_exit_generation") || "";
+	var m = raw ? parseRuntimeMeta(raw) : {};
+	var valid = !off && m.v === "1" && m.core && (!curGen || !m.gen || m.gen === curGen);
+	var coreName = valid ? m.core : resolveFallbackCoreName();
+	var coreVer = (valid && m.ver && m.ver !== "-") ? ("v" + m.ver) : "";
+	var state = valid ? (m.state || "ok") : "idle";
+	var alive = valid ? m.alive === "1" : false;
+	var tcp3333 = valid ? m.tcp3333 === "1" : false;
+	var logErr = valid && m.log_err === "1";
+	var rssKb = (valid && /^\d+$/.test(String(m.rss_kb || ""))) ? parseInt(m.rss_kb, 10) : -1;
+	var freeKb = (valid && /^\d+$/.test(String(m.free_kb || ""))) ? parseInt(m.free_kb, 10) : -1;
+	var limitMb = (valid && /^\d+$/.test(String(m.limit_mb || ""))) ? parseInt(m.limit_mb, 10) : 0;
+	var memWarn = (limitMb > 0 && rssKb >= 0 && rssKb * 100 >= limitMb * 1024 * 80) || (freeKb >= 0 && freeKb < 30720);
+	var memTone = !valid || !alive ? "idle" : (memWarn ? "warn" : "ok");
+	var rssText = rssKb >= 0 ? (rssKb / 1024).toFixed(1) + "M" : "—";
+	var freeText = freeKb >= 0 ? Math.round(freeKb / 1024) + "M 空闲" : "—";
+	var memText = (rssKb < 0 && freeKb < 0) ? "—" : (rssText + " / " + freeText);
+	var memColor = memTone === "warn" ? "#e5b74e" : (memTone === "idle" ? "#7b909a" : "#d2dce0");
+	var upText = (valid && alive) ? formatCoreUptime(m.up_s) : "—";
+	var txText = (valid && alive) ? formatSessionBytes(m.tx_b) : "—";
+	var rxText = (valid && alive) ? formatSessionBytes(m.rx_b) : "—";
+	var tcpText = (valid && alive && /^\d+$/.test(String(m.tcp_pkts || ""))) ? String(m.tcp_pkts) : "—";
+
+	p2aState.coreTone = state;
+	p2aState.coreName = coreName;
+	p2aState.coreMemWarn = memWarn;
+	p2aState.coreLogErr = logErr;
+	p2aState.coreTcpLost = valid && (!alive || !tcp3333);
+	p2aState.coreMemMb = rssKb >= 0 ? (rssKb / 1024).toFixed(1) + "M" : "";
+	p2aState.coreLimitMb = limitMb;
+	p2aState.coreTcpPkts = tcpText;
+
+	if (E("ss_core_name")) E("ss_core_name").innerHTML = tableText(coreName);
+	if (E("ss_core_ver")) E("ss_core_ver").innerHTML = tableText(coreVer);
+	if (E("ss_core_uptime")) E("ss_core_uptime").innerHTML = tableText(upText);
+	if (E("ss_core_tx")) E("ss_core_tx").innerHTML = tableText(txText);
+	if (E("ss_core_rx")) E("ss_core_rx").innerHTML = tableText(rxText);
+	if (E("ss_core_status")) {
+		var label = state === "ok" ? "运行中" : (state === "warn" ? "运行告警" : (state === "crit" ? "进程异常" : "等待读取"));
+		E("ss_core_status").className = "ss-dot-status st-" + state;
+		E("ss_core_status").innerHTML = tableText(label);
+	}
+	if (E("ss_core_mem")) {
+		E("ss_core_mem").className = "ss-dot-status st-" + memTone + " ss-mem-readout";
+		E("ss_core_mem").innerHTML = '<span style="color:' + memColor + '">' + tableText(memText) + '</span>';
+	}
+	if (E("ss_core_alerts")) {
+		var alertsHtml = "";
+		if (p2aState.coreTcpLost) alertsHtml += dotPillHtml(":3333 丢失", "dot-crit");
+		if (logErr) alertsHtml += dotPillHtml("日志报错", "dot-warn");
+		E("ss_core_alerts").innerHTML = alertsHtml;
+		E("ss_core_alerts").style.display = alertsHtml ? "" : "none";
+	}
+	if (E("ss_card_core")) {
+		E("ss_card_core").className = "ss-mcard" + (state === "crit" ? " is-crit" : (state === "warn" ? " is-warn" : ""));
+		var tip = [];
+		if (valid) {
+			tip.push("核心：" + coreName + (coreVer ? " " + coreVer : ""));
+			tip.push("TCP/3333：" + (tcp3333 ? "监听正常" : "丢失"));
+			if (limitMb > 0) tip.push("GOMEMLIMIT=" + limitMb + "MiB");
+			if (m.time) tip.push("采样 " + m.time);
+		} else {
+			tip.push("等待核心状态采样");
+		}
+		E("ss_card_core").title = tip.join(" · ");
+	}
 }
 
 function update_udp_indicator() {
@@ -1553,17 +1766,14 @@ function update_udp_indicator() {
 		report = "";
 		time = "";
 	}
-	var modes = {off: "关闭", disabled: "未启用", quic: "QUIC", quic_game: "QUIC + Game", full: "全量 UDP", game: "游戏模式"};
+	var modes = {off: "关闭", disabled: "未启用", quic: "QUIC", quic_game: "QUIC+Game", full: "全量 UDP", game: "游戏模式"};
 	var degraded = {
 		degraded_node: ["warn", setting.indexOf("xtls-rprx-vision") !== -1 ? "普通 Vision 跳过 QUIC" : "节点不支持透明 UDP"],
 		degraded_plugin: ["warn", "传输插件不支持 UDP"],
 		degraded_kernel: ["crit", "透明代理规则异常"]
 	};
-	var probes = {pass: ["skip", "等待检测"], ok: ["ok", "本机链路就绪"], flow: ["ok", "有流量"],
-		warn: ["warn", "请核对游戏端口"], fail: ["crit", "本机链路异常"]};
 	var stopped = state === "off" || state === "disabled";
-	var result = degraded[state], local = probes[probe];
-	var html = result ? statusChip(result[0], result[1]) : statusChip(stopped || !modes[state] ? "idle" : "ok", modes[state] || "未知");
+	var result = degraded[state];
 	var qPolicy = staleProbe ? "" : (udp_rt("ss_runtime_quic_policy") || "");
 	var qState = staleProbe ? "" : (udp_rt("ss_runtime_quic_state") || "");
 	var qMeta = parseRuntimeMeta(staleProbe ? "" : udp_rt("ss_runtime_quic_meta"));
@@ -1573,40 +1783,78 @@ function update_udp_indicator() {
 		qState = "";
 		qMeta = {};
 	}
-	if (modes[state] && !stopped) {
-		html += local ? statusChip(local[0], local[1]) : statusChip("skip", "等待检测");
-		if (qPolicy === "quic_allowed") {
-			if (probe === "fail") html += statusChip("warn", "QUIC 状态待核心恢复");
-			else if (qState === "suspect") html += statusChip("warn", "QUIC 复核中");
-			else if (qState === "resource_pressure") html += statusChip("warn", "QUIC 已放行 · 本机内存不足");
-			else if (qState === "probe_error") html += statusChip("warn", "QUIC 已放行 · 探测/控制异常");
-			else html += statusChip("ok", "QUIC 已放行");
+	var sockSample = staleProbe ? "" : String(udp_rt("ss_runtime_udp_socket_sample") || "");
+	var sockParts = sockSample ? sockSample.split(/\s+/) : [];
+	var sockDropDelta = (sockParts.length >= 6 && /^\d+$/.test(sockParts[5]) && parseInt(sockParts[5], 10) > 0) ? parseInt(sockParts[5], 10) : 0;
+
+	var udpText = "", udpTone = "";
+	var udpPkts = "", gamePkts = "", gameTone = "";
+	if (result) {
+		udpTone = result[0];
+		udpText = result[1];
+	} else if (stopped || !modes[state]) {
+		udpText = stopped ? "关闭" : "未知";
+	} else {
+		if (probe === "fail") {
+			udpTone = "crit";
+			if (qPolicy === "quic_allowed") udpText = "QUIC 状态待核心恢复";
+			else if (qPolicy === "prefer_tcp" && qState === "core_down") udpText = "核心异常 · QUIC 已回退 TCP";
+			else if (qPolicy === "unavailable" && qState === "core_down") udpText = "核心异常 · QUIC 不可用";
+			else udpText = "本机链路异常";
+		} else if (qPolicy === "quic_allowed") {
+			if (qState === "suspect") { udpTone = "warn"; udpText = "QUIC 复核中"; }
+			else if (qState === "resource_pressure") { udpTone = "warn"; udpText = "QUIC 已放行 · 本机内存不足"; }
+			else if (qState === "probe_error") { udpTone = "warn"; udpText = "QUIC 已放行 · 探测/控制异常"; }
+			else udpText = state === "quic_game" ? "QUIC+Game" : "QUIC 已放行";
 		} else if (qPolicy === "prefer_tcp") {
-			if (qState === "core_down") html += statusChip("crit", "核心异常 · QUIC 已回退 TCP");
-			else if (qState === "pending") html += statusChip("skip", "QUIC 探测中 · 暂优先 TCP");
-			else if (qState === "recovering") html += statusChip("skip", "QUIC 恢复复核 · 暂优先 TCP");
-			else if (qState === "node_down") html += statusChip("crit", "节点暂不可达");
-			else if (qState === "resource_pressure") html += statusChip("warn", "本机内存不足 · 暂优先 TCP");
-			else if (qState === "probe_error" || qState === "stale" || qState === "site_error") html += statusChip("warn", "QUIC 探测异常 · 暂优先 TCP");
-			else html += statusChip("warn", "QUIC 失败 · 已回退 TCP");
+			if (qState === "core_down") { udpTone = "crit"; udpText = "核心异常 · QUIC 已回退 TCP"; }
+			else if (qState === "pending") { udpText = "QUIC 探测中 · 暂优先 TCP"; }
+			else if (qState === "recovering") { udpText = "QUIC 恢复复核 · 暂优先 TCP"; }
+			else if (qState === "node_down") { udpTone = "crit"; udpText = "节点暂不可达"; }
+			else if (qState === "resource_pressure") { udpTone = "warn"; udpText = "本机内存不足 · 暂优先 TCP"; }
+			else if (qState === "probe_error" || qState === "stale" || qState === "site_error") { udpTone = "warn"; udpText = "QUIC 探测异常 · 暂优先 TCP"; }
+			else { udpTone = "warn"; udpText = "QUIC 失败 · 已回退 TCP"; }
 		} else if (qPolicy === "unavailable" && qState === "unsupported") {
-			html += statusChip("idle", "自动 QUIC 不适用");
+			udpText = "自动 QUIC 不适用";
 		} else if (qPolicy === "unavailable" && qState === "core_down") {
-			html += statusChip("crit", "核心异常 · QUIC 不可用");
+			udpTone = "crit";
+			udpText = "核心异常 · QUIC 不可用";
+		} else if (probe === "warn") {
+			udpTone = "warn";
+			udpText = "请核对游戏端口";
+		} else if (probe === "pass" || !probe) {
+			udpText = modes[state] + " · 等待检测";
+		} else if (sockDropDelta > 0) {
+			udpTone = "warn";
+			udpText = "UDP 丢包(+" + sockDropDelta + ")";
+		} else {
+			udpText = modes[state];
 		}
-		if (state === "quic" && setting.indexOf("Game端口未配置") !== -1) html += statusChip("warn", "游戏端口未生效");
+
+		if (state === "quic" && setting.indexOf("Game端口未配置") !== -1 && !udpTone) {
+			udpTone = "warn";
+			udpText += " · 游戏端口未生效";
+		}
 		if (probe !== "fail" && probe !== "unsupported") {
 			var probed = probe === "ok" || probe === "flow" || probe === "warn";
-			var udpPkts = staleProbe ? "—" : runtimePacketCount("ss_runtime_udp_pkts", report, /TPROXY累计命中(\d+)包/, probed);
-			var udpKind = udpPkts === "—" ? "idle" : (Number(udpPkts) > 0 ? "active" : "zero");
-			html += statusMetric("UDP包", udpPkts, udpKind, "插件 TPROXY 累计命中 UDP 包数" + (time ? "（" + time + "）" : ""));
+			udpPkts = staleProbe ? "—" : runtimePacketCount("ss_runtime_udp_pkts", report, /TPROXY累计命中(\d+)包/, probed);
 			if (state === "quic_game") {
-				var gamePkts = staleProbe ? "—" : runtimePacketCount("ss_runtime_udp_game_pkts", report, /Game端口入口累计(\d+)包/, probed);
-				var gameKind = gamePkts === "—" ? "idle" : (Number(gamePkts) > 0 ? "active" : (probe === "warn" ? "warn" : "zero"));
-				html += statusMetric("Game包", gamePkts, gameKind, "Game 端口入口累计命中包数" + (time ? "（" + time + "）" : ""));
+				gamePkts = staleProbe ? "—" : runtimePacketCount("ss_runtime_udp_game_pkts", report, /Game端口入口累计(\d+)包/, probed);
+				if (probe === "warn" && gamePkts === "0") gameTone = "warn";
 			}
 		}
 	}
+
+	var tcpVal = p2aState.coreTcpPkts || "—";
+	var html = '<span class="ss-mpill" title="本次运行经 iptables REDIRECT 到 3333 的 TCP 新建连接数"><span class="ss-mpill-k">TCP</span><span class="ss-mpill-v ss-mpill-mono">' + tableText(tcpVal) + '</span></span>';
+	var udpDisplay = udpPkts ? (udpText + " · " + udpPkts) : udpText;
+	var udpPillCls = udpTone === "crit" ? " is-crit" : (udpTone === "warn" ? " is-warn" : "");
+	html += '<span class="ss-mpill' + udpPillCls + '"><a class="ss-mpill-k ss-udp-hint" href="javascript:void(0);" onclick="openssHint(116)">UDP</a><span class="ss-mpill-v">' + tableText(udpDisplay) + '</span></span>';
+	if (state === "quic_game" && probe !== "fail" && probe !== "unsupported" && gamePkts) {
+		var gameCls = gameTone === "warn" ? " is-warn" : "";
+		html += '<span class="ss-mpill' + gameCls + '" title="Game 端口入口累计命中包数' + (time ? "（" + tableText(time) + "）" : "") + '"><span class="ss-mpill-k">Game</span><span class="ss-mpill-v ss-mpill-mono">' + tableText(gamePkts) + '</span></span>';
+	}
+
 	var detail = setting;
 	if (report && report !== setting) detail += (detail ? "\n" : "") + report;
 	if (qPolicy && qPolicy !== "off" && !stopped) {
@@ -1650,26 +1898,136 @@ function update_dns_indicator() {
 	}
 	var sourceLabel = querySource === "recheck" ? "复测" : (querySource === "startup" ? "启动检测" : "");
 	var metaText = (sourceLabel && queryTime) ? (sourceLabel + " " + queryTime) : (sourceLabel || queryTime || "");
-	var states = {off: ["idle", "关闭"], default: ["ok", "接管 UDP/53"], fail: ["crit", "规则异常"]};
-	var value = states[state] || ["idle", "未知"];
-	var html = statusChip(value[0], value[1]);
-	if (!state) detail = "应用配置后可读取 DNS 劫持状态。";
-	if (fast === "on") html += statusChip("ok", "fastlookup");
-	if (fast === "want_but_off") {
-		html += statusChip("crit", "fastlookup 未生效");
+
+	var activeNode = resolveActiveNodeName();
+	if (E("ss_active_node_name")) {
+		E("ss_active_node_name").innerHTML = tableText(activeNode);
+		E("ss_active_node_name").title = activeNode;
+	}
+	var modeNames = {"1": "gfwlist 模式", "2": "大陆白名单模式", "3": "游戏模式", "5": "全局模式", "6": "回国模式"};
+	if (E("mode_state")) {
+		E("mode_state").textContent = modeNames[db_ss.ss_basic_mode] || "";
+	}
+
+	var dnsFail = state === "fail";
+	var fastWantOff = fast === "want_but_off";
+	var dnsQueryBad = query === "degraded" || query === "unknown";
+	var coreDead = p2aState.coreTone === "crit";
+	var dnsTone = "ok", dnsLabel = "正常";
+	if (dnsFail) { dnsTone = "crit"; dnsLabel = "规则异常"; }
+	else if (dnsQueryBad || fastWantOff) { dnsTone = "warn"; dnsLabel = query === "degraded" ? "解析超时" : (fastWantOff ? "挂载异常" : "待确认"); }
+	else if (coreDead) { dnsTone = "warn"; dnsLabel = "待恢复"; }
+	else if (state === "off") { dnsTone = "idle"; dnsLabel = "未劫持"; }
+	else if (!state) { dnsTone = "idle"; dnsLabel = "等待读取"; }
+
+	p2aState.dnsTone = dnsTone;
+	p2aState.dnsFail = dnsFail;
+	p2aState.fastWantOff = fastWantOff;
+	p2aState.dnsQueryBad = dnsQueryBad;
+
+	if (E("ss_dns_status")) {
+		E("ss_dns_status").className = "ss-dot-status st-" + dnsTone;
+		E("ss_dns_status").innerHTML = tableText(dnsLabel);
+	}
+
+	var html = "";
+	if (state === "default") html += dotPillHtml("UDP/53", "");
+	else if (state === "fail") html += dotPillHtml("UDP/53 规则异常", "dot-crit");
+	else if (state === "off") html += dotPillHtml("未劫持", "dot-idle");
+	else html += dotPillHtml("UDP/53", "dot-idle");
+
+	if (fast === "on") html += dotPillHtml("fastlookup", "");
+	else if (fast === "want_but_off") {
+		html += dotPillHtml("fastlookup 未生效", "dot-crit");
 		detail += "\n已请求替换 dnsmasq，但实际未挂载，请检查配置预检和挂载日志。";
 	}
+
+	var dnsMode = resolveDnsModeName();
+	if (dnsMode) {
+		var modeCls = (dnsQueryBad || coreDead) ? "dot-warn" : (state ? "" : "dot-idle");
+		html += dotPillHtml(dnsMode, modeCls);
+	}
+
+	if (!state) detail = "应用配置后可读取 DNS 劫持状态。";
 	if (query === "degraded") {
-		html += statusChip("warn", "DNS 查询超时或失败");
 		detail += "\n本地 DNS 服务已启动，" + (sourceLabel ? sourceLabel + "时的" : "最近") + "实际解析超时、失败或未获得 IPv4" + (queryTime ? "（" + queryTime + "）" : "") + "。";
 	} else if (query === "unknown") {
-		html += statusChip("warn", "DNS 状态未确认");
 		detail += "\n最近一次 DNS 检测状态发布失败或快照无效，等待重新检测。";
 	} else if (query === "ready" && metaText) {
 		detail += "\n实际 DNS 解析正常（" + metaText + "）。";
 	}
 	if (queryReason && (query === "ready" || query === "degraded")) detail += "\nDNS 探测结果：" + queryReason;
-	runtimeIndicator("ss_state5", html, detail, state === "off" && fast !== "want_but_off" && fast !== "on" && query !== "degraded" && query !== "unknown");
+	if (E("ss_state5_row")) {
+		E("ss_state5_row").className = "ss-mcard" + (dnsTone === "crit" ? " is-crit" : (dnsTone === "warn" ? " is-warn" : ""));
+	}
+	runtimeIndicator("ss_state5", html, detail, state === "off" && fast !== "want_but_off" && fast !== "on" && !dnsQueryBad);
+}
+
+function update_p2a_connectors() {
+	var l1 = p2aState.coreTone === "crit" ? "#f28b82" : (p2aState.coreTone === "warn" ? "#e5b74e" : "rgba(158,176,184,.42)");
+	var fgColor = p2aState.fgFailed ? "#f28b82" : (p2aState.fgPending ? "#66b8e0" : "rgba(102,184,224,.62)");
+	if (E("ss_conn_1_line")) {
+		E("ss_conn_1_line").setAttribute("stroke", l1);
+		if (p2aState.coreTone === "crit") E("ss_conn_1_line").setAttribute("stroke-dasharray", "4 3");
+		else E("ss_conn_1_line").removeAttribute("stroke-dasharray");
+	}
+	if (E("ss_conn_1_dot")) E("ss_conn_1_dot").setAttribute("fill", l1);
+	if (E("ss_conn_fg_path")) {
+		E("ss_conn_fg_path").setAttribute("stroke", fgColor);
+		if (p2aState.fgFailed || p2aState.fgPending) E("ss_conn_fg_path").setAttribute("stroke-dasharray", "4 3");
+		else E("ss_conn_fg_path").removeAttribute("stroke-dasharray");
+	}
+	if (E("ss_conn_fg_dot")) E("ss_conn_fg_dot").setAttribute("fill", fgColor);
+	if (E("ss_card_fg")) E("ss_card_fg").className = "ss-mcard ss-exit-card-fg" + (p2aState.fgFailed ? " is-crit" : "");
+	if (E("ss_fg_pip")) E("ss_fg_pip").className = "ss-exit-pip " + (p2aState.fgFailed ? "pip-crit" : "pip-fg");
+}
+
+function update_status_banner() {
+	var banner = E("ss_status_banner");
+	if (!banner) return;
+	var off = E("ss_status1") && E("ss_status1").getAttribute("data-off") === "true";
+	if (off) {
+		banner.style.display = "none";
+		banner.innerHTML = "";
+		return;
+	}
+	var kind = "", text = "", cta = "";
+	if (p2aState.coreTone === "crit") {
+		kind = "crit";
+		text = (p2aState.coreName || "代理") + " 核心进程已退出（TCP/3333 监听丢失）— 代理已中断，请查看详细状态或重新应用";
+		cta = "详细状态";
+	} else if (p2aState.fgFailed) {
+		kind = "crit";
+		text = p2aState.cnFailed ? "国外与国内连通性均检测失败 — 请检查路由器上游网络" : "国外代理不可达（国内直连正常）— 请检查当前节点连通性或切换节点";
+		cta = "详细状态";
+	} else if (p2aState.coreTone === "warn") {
+		kind = "warn";
+		var reasons = [];
+		if (p2aState.coreMemWarn) reasons.push(p2aState.coreLimitMb > 0 ? ("内存逼近 " + p2aState.coreLimitMb + "MiB 上限（" + p2aState.coreMemMb + "）") : "路由器可用内存偏低");
+		if (p2aState.coreLogErr) reasons.push("错误日志非空");
+		text = (p2aState.coreName || "代理核心") + " " + (reasons.length ? reasons.join("且") : "存在运行告警") + " — 建议打开详细状态排查";
+		cta = "详细状态";
+	} else if (p2aState.dnsFail || p2aState.fastWantOff || p2aState.dnsQueryBad) {
+		kind = "warn";
+		var dParts = [];
+		if (p2aState.dnsFail) dParts.push("DNS 劫持规则异常");
+		if (p2aState.fastWantOff) dParts.push("fastlookup 未挂载");
+		if (p2aState.dnsQueryBad) dParts.push("本地 DNS 解析超时或未确认");
+		text = dParts.join("且") + " — 可能导致域名解析异常";
+		cta = "详细状态";
+	} else if (p2aState.fgPending) {
+		kind = "info";
+		text = "正在探测出口 IP 与连通性…";
+	}
+	if (!kind) {
+		banner.style.display = "none";
+		banner.innerHTML = "";
+		return;
+	}
+	banner.className = "ss-banner ss-banner-" + kind;
+	banner.innerHTML = dotStatusHtml(kind, text, kind === "info") +
+		(cta ? '<button type="button" class="ss-banner-cta" onclick="get_proc_status()">' + tableText(cta) + '</button>' : "");
+	banner.style.display = "";
 }
 
 function is_retired_koolgame_node(node) {
@@ -1925,9 +2283,12 @@ function verifyFields(r) {
 	}
 
 	var modeNames = {"1": "gfwlist 模式", "2": "大陆白名单模式", "3": "游戏模式", "5": "全局模式", "6": "回国模式"};
-	E("mode_state").textContent = modeNames[db_ss.ss_basic_mode] || "";
+	if (E("mode_state")) E("mode_state").textContent = modeNames[db_ss.ss_basic_mode] || "";
+	update_core_indicator();
 	update_udp_indicator();
 	update_dns_indicator();
+	update_p2a_connectors();
+	update_status_banner();
 
 	//ss-libev
 	showhide("ss_v2ray_plugin", ss_on);
@@ -3592,14 +3953,16 @@ function updatelist(action) {
 	dbus["ss_basic_gfwlist_update"] = E("ss_basic_gfwlist_update").checked ? '1' : '0';
 	dbus["ss_basic_chnroute_update"] = E("ss_basic_chnroute_update").checked ? '1' : '0';
 	dbus["ss_basic_cdn_update"] = E("ss_basic_cdn_update").checked ? '1' : '0';
-	dbus["ss_basic_update_proxy"] = currentUpdateProxyValue();
 	submitToolAction("rules", "ss_rules_info", ["ss_rules_save", "ss_rules_update"], "8", dbus,
 		action == 1 ? "保存规则更新计划" : "立即更新规则");
 }
 
 function version_show() {
 	var label = E("ss_local_version_label");
-	if (label) label.textContent = "当前版本：" + (db_ss["ss_basic_version_local"] || "未知");
+	if (label) {
+		var ver = db_ss["ss_basic_version_local"];
+		label.textContent = ver ? ("v" + String(ver).replace(/^v/, "")) : "v未知";
+	}
 }
 
 // The package builder publishes numeric X.Y.Z versions. Compare components (5.3.10 > 5.3.9).
@@ -3612,113 +3975,186 @@ function ssComparePackageVersion(a, b) {
 	for (var i = 0; i < 3; i++) if (+aa[i] != +bb[i]) return +aa[i] > +bb[i] ? 1 : -1;
 	return 0;
 }
+
+var ssUpdateCheckSeq = 0, ssUpdateCheckTimer = null;
 function checkSsPackageUpdate() {
 	var button = E("ss_check_update"), status = E("ss_update_feedback"), link = E("ss_update_download");
 	var online = E("ss_apply_plugin_update");
-	if (button.disabled) return;
+	if (!button || button.disabled) return;
 	var local = ssPackageVersion(db_ss.ss_basic_version_local);
-	link.style.display = "none";
-	link.removeAttribute("href");
-	if (online) online.style.display = "none";
-	if (!local) { status.textContent = "无法识别本机版本，请刷新页面后重试。"; return; }
-	button.disabled = true;
-	status.textContent = "正在检查…";
-	function finish(message) {
-		status.textContent = message;
-		button.disabled = false;
+	if (link) {
+		link.style.display = "none";
+		link.removeAttribute("href");
 	}
-	function findReleasePackage(assets, version) {
-		var pkg = null, hasSha = false;
-		for (var i = 0; i < assets.length; i++) {
-			var asset = assets[i];
-			if (!asset || asset.state != "uploaded" || asset.size <= 0) continue;
-			if (!pkg && (asset.name == "shadowsocks-" + version + ".tar.gz" || asset.name == "shadowsocks.tar.gz")) {
-				pkg = asset;
-			}
+	if (online) online.style.display = "none";
+	if (!local) {
+		if (status) {
+			status.innerHTML = dotStatusHtml("crit", "无法识别本机版本");
+			status.title = "无法识别本机版本，请刷新页面后重试";
 		}
-		if (pkg) {
-			var shaName = pkg.name + ".sha256";
-			for (var j = 0; j < assets.length; j++) {
-				var shaAsset = assets[j];
-				if (shaAsset && shaAsset.state == "uploaded" && shaAsset.size > 0 && shaAsset.name == shaName) {
-					hasSha = true;
-					break;
+		return;
+	}
+	var seq = ++ssUpdateCheckSeq;
+	if (ssUpdateCheckTimer != null) { clearTimeout(ssUpdateCheckTimer); ssUpdateCheckTimer = null; }
+	var reqId = String(Date.now()) + "-" + Math.floor(Math.random() * 1000000);
+	var deadline = Date.now() + 45000, pollErrors = 0;
+	button.disabled = true;
+	button.textContent = "检查中…";
+	if (status) {
+		status.innerHTML = dotStatusHtml("info", "正在检查更新…", true);
+		status.title = "默认通过本机代理检查，连续 3 次网络失败后自动回退直连";
+	}
+	function viaLabel(via) {
+		if (via === "proxy") return "经本机代理";
+		if (via === "fallback_direct") return "代理连续 3 次失败后已回退直连";
+		if (via === "direct") return "直连（本机代理未监听）";
+		return "";
+	}
+	function finish(html, tip) {
+		if (seq !== ssUpdateCheckSeq) return;
+		if (ssUpdateCheckTimer != null) { clearTimeout(ssUpdateCheckTimer); ssUpdateCheckTimer = null; }
+		if (status) {
+			status.innerHTML = html;
+			status.title = tip || "";
+		}
+		button.disabled = false;
+		button.textContent = "检查更新";
+	}
+	function applyMeta(m) {
+		var st = m.state || "";
+		var via = viaLabel(m.via);
+		if (st === "checking_proxy") {
+			var t = m["try"] || "1", mx = m.max || "3";
+			if (status) {
+				status.innerHTML = dotStatusHtml("info", t !== "1" ? ("代理重试 " + t + "/" + mx + "…") : "正在检查更新…", true);
+				status.title = "正通过本机代理检查 GitHub 更新（第 " + t + "/" + mx + " 次）";
+			}
+			return false;
+		}
+		if (st === "fallback_direct") {
+			if (status) {
+				status.innerHTML = dotStatusHtml("info", "代理3次失败，改直连检查…", true);
+				status.title = "本机代理连续 3 次连接失败，已自动回退直连检查";
+			}
+			return false;
+		}
+		if (st === "checking_direct") {
+			if (status) {
+				status.innerHTML = dotStatusHtml("info", "正在直连检查更新…", true);
+				status.title = "本机代理未监听，正直接连接 GitHub 检查更新";
+			}
+			return false;
+		}
+		if (st === "latest") {
+			finish(dotStatusHtml("ok", "已是最新版本"), "当前 v" + local + " 已是最新版本" + (via ? "（" + via + "）" : ""));
+			return true;
+		}
+		if (st === "ahead") {
+			var aheadRem = m.remote && m.remote !== "-" ? m.remote : "";
+			finish(dotStatusHtml("ok", aheadRem ? ("高于仓库 v" + aheadRem) : "已是最新版本"),
+				"本机版本 v" + local + (aheadRem ? " 高于仓库版本 v" + aheadRem : "") + (via ? "（" + via + "）" : ""));
+			return true;
+		}
+		if (st === "update_available") {
+			var rel = m.release && m.release !== "-" ? m.release : (m.remote || "");
+			var tag = m.tag && m.tag !== "-" ? m.tag : ("v" + rel);
+			var asset = m.asset && m.asset !== "-" ? m.asset : "";
+			var shaOk = m.sha === "1";
+			if (link && asset) {
+				link.href = "https://github.com/guijianchou/v2ray_bin_lite/releases/download/" +
+					encodeURIComponent(tag) + "/" + encodeURIComponent(asset);
+				link.textContent = "离线包 ↗";
+				link.title = "下载 " + asset + (shaOk ? "（含 SHA256 校验）" : "（未检测到 .sha256 校验文件，在线更新将校验后决定是否安装）");
+				link.style.display = "";
+			}
+			if (online) online.style.display = "";
+			var note = "发现可升级 Release v" + rel +
+				(m.remote && m.remote !== "-" && m.remote !== rel ? "（仓库版本 v" + m.remote + "）" : "") +
+				(shaOk ? "" : "；未检测到 .sha256 校验文件") + (via ? "（" + via + "）" : "");
+			finish(dotStatusHtml("warn", "发现新版本 v" + rel), note);
+			return true;
+		}
+		if (st === "no_release") {
+			var nrRem = m.remote && m.remote !== "-" ? m.remote : "";
+			finish(dotStatusHtml("idle", nrRem ? ("仓库 v" + nrRem + " · 暂无发布包") : "暂无可升级发布包"),
+				(nrRem ? "仓库版本 v" + nrRem + " 尚无已发布的离线包" : "暂无可升级的已发布离线包") + (via ? "（" + via + "）" : ""));
+			return true;
+		}
+		if (st === "err_api") {
+			var apiCode = m.code && m.code !== "-" ? m.code : "";
+			var apiMsg = (apiCode === "403" || apiCode === "429") ? ("GitHub API 限流 (" + apiCode + ")") :
+				((apiCode === "invalid_json" || apiCode === "invalid_version") ? "GitHub API 响应异常" :
+					("GitHub API 异常" + (apiCode ? " (" + apiCode + ")" : "")));
+			finish(dotStatusHtml("warn", apiMsg),
+				"GitHub API 接口异常（" + (apiCode || "未知") + "），未回退直连，请稍后重试" + (via ? "（" + via + "）" : ""));
+			return true;
+		}
+		if (st === "err_github") {
+			var ghCode = m.code && m.code !== "-" ? m.code : "";
+			var ghMsg = ghCode === "invalid_version" ? "GitHub 版本格式无效" : ("GitHub 返回错误" + (ghCode ? " (" + ghCode + ")" : ""));
+			finish(dotStatusHtml("warn", ghMsg),
+				"GitHub 服务端返回错误（" + (ghCode || "未知") + "），未回退直连，请稍后重试" + (via ? "（" + via + "）" : ""));
+			return true;
+		}
+		if (st === "err_network") {
+			var fb = m.fallback === "1";
+			var netCode = m.code && m.code !== "-" ? m.code : "";
+			finish(dotStatusHtml("crit", fb ? "代理3次及直连均失败" : "网络连接失败"),
+				(fb ? "本机代理连续 3 次失败后回退直连仍失败" : "无法连接 GitHub，请检查路由器网络") + (netCode ? "（curl=" + netCode + "）" : ""));
+			return true;
+		}
+		if (st === "err_local") {
+			var lc = m.code || "";
+			finish(dotStatusHtml("crit", lc === "no_version" ? "无法识别本机版本" : "本机检查环境异常"),
+				"路由器本地检查环境异常（" + (lc || "unknown") + "）");
+			return true;
+		}
+		return false;
+	}
+	function schedule() {
+		if (seq !== ssUpdateCheckSeq) return;
+		if (Date.now() >= deadline) {
+			finish(dotStatusHtml("crit", "检查更新超时"), "路由器未在 45 秒内返回检查结果，请稍后重试");
+			return;
+		}
+		ssUpdateCheckTimer = setTimeout(poll, 700);
+	}
+	function poll() {
+		if (seq !== ssUpdateCheckSeq) return;
+		$.ajax({
+			url: "/dbconf?p=ss_runtime", dataType: "script", cache: false, timeout: 6000,
+			success: function() {
+				if (seq !== ssUpdateCheckSeq) return;
+				pollErrors = 0;
+				var raw = typeof db_ss_runtime !== "undefined" ? db_ss_runtime.ss_runtime_update_check : "";
+				var m = raw ? parseRuntimeMeta(raw) : {};
+				if (m.v === "1" && m.req === reqId) {
+					if (applyMeta(m)) return;
 				}
+				schedule();
+			},
+			error: function() {
+				if (seq !== ssUpdateCheckSeq) return;
+				if (++pollErrors >= 3) finish(dotStatusHtml("crit", "状态读取失败"), "无法读取路由器检查结果，请稍后重试");
+				else schedule();
 			}
-		}
-		return {asset: pkg, hasSha: hasSha};
+		});
 	}
 	$.ajax({
-		url: "https://raw.githubusercontent.com/guijianchou/v2ray_bin_lite/main/shadowsocks/ss/version",
-		dataType: "text", cache: false, timeout: 8000,
-		error: function() {
-			status.textContent = "仓库版本文件读取失败，改查最新 Release…";
-			$.ajax({
-				url: "https://api.github.com/repos/guijianchou/v2ray_bin_lite/releases/latest",
-				dataType: "json", cache: false, timeout: 8000,
-				error: function() {
-					if (online) online.style.display = "";
-					finish("无法读取 GitHub 版本，请稍后重试，或点击「在线更新」由路由器直接检查。");
-				},
-				success: function(release) {
-					var remote = release && ssPackageVersion(release.tag_name);
-					if (!remote || release.draft || release.prerelease) { finish("无法读取 GitHub 版本，请稍后重试。"); return; }
-					var difference = ssComparePackageVersion(remote, local);
-					if (difference == 0) { finish("已是最新版本。"); return; }
-					if (difference < 0) { finish("本机版本高于 Release 版本 " + remote + "。"); return; }
-					var found = findReleasePackage(release.assets || [], remote);
-					if (found.asset) {
-						link.href = "https://github.com/guijianchou/v2ray_bin_lite/releases/download/" +
-							encodeURIComponent(release.tag_name) + "/" + encodeURIComponent(found.asset.name);
-						link.textContent = "下载 " + remote + " 离线包";
-						link.style.display = "";
-						if (online) online.style.display = "";
-						var shaNote = found.hasSha ? "" : "（未检测到 .sha256 校验文件，在线更新将校验后决定是否安装。）";
-						finish("Release 版本 " + remote + "。可一键在线更新，或下载后在软件中心的离线安装页面上传。" + shaNote);
-						return;
-					}
-					finish("Release 版本 " + remote + "。暂无可升级的已发布离线包。");
-				}
-			});
+		type: "POST", url: "/applydb.cgi?p=ss", contentType: "application/x-www-form-urlencoded",
+		dataType: "text", timeout: 15000,
+		data: $.param({
+			SystemCmd: "ss_update_check.sh",
+			action_mode: " Refresh ",
+			current_page: "Main_Ss_Content.asp",
+			ss_update_check_req: reqId
+		}),
+		success: function() {
+			if (seq !== ssUpdateCheckSeq) return;
+			poll();
 		},
-		success: function(text) {
-			var remote = ssPackageVersion(text);
-			if (!remote) { finish("GitHub 返回的版本格式无效，可重新检查。"); return; }
-			var difference = ssComparePackageVersion(remote, local);
-			if (difference == 0) { finish("已是最新版本。"); return; }
-			if (difference < 0) { finish("本机版本高于仓库版本 " + remote + "。"); return; }
-			var info = "仓库版本 " + remote + "。";
-			status.textContent = info + "正在查找安装包…";
-			$.ajax({
-				url: "https://api.github.com/repos/guijianchou/v2ray_bin_lite/releases/latest",
-				dataType: "json", cache: false, timeout: 8000,
-				error: function(xhr) {
-					if (xhr && xhr.status == 404) {
-						finish(info + "暂无已发布的离线包。");
-						return;
-					}
-					if (online) online.style.display = "";
-					finish(info + "无法查询发布包（可能受网络或 GitHub 限流影响），可稍后重试，或点击「在线更新」由路由器直接检查。");
-				},
-				success: function(release) {
-					var version = release && ssPackageVersion(release.tag_name);
-					if (version && !release.draft && !release.prerelease && ssComparePackageVersion(version, local) > 0) {
-						var found = findReleasePackage(release.assets || [], version);
-						if (found.asset) {
-							link.href = "https://github.com/guijianchou/v2ray_bin_lite/releases/download/" +
-								encodeURIComponent(release.tag_name) + "/" + encodeURIComponent(found.asset.name);
-							link.textContent = "下载 " + version + " 离线包";
-							link.style.display = "";
-							if (online) online.style.display = "";
-							var releaseInfo = version === remote ? info : ("仓库版本 " + remote + "，最新已发布 Release " + version + "。");
-							var shaNote = found.hasSha ? "" : "（未检测到 .sha256 校验文件，在线更新将校验后决定是否安装。）";
-							finish(releaseInfo + "可一键在线更新，或下载后在软件中心的离线安装页面上传。" + shaNote);
-							return;
-						}
-					}
-					finish(info + "暂无可升级的已发布离线包。");
-				}
-			});
+		error: function() {
+			finish(dotStatusHtml("crit", "提交检查请求失败"), "路由器后台请求失败，请检查网络连接后重试");
 		}
 	});
 }
@@ -3730,39 +4166,63 @@ function applySsPackageUpdate() {
 	db_ss.ss_basic_action = "7";
 	checkss = 10001;
 	if (online) online.disabled = true;
-	push_data({SystemCmd: "ss_update.sh", ss_basic_update_proxy: currentUpdateProxyValue(),
+	push_data({SystemCmd: "ss_update.sh",
 		action_mode: " Refresh ", current_page: "Main_Ss_Content.asp"}, undefined, "在线更新插件");
 }
 
 function setStatusPower(off) {
-	var wasOff = E("ss_status1").getAttribute("data-off") === "true";
-	E("ss_status1").setAttribute("data-off", off ? "true" : "false");
+	var root = E("ss_status1");
+	if (!root) return;
+	var wasOff = root.getAttribute("data-off") === "true";
+	root.setAttribute("data-off", off ? "true" : "false");
+	if (E("ss_status_off")) E("ss_status_off").style.display = off ? "flex" : "none";
+	if (E("ss_p2a_body")) E("ss_p2a_body").style.display = off ? "none" : "";
+	if (off) {
+		p2aState.fgFailed = false;
+		p2aState.cnFailed = false;
+		p2aState.fgPending = false;
+	}
 	if (off !== wasOff) resetExitAddresses();
+	update_core_indicator();
+	update_p2a_connectors();
+	update_status_banner();
 }
 
 function connectionStatus(text, kind) {
-	var html = statusChip(kind || "idle", text);
-	E("ss_state2").innerHTML = html;
-	E("ss_state3").innerHTML = html;
+	var html = dotStatusHtml(kind || "idle", text);
+	if (E("ss_state2")) E("ss_state2").innerHTML = html;
+	if (E("ss_state3")) E("ss_state3").innerHTML = html;
 }
 
 // Merlin's /ss_status returns the two nvram strings written by the cron scripts.
 // Both the original <font> format and the newer chip format contain plain probe values.
-function connectionReading(line) {
+function parseConnectionReading(line) {
 	var text = typeof line === "string" ? line.replace(/<[^>]*>/g, "").replace(/&nbsp;|&#160;|\u00a0/g, " ").trim() : "";
 	var stamp = /【([^】]+)】/.exec(text);
 	var latency = /(\d+(?:\.\d+)?)\s*ms\b/i.exec(text);
 	var outcome = text.replace(/【[^】]*】/, "").replace(/^(?:国外|国内)(?:链接|连接)[\s·:：-]*/, "").trim();
-	var html;
-	if (/(?:^|\s)[xX×✗✘](?:\s|$)|失败|超时/.test(outcome)) html = statusChip("crit", "检测失败");
-	else if (latency) html = statusChip("ok", latency[1] + " ms");
-	else if (/✓|✔/.test(outcome)) html = statusChip("ok", "可访问");
-	else html = statusChip("idle", outcome || "等待首次检测");
+	var html, failed = false, ok = false;
+	if (/(?:^|\s)[xX×✗✘](?:\s|$)|失败|超时/.test(outcome)) {
+		failed = true;
+		html = dotStatusHtml("crit", "连接失败");
+	} else if (latency) {
+		ok = true;
+		html = dotStatusHtml("ok", latency[1] + " ms");
+	} else if (/✓|✔/.test(outcome)) {
+		ok = true;
+		html = dotStatusHtml("ok", "可访问");
+	} else {
+		html = dotStatusHtml("idle", outcome || "等待检测");
+	}
 	if (stamp) {
 		var full = stamp[1], parts = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})$/.exec(full);
 		html += '<span class="ss-check-time" title="检测时间 ' + tableText(full) + '">' + tableText(parts ? parts[2] : full) + '</span>';
 	}
-	return html;
+	return {html: html, failed: failed, ok: ok};
+}
+
+function connectionReading(line) {
+	return parseConnectionReading(line).html;
 }
 
 function get_ss_status_data() {
@@ -3773,7 +4233,14 @@ function get_ss_status_data() {
 		setTimeout(get_ss_status_data, 4000 + Math.floor(Math.random() * 4000));
 	}
 	function failed() {
-		if (checkss < 10000) { setStatusPower(false); connectionStatus("读取失败，稍后重试", "warn"); }
+		if (checkss < 10000) {
+			setStatusPower(false);
+			p2aState.fgFailed = false;
+			p2aState.cnFailed = false;
+			connectionStatus("读取失败，稍后重试", "warn");
+			update_p2a_connectors();
+			update_status_banner();
+		}
 	}
 	$.ajax({ url: "/dbconf?p=ss_basic_enable", dataType: "script", cache: false, timeout: 6000,
 		error: function() { failed(); next(); },
@@ -3789,8 +4256,15 @@ function get_ss_status_data() {
 			$.ajax({ url: "/ss_status", dataType: "json", timeout: 6000, cache: false,
 				success: function(lines) {
 					if (checkss >= 10000) return;
-					E("ss_state2").innerHTML = connectionReading(lines && lines[0]);
-					E("ss_state3").innerHTML = connectionReading(lines && lines[1]);
+					var fg = parseConnectionReading(lines && lines[0]);
+					var cn = parseConnectionReading(lines && lines[1]);
+					E("ss_state2").innerHTML = fg.html;
+					E("ss_state3").innerHTML = cn.html;
+					p2aState.fgFailed = fg.failed;
+					p2aState.cnFailed = cn.failed;
+					p2aState.fgPending = exitPending && !fg.failed;
+					update_p2a_connectors();
+					update_status_banner();
 				}, error: failed, complete: next });
 		}
 	});
@@ -4444,7 +4918,6 @@ function ss_binary_update(binary_update) {
 			db_ss.ss_basic_action = "15";
 			checkss = 10001;
 			push_data({SystemCmd: "ss_v2ray_xray.sh", ss_binary_update: binary_update,
-				ss_basic_update_proxy: currentUpdateProxyValue(),
 				action_mode: " Refresh ", current_page: "Main_Ss_Content.asp"}, undefined, "更新 " + core + " 核心");
 		});
 	});
@@ -4648,51 +5121,116 @@ function set_cron(action) {
 											<textarea id="proc_status" readonly wrap="off" spellcheck="false"></textarea>
 											<div class="ss-dialog-actions"><span role="status" id="ss_diag_info"></span><button type="button" class="button_gen" id="ss_diag_refresh" onclick="get_proc_status()">重新检测</button></div>
 										</div>
-										<div id="ss_switch_show">
-											<table style="margin:0px 0px 0px 0px;" width="100%" border="1" align="center" cellpadding="4" cellspacing="0" bordercolor="#6b8fa3" class="FormTable ss-settings-table" id="ss_switch_table">
-											<colgroup><col class="ss-label-column" /><col /></colgroup>
-												<thead>
-												<tr>
-													<td colspan="2">服务状态</td>
-												</tr>
-												</thead>
-												<tr>
-												<th id="ss_switch"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(10)">代理开关</a></th>
-													<td>
-														<div class="ss-service-controls">
-															<label class="ss-service-switch" title="开启后需保存应用，关闭会立即生效"><input id="ss_basic_enable" class="switch ss-visually-hidden" type="checkbox" aria-label="启用 Shadowsocks"><span class="ss-switch-track" aria-hidden="true"></span><span class="ss-switch-text" aria-hidden="true"></span></label>
-															<span id="ss_local_version_label">当前版本：<% dbus_get_def("ss_basic_version_local", "未知"); %></span>
-														<button id="ss_check_update" type="button" class="button_gen" onclick="checkSsPackageUpdate()">检查更新</button>
-														<button id="ss_apply_plugin_update" type="button" class="button_gen" style="display:none" onclick="applySsPackageUpdate()">在线更新</button>
-														<span id="ss_update_feedback" role="status"></span>
-														<a id="ss_update_download" style="display:none" target="_blank" rel="noopener noreferrer">下载离线包</a>
-															<label class="ss-check-label"><input type="checkbox" id="ss_basic_update_proxy" name="ss_basic_update_proxy" checked />更新时通过本机代理下载</label>
-														</div>
-													</td>
-												</tr>
-                                    		</table>
-                                    	</div>
-										<section id="ss_status1" aria-labelledby="ss_runtime_title">
-											<h2 id="ss_runtime_title">运行状态 <span id="mode_state"></span></h2>
-											<div class="ss-status-grid">
-												<div class="ss-status-cell ss-connection">
-													<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(0)">国外连接</a>
-													<span class="ss-connection-values"><span id="ss_exit_foreign" class="ss-exit-ip" data-state="pending"><span class="ss-ip-tag">IPv4</span><span class="ss-ip-val">检测中…</span></span><span id="ss_state2" class="ss-probe-reading">等待读取</span></span>
-													<a class="button_gen ss-status-action" href="https://ip111.cn/" target="_blank" rel="noopener noreferrer" title="在新窗口打开 ip111.cn">分流检测 ↗</a>
+										<div id="ss_status_shell">
+											<div id="ss_switch_show">
+												<div class="ss-p2a-head">
+													<span class="ss-p2a-title" id="ss_runtime_title">服务状态</span>
+													<div class="ss-p2a-head-actions">
+														<a class="button_gen ss-head-btn" href="https://ip111.cn/" target="_blank" rel="noopener noreferrer" title="在新窗口打开 ip111.cn">分流检测 ↗</a>
+														<button id="ss_diag_open" type="button" class="button_gen ss-head-btn" aria-haspopup="dialog" onclick="get_proc_status()">详细状态</button>
+													</div>
 												</div>
-												<div class="ss-status-cell ss-connection">
-													<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(0)">国内连接</a>
-													<span class="ss-connection-values"><span id="ss_exit_domestic" class="ss-exit-ip" data-state="pending"><span class="ss-ip-tag">IPv4</span><span class="ss-ip-val">检测中…</span></span><span id="ss_state3" class="ss-probe-reading">等待读取</span></span>
-													<button id="ss_diag_open" type="button" class="button_gen ss-status-action" aria-haspopup="dialog" onclick="get_proc_status()">详细状态</button>
-												</div>
-												<div class="ss-status-cell ss-runtime-row" id="ss_state4_row">
-													<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(116)">UDP 代理</a><span id="ss_state4">等待读取</span>
-												</div>
-												<div class="ss-status-cell ss-runtime-row" id="ss_state5_row">
-													<a class="hintstyle" href="javascript:void(0);" onclick="openssHint(106)">DNS 劫持</a><span id="ss_state5">等待读取</span>
+												<div class="ss-ctrl-bar">
+													<a id="ss_switch" class="hintstyle ss-ctrl-label" href="javascript:void(0);" onclick="openssHint(10)">代理开关</a>
+													<label class="ss-service-switch" title="开启后需保存应用，关闭会立即生效"><input id="ss_basic_enable" class="switch ss-visually-hidden" type="checkbox" aria-label="启用 Shadowsocks"><span class="ss-switch-track" aria-hidden="true"></span><span class="ss-switch-text" aria-hidden="true"></span></label>
+													<span class="ss-vsep" aria-hidden="true"></span>
+													<span id="ss_local_version_label" class="ss-ver">v<% dbus_get_def("ss_basic_version_local", "未知"); %></span>
+													<button id="ss_check_update" type="button" class="button_gen ss-ctrl-btn" onclick="checkSsPackageUpdate()">检查更新</button>
+													<span id="ss_update_feedback" role="status"></span>
+													<button id="ss_apply_plugin_update" type="button" class="ss_btn ss-ctrl-btn-xs" style="display:none" onclick="applySsPackageUpdate()">在线更新</button>
+													<a id="ss_update_download" class="button_gen ss-ctrl-btn-xs" style="display:none" target="_blank" rel="noopener noreferrer">离线包 ↗</a>
 												</div>
 											</div>
-										</section>
+											<section id="ss_status1" aria-labelledby="ss_runtime_title">
+												<div id="ss_status_banner" class="ss-banner" role="status" style="display:none"></div>
+												<div id="ss_status_off" class="ss-off-bar" style="display:none">
+													<span class="ss-dot-status st-idle">代理已关闭 · 局域网按常规网络直连</span>
+													<span>开启上方开关并点击底部「保存&amp;应用」启动</span>
+												</div>
+												<div id="ss_p2a_body" class="ss-p2a-body">
+													<div class="ss-p2a-grid">
+														<div class="ss-mcard" id="ss_card_core">
+															<div class="ss-mcard-head">
+																<span class="ss-mcard-k">代理核心</span>
+																<span id="ss_core_status" class="ss-dot-status st-idle">等待读取</span>
+															</div>
+															<div class="ss-mid-block">
+																<div class="ss-hero">
+																	<span id="ss_core_name" class="ss-hero-val">—</span>
+																	<span id="ss_core_ver" class="ss-core-ver"></span>
+																</div>
+																<div class="ss-up-line">
+																	<span>已运行</span>
+																	<span id="ss_core_uptime" class="ss-up-val">—</span>
+																</div>
+															</div>
+															<div class="ss-traffic-band" title="自本次节点启动以来的代理隧道累计流量（含协议开销）">
+																<div class="ss-traffic-row">
+																	<span class="ss-traffic-k"><span class="ss-traffic-arr">↑</span>上传</span>
+																	<span id="ss_core_tx" class="ss-traffic-v">—</span>
+																</div>
+																<div class="ss-traffic-row">
+																	<span class="ss-traffic-k"><span class="ss-traffic-arr">↓</span>下载</span>
+																	<span id="ss_core_rx" class="ss-traffic-v">—</span>
+																</div>
+															</div>
+															<div class="ss-core-foot">
+																<span id="ss_core_mem" class="ss-dot-status st-idle ss-mem-readout">—</span>
+																<div id="ss_core_alerts" class="ss-core-alerts" style="display:none"></div>
+															</div>
+														</div>
+														<div class="ss-p2a-conn" aria-hidden="true">
+															<svg viewBox="0 0 20 128" preserveAspectRatio="none" fill="none">
+																<line id="ss_conn_1_line" x1="0" y1="64" x2="18" y2="64" stroke="rgba(158,176,184,.42)" stroke-width="1.25"/>
+																<circle id="ss_conn_1_dot" cx="18" cy="64" r="2" fill="rgba(158,176,184,.42)"/>
+															</svg>
+														</div>
+														<div class="ss-mcard" id="ss_state5_row">
+															<div class="ss-mcard-head">
+																<a class="hintstyle ss-mcard-k" href="javascript:void(0);" onclick="openssHint(106)">分流与 DNS</a>
+																<span id="ss_dns_status" class="ss-dot-status st-idle">等待读取</span>
+															</div>
+															<div class="ss-mid-block">
+																<div id="ss_active_node_name" class="ss-node-bold">—</div>
+																<div id="mode_state" class="ss-mode-line"></div>
+															</div>
+															<div id="ss_state5" class="ss-dns-stack">等待读取</div>
+														</div>
+														<div class="ss-p2a-conn" aria-hidden="true">
+															<svg viewBox="0 0 22 128" preserveAspectRatio="none" fill="none">
+																<path id="ss_conn_fg_path" d="M0 64 C11 64, 9 37, 20 37" stroke="rgba(102,184,224,.62)" stroke-width="1.25"/>
+																<path d="M0 64 C11 64, 9 104, 20 104" stroke="rgba(106,196,204,.55)" stroke-width="1.25"/>
+																<circle id="ss_conn_fg_dot" cx="20" cy="37" r="2" fill="rgba(102,184,224,.62)"/>
+																<circle cx="20" cy="104" r="2" fill="rgba(106,196,204,.55)"/>
+															</svg>
+														</div>
+														<div class="ss-p2a-exits">
+															<div class="ss-mcard ss-exit-card-fg" id="ss_card_fg">
+																<div class="ss-mcard-head">
+																	<a class="hintstyle ss-exit-badge" href="javascript:void(0);" onclick="openssHint(0)"><span id="ss_fg_pip" class="ss-exit-pip pip-fg"></span>国外代理</a>
+																	<span id="ss_state2" class="ss-exit-reading"><span class="ss-dot-status st-idle">等待读取</span></span>
+																</div>
+																<div class="ss-hero">
+																	<span id="ss_exit_foreign" class="ss-exit-ip ss-hero-val ss-hero-idle" data-state="pending" onclick="copyExitIp(this)">检测中…</span>
+																</div>
+																<div class="ss-foot-row" id="ss_state4_row">
+																	<div id="ss_state4" class="ss-fg-pills">等待读取</div>
+																</div>
+															</div>
+															<div class="ss-mcard ss-exit-card-cn" id="ss_card_cn">
+																<div class="ss-mcard-head">
+																	<a class="hintstyle ss-exit-badge" href="javascript:void(0);" onclick="openssHint(0)"><span class="ss-exit-pip pip-cn"></span>国内直连</a>
+																	<span id="ss_state3" class="ss-exit-reading"><span class="ss-dot-status st-idle">等待读取</span></span>
+																</div>
+																<div class="ss-hero">
+																	<span id="ss_exit_domestic" class="ss-exit-ip ss-hero-val ss-hero-idle" data-state="pending" onclick="copyExitIp(this)">检测中…</span>
+																</div>
+															</div>
+														</div>
+													</div>
+												</div>
+											</section>
+										</div>
 										<div id="tablets" role="tablist" aria-label="插件设置">
 											<button type="button" role="tab" id="show_btn1" class="show-btn1" aria-controls="tablet_1">账号设置</button>
 											<button type="button" role="tab" id="show_btn1_1" class="show-btn1_1" aria-controls="ss_node_list_table_td">节点管理</button>

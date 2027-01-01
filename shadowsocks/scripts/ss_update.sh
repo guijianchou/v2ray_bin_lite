@@ -113,18 +113,30 @@ ss_update_select_curl(){
 	ss_select_curl "$KSROOT"
 }
 
+ss_update_fetch_event(){
+	local ev="$1" a="$2" b="$3"
+	case "$ev" in
+		proxy_fail)
+			ss_update_log "通过本机代理下载失败（第 ${a}/${b} 次，curl=${SS_CURL_RC}）..."
+			;;
+		direct_fallback)
+			ss_update_log "通过本机代理连续 ${b} 次失败（curl=${a}），改用直连重试..."
+			;;
+	esac
+}
+
 ss_curl(){
 	# Usage: ss_curl OUTPUT URL
 	local output="$1" url="$2" rc=0
-	ss_download_file "$output" "$url" "$USE_PROXY" "v2ray_bin_lite-plugin-update" 15 300 "$KSROOT" || rc=$?
-	if [ "$rc" != 0 ] && [ "$USE_PROXY" = 1 ] && [ "${SS_UPDATE_NO_DIRECT_FALLBACK:-0}" != 1 ] && ss_curl_is_transport_error "$rc"; then
-		ss_update_log "通过本机代理下载失败（curl=${rc}），改用直连重试..."
-		rc=0
-		if ss_download_file "$output" "$url" 0 "v2ray_bin_lite-plugin-update" 15 300 "$KSROOT"; then
-			USE_PROXY=0
-			return 0
-		else
-			rc=$?
+	ss_fetch_proxy_first "$output" "$url" "$USE_PROXY" "v2ray_bin_lite-plugin-update" 15 300 "$KSROOT" ss_update_fetch_event || rc=$?
+	if [ "$SS_FETCH_FALLBACK_DIRECT" = 1 ]; then
+		USE_PROXY=0
+	fi
+	if [ "$rc" != 0 ]; then
+		if [ "$SS_CURL_ERR_KIND" = "github_api" ]; then
+			ss_update_log "GitHub API 接口报错（HTTP ${SS_CURL_HTTP_CODE:-$rc}），不回退直连。"
+		elif [ "$SS_CURL_ERR_KIND" = "github_http" ]; then
+			ss_update_log "GitHub 返回错误（HTTP ${SS_CURL_HTTP_CODE:-$rc}），不回退直连。"
 		fi
 	fi
 	return "$rc"
@@ -232,15 +244,11 @@ fi
 ss_update_log "下载工具：$CURL_TOOL"
 
 USE_PROXY=0
-if ss_update_proxy_wanted; then
-	if ss_update_proxy_ready; then
-		USE_PROXY=1
-		ss_update_log "将通过本机 SOCKS 127.0.0.1:23456 下载。"
-	else
-		ss_update_log "代理不可用，改用直连。"
-	fi
+if ss_update_proxy_wanted && ss_update_proxy_ready; then
+	USE_PROXY=1
+	ss_update_log "将通过本机 SOCKS 127.0.0.1:23456 下载（失败 3 次自动回退直连）。"
 else
-	ss_update_log "已关闭更新代理，使用常规网络下载。"
+	ss_update_log "代理不可用，改用直连。"
 fi
 
 LOCAL_VERSION=$(ss_read_local_version) || {

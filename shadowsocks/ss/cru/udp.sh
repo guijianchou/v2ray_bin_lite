@@ -65,6 +65,7 @@ NEW_TP_PREV_T=""
 NEW_GAME_PREV=""
 NEW_GAME_PREV_T=""
 SOCKET_SAMPLE=""
+CORE_SNAPSHOT=""
 write_out(){
 	local stamp_now cur_enable cur_state cur_token locked=0 dns_script compat_script dns_snap="" dns_state=""
 	if type flock >/dev/null 2>&1 && ( : >> "$STATE_LOCK_FILE" ) 2>/dev/null; then
@@ -83,6 +84,9 @@ write_out(){
 	dbus set ss_runtime_udp_probe_token="$TOKEN" >/dev/null 2>&1
 	dbus set ss_runtime_udp_probe_text="$PTEXT" >/dev/null 2>&1
 	dbus set ss_runtime_udp_probe_time="$(date '+%H:%M:%S')" >/dev/null 2>&1
+	if [ -n "$CORE_SNAPSHOT" ]; then
+		dbus set ss_runtime_core_snapshot="$CORE_SNAPSHOT" >/dev/null 2>&1
+	fi
 	if [ -n "$SOCKET_SAMPLE" ]; then
 		dbus set ss_runtime_udp_socket_sample="$SOCKET_SAMPLE" >/dev/null 2>&1
 	else
@@ -130,7 +134,88 @@ write_out(){
 	fi
 	exit 0
 }
+
+sample_core_runtime(){
+	local meta_file="${SS_CORE_META_FILE:-/tmp/ss_core_meta.owner}"
+	local c_gen="" c_pid="" c_stime="" c_core="" c_ver="" c_limit="" c_start_up="" c_log="" c_socks="" c_extra=""
+	local cur_stime="" alive=0 tcp3333=0 socks_ok=1 rss_kb="-" free_kb="-" up_s="-" now_up="" log_err=0
+	local tcp_pkts="-" tx_b="-" rx_b="-" traffic_pair="" nat_out="" mangle_out="" c_state="ok" sample_time=""
+	[ -r "$meta_file" ] || return 0
+	read -r c_gen c_pid c_stime c_core c_ver c_limit c_start_up c_log c_socks c_extra < "$meta_file" || return 0
+	[ -z "$c_extra" ] || return 0
+	case "$c_pid:$c_stime:$c_limit:$c_start_up" in *[!0-9:]*|:*|*::*|*:) return 0 ;; esac
+	case "$c_core" in ''|*[!0-9A-Za-z._-]*) return 0 ;; esac
+	case "$c_ver" in ''|*[!0-9A-Za-z._-]*) c_ver="-" ;; esac
+	cur_stime=$(ss_process_start_time "$c_pid" 2>/dev/null) || cur_stime=""
+	if [ -n "$cur_stime" ] && [ "$cur_stime" = "$c_stime" ]; then
+		alive=1
+		if ss_process_ports_ready "$c_pid" 3333 "" >/dev/null 2>&1; then
+			tcp3333=1
+		fi
+		if [ -r "/proc/$c_pid/status" ]; then
+			rss_kb=$(awk '/^VmRSS:/ {print $2; exit}' "/proc/$c_pid/status" 2>/dev/null)
+			case "$rss_kb" in ''|*[!0-9]*) rss_kb="-" ;; esac
+		fi
+		now_up=$(cut -d. -f1 "${SS_UPTIME_FILE:-/proc/uptime}" 2>/dev/null)
+		case "$now_up" in
+			''|*[!0-9]*) up_s="-" ;;
+			*)
+				if [ "$now_up" -ge "$c_start_up" ]; then
+					up_s=$((now_up - c_start_up))
+				else
+					up_s=0
+				fi
+				;;
+		esac
+	fi
+	if [ "$c_socks" = "23456" ]; then
+		ss_tcp_listening 23456 >/dev/null 2>&1 && socks_ok=1 || socks_ok=0
+	fi
+	if [ -r "${SS_MEMINFO_FILE:-/proc/meminfo}" ]; then
+		free_kb=$(awk '/^(MemFree|Buffers|Cached):/ {s+=$2; ok=1} END {if(ok) printf "%.0f", s}' "${SS_MEMINFO_FILE:-/proc/meminfo}" 2>/dev/null)
+		case "$free_kb" in ''|*[!0-9]*) free_kb="-" ;; esac
+	fi
+	if [ -n "$c_log" ] && [ "$c_log" != "-" ] && [ -s "$c_log" ]; then
+		log_err=1
+	fi
+	if nat_out=$(iptables -t nat -nvxL 2>/dev/null); then
+		tcp_pkts=$(printf '%s\n' "$nat_out" | awk '
+			/^Chain SHADOWSOCKS_(GFW|CHN|GAM|GLO|HOM|OUT) / { in_c=1; next }
+			/^Chain / { in_c=0; next }
+			in_c && $3=="REDIRECT" && /3333/ { s += $1 + 0; ok=1 }
+			END { if (ok) printf "%.0f", s; else print "0" }
+		')
+		case "$tcp_pkts" in ''|*[!0-9]*) tcp_pkts="-" ;; esac
+	fi
+	if mangle_out=$(iptables -t mangle -nvxL 2>/dev/null); then
+		traffic_pair=$(printf '%s\n' "$mangle_out" | awk '
+			/^Chain SHADOWSOCKS_STAT_OUT / { c="out"; has_out=1; next }
+			/^Chain SHADOWSOCKS_STAT_IN /  { c="in";  has_in=1;  next }
+			/^Chain / { c=""; next }
+			c=="out" && $3=="RETURN" { tx += $2 + 0 }
+			c=="in"  && $3=="RETURN" { rx += $2 + 0 }
+			END { if (has_out && has_in) printf "%.0f %.0f", tx + 0, rx + 0; else printf "- -" }
+		')
+		tx_b=${traffic_pair%% *}
+		rx_b=${traffic_pair#* }
+		case "$tx_b" in ''|*[!0-9]*) tx_b="-" ;; esac
+		case "$rx_b" in ''|*[!0-9]*) rx_b="-" ;; esac
+	fi
+	if [ "$alive" != "1" ] || [ "$tcp3333" != "1" ]; then
+		c_state="crit"
+	elif [ "$log_err" = "1" ]; then
+		c_state="warn"
+	elif [ "$c_limit" -gt 0 ] && [ "$rss_kb" != "-" ] && awk -v r="$rss_kb" -v lim="$c_limit" 'BEGIN { exit !((r + 0) * 100 >= (lim + 0) * 1024 * 80) }' </dev/null; then
+		c_state="warn"
+	elif [ "$free_kb" != "-" ] && [ "$free_kb" -lt 30720 ]; then
+		c_state="warn"
+	fi
+	sample_time=$(date '+%H:%M:%S' 2>/dev/null || echo '--:--:--')
+	CORE_SNAPSHOT="v=1 gen=$c_gen core=$c_core ver=$c_ver state=$c_state alive=$alive tcp3333=$tcp3333 socks=$socks_ok rss_kb=$rss_kb free_kb=$free_kb limit_mb=$c_limit up_s=$up_s log_err=$log_err tcp_pkts=$tcp_pkts tx_b=$tx_b rx_b=$rx_b time=$sample_time"
+}
+
 [ "$ENABLE" = "1" ] || { PTEXT="插件未启用"; write_out; }
+sample_core_runtime
 case "$STATE" in
 	""|disabled|off) PTEXT="当前未启用UDP透明代理"; write_out ;;
 	degraded_node|degraded_plugin) PROBE=unsupported; PTEXT="$STATE_TEXT"; write_out ;;

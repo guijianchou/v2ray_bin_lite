@@ -295,16 +295,19 @@ printf 'OK_STOP_RC=%s\\n' "$rc_ok"
             prog = f"""
 const db_ss = {json.dumps(db_map)};
 const udp_runtime = db_ss;
+const p2aState = {{ coreTone: 'ok' }};
 function udp_rt(k) {{ return udp_runtime[k] || ""; }}
 function tableText(v) {{ return String(v); }}
 const nodes = {{}};
-function E(id) {{ return nodes[id] || (nodes[id]={{innerHTML:'',title:'',attrs:{{}},setAttribute(k,v){{this.attrs[k]=v;}}}}); }}
+function E(id) {{ return nodes[id] || (nodes[id]={{innerHTML:'',textContent:'',title:'',className:'',attrs:{{}},setAttribute(k,v){{this.attrs[k]=v;}}}}); }}
 {extract_js_fn("parseRuntimeMeta")}
-{extract_js_fn("statusChip")}
+{extract_js_fn("resolveActiveNodeName")}
+{extract_js_fn("resolveDnsModeName")}
+{extract_js_fn("dotPillHtml")}
 {extract_js_fn("runtimeIndicator")}
 {extract_js_fn("update_dns_indicator")}
 update_dns_indicator();
-console.log(JSON.stringify(nodes.ss_state5));
+console.log(JSON.stringify({{ state5: nodes.ss_state5, status: nodes.ss_dns_status }}));
 """
             res = subprocess.run([node, "-e", prog], text=True, capture_output=True, timeout=10)
             self.assertEqual(res.returncode, 0, res.stderr)
@@ -367,13 +370,14 @@ show_dns
                 final_db = {p.name: p.read_text() for p in base.iterdir()
                             if p.is_file() and p.name.startswith("ss_")}
                 rendered = render_dns_ui(final_db)
-                self.assertNotIn("实际 DNS 解析正常", rendered["title"])
+                self.assertNotIn("实际 DNS 解析正常", rendered["state5"]["title"])
                 if fail_key == "ss_runtime_dns_snapshot":
-                    self.assertIn("DNS 状态未确认", rendered["innerHTML"])
+                    self.assertIn("待确认", rendered["status"]["innerHTML"])
+                    self.assertIn("快照无效", rendered["state5"]["title"])
                     self.assertIn("ss_runtime_dns_query_state = [unknown]", res.stdout)
                 else:
-                    self.assertIn("DNS 查询超时或失败", rendered["innerHTML"])
-                    self.assertIn("github.com:no_ipv4", rendered["title"])
+                    self.assertIn("解析超时", rendered["status"]["innerHTML"])
+                    self.assertIn("github.com:no_ipv4", rendered["state5"]["title"])
                     self.assertIn("ss_runtime_dns_query_state = [degraded]", res.stdout)
                     self.assertIn("state=degraded", final_db.get("ss_runtime_dns_snapshot", ""))
 
@@ -405,8 +409,8 @@ printf 'UDP_SEES=%s\\n' "$dns_state"
                 "ss_runtime_dns_query_state": "ready",
                 "ss_runtime_dns_query_time": "01:00:00",
             })
-            self.assertIn("DNS 状态未确认", rendered["innerHTML"])
-            self.assertNotIn("实际 DNS 解析正常", rendered["title"])
+            self.assertIn("待确认", rendered["status"]["innerHTML"])
+            self.assertNotIn("实际 DNS 解析正常", rendered["state5"]["title"])
 
     def test_r04_quic_reverse_gate_double_failure_recovers_only_with_valid_txn(self):
         """F546-R04 (P2): Reverse baseline-save + rollback double failure recovers via owner txn, rejecting external gates."""
@@ -746,13 +750,12 @@ commit_non_path_error "$PROBE_CLASS" "$PROBE_REASON" "$now_up"
         self.assertIsNotNone(node, "Node.js required for production update_udp_indicator check")
         prog = f"""
 function tableText(v) {{ return String(v); }}
+const p2aState = {{ coreTcpPkts: "—" }};
 const nodes = {{}};
 function E(id) {{ return nodes[id] || (nodes[id]={{innerHTML:'',title:'',attrs:{{}},setAttribute(k,v){{this.attrs[k]=v;}}}}); }}
 let cur = {{}};
 function udp_rt(k) {{ return cur[k] || ""; }}
 {extract_js_fn("parseRuntimeMeta")}
-{extract_js_fn("statusChip")}
-{extract_js_fn("statusMetric")}
 {extract_js_fn("runtimePacketCount")}
 {extract_js_fn("runtimeIndicator")}
 {extract_js_fn("update_udp_indicator")}

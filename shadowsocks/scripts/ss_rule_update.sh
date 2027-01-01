@@ -8,18 +8,22 @@
 eval `dbus export ss`
 source /koolshare/scripts/base.sh
 . "$(dirname "$0")/ss_compat.sh"
+rule_fetch_event(){
+	local ev="$1" a="$2" b="$3"
+	case "$ev" in
+		proxy_fail)
+			echo_date "通过本机代理下载失败（第 ${a}/${b} 次，curl=${SS_CURL_RC}）..."
+			;;
+		direct_fallback)
+			echo_date "通过本机代理连续 ${b} 次失败（curl=${a}），改用直连重试..."
+			;;
+	esac
+}
 download_rule_file(){
 	local url="$1" path="$2" rc=0
-	ss_download_file "$path" "$url" "$use_proxy" "v2ray_bin_lite-rule-update" 15 120 /koolshare || rc=$?
-	if [ "$rc" != 0 ] && [ "$use_proxy" = 1 ] && ss_curl_is_transport_error "$rc"; then
-		echo_date "通过本机代理下载失败（curl=${rc}），改用直连重试..."
-		rc=0
-		if ss_download_file "$path" "$url" 0 "v2ray_bin_lite-rule-update" 15 120 /koolshare; then
-			use_proxy=0
-			return 0
-		else
-			rc=$?
-		fi
+	ss_fetch_proxy_first "$path" "$url" "$use_proxy" "v2ray_bin_lite-rule-update" 15 120 /koolshare rule_fetch_event || rc=$?
+	if [ "$SS_FETCH_FALLBACK_DIRECT" = 1 ]; then
+		use_proxy=0
 	fi
 	return "$rc"
 }
@@ -30,15 +34,11 @@ start_update(){
 		echo_date "找不到可用的下载工具（ss-curl 或 curl），已中止。"
 		return 1
 	fi
-	if ss_update_proxy_wanted; then
-		if ss_update_proxy_ready; then
-			use_proxy=1
-			echo_date "将通过本机 SOCKS 127.0.0.1:23456 下载..."
-		else
-			echo_date "代理不可用，改用直连。"
-		fi
+	if ss_update_proxy_wanted && ss_update_proxy_ready; then
+		use_proxy=1
+		echo_date "将通过本机 SOCKS 127.0.0.1:23456 下载（失败 3 次自动回退直连）..."
 	else
-		echo_date "已关闭更新代理，使用常规网络下载..."
+		echo_date "代理不可用，改用直连。"
 	fi
 	# version dectet
     version_gfwlist1=$(sed -n 1p /koolshare/ss/rules/version | awk '{print $1}')

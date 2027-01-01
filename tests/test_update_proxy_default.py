@@ -41,10 +41,10 @@ class UpdateProxyDefaultTests(unittest.TestCase):
         result = subprocess.run(["/bin/sh", "-c", script], text=True, capture_output=True, check=True)
         return result.stdout.split()
 
-    def test_unset_and_empty_want_proxy_and_only_explicit_zero_disables_it(self):
+    def test_proxy_first_is_always_wanted_regardless_of_legacy_dbus_value(self):
         self.assertEqual(self.helper("", True), ["wanted", "ready"])
         self.assertEqual(self.helper("1", False), ["wanted", "down"])
-        self.assertEqual(self.helper("0", True), ["direct", "ready"])
+        self.assertEqual(self.helper("0", True), ["wanted", "ready"])
 
     def test_install_does_not_reset_update_proxy_to_direct(self):
         text = INSTALL.read_text(encoding="utf-8")
@@ -55,6 +55,7 @@ class UpdateProxyDefaultTests(unittest.TestCase):
         for path in (RULES, CORE, UPDATE):
             text = path.read_text(encoding="utf-8")
             self.assertIn("ss_update_proxy_wanted", text)
+            self.assertIn("ss_fetch_proxy_first", text)
             self.assertIn("代理不可用，改用直连", text)
             self.assertNotIn('ss_basic_update_proxy" = 1', text)
 
@@ -108,11 +109,11 @@ class UpdateProxyDefaultTests(unittest.TestCase):
         self.assertIn("--socks5-hostname 127.0.0.1:23456", curl_log)
         self.assertEqual(leftovers, [])
 
-    def test_explicit_zero_downloads_directly_even_when_proxy_is_listening(self):
+    def test_legacy_zero_still_prefers_local_socks_proxy_when_listening(self):
         result, log, curl_log, installed, leftovers = self.run_plugin("0", True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr + log)
-        self.assertIn("已关闭更新代理", log)
-        self.assertNotIn("--socks5-hostname", curl_log)
+        self.assertIn("127.0.0.1:23456", log)
+        self.assertIn("--socks5-hostname 127.0.0.1:23456", curl_log)
 
     def test_unavailable_proxy_falls_back_to_direct_download(self):
         result, log, curl_log, installed, leftovers = self.run_plugin(None, False)

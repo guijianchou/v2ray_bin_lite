@@ -78,45 +78,40 @@ if ! ss_select_curl /koolshare; then
 	exit 1
 fi
 use_proxy=0
-if ss_update_proxy_wanted; then
-	if ss_update_proxy_ready; then
-		use_proxy=1
-		echo_date "将通过本机 SOCKS 127.0.0.1:23456 下载核心。"
-	else
-		echo_date "代理不可用，改用直连。"
-	fi
+if ss_update_proxy_wanted && ss_update_proxy_ready; then
+	use_proxy=1
+	echo_date "将通过本机 SOCKS 127.0.0.1:23456 下载核心（失败 3 次自动回退直连）。"
 else
-	echo_date "已关闭更新代理，使用常规网络下载。"
+	echo_date "代理不可用，改用直连。"
 fi
+
+core_fetch_event(){
+	local ev="$1" a="$2" b="$3"
+	case "$ev" in
+		proxy_fail)
+			echo_date "通过本机代理下载失败（第 ${a}/${b} 次，curl=${SS_CURL_RC}）..."
+			;;
+		direct_fallback)
+			echo_date "通过本机代理连续 ${b} 次失败（curl=${a}），改用直连重试..."
+			;;
+	esac
+}
 
 download_core_file(){
 	local url="$1" output="$2" rc=0
-	ss_download_file "$output" "$url" "$use_proxy" "v2ray_bin_lite-core-update" 15 300 /koolshare || rc=$?
-	if [ "$rc" != 0 ] && [ "$use_proxy" = 1 ] && ss_curl_is_transport_error "$rc"; then
-		echo_date "通过本机代理下载失败（curl=${rc}），改用直连重试..."
-		rc=0
-		if ss_download_file "$output" "$url" 0 "v2ray_bin_lite-core-update" 15 300 /koolshare; then
-			use_proxy=0
-			return 0
-		else
-			rc=$?
-		fi
+	ss_fetch_proxy_first "$output" "$url" "$use_proxy" "v2ray_bin_lite-core-update" 15 300 /koolshare core_fetch_event || rc=$?
+	if [ "$SS_FETCH_FALLBACK_DIRECT" = 1 ]; then
+		use_proxy=0
 	fi
 	return "$rc"
 }
 
 download_core_text(){
 	local url="$1" output="$2" rc=0
-	ss_download_file "-" "$url" "$use_proxy" "v2ray_bin_lite-core-update" 15 60 /koolshare > "$output" || rc=$?
-	if [ "$rc" != 0 ] && [ "$use_proxy" = 1 ] && ss_curl_is_transport_error "$rc"; then
-		echo_date "通过本机代理下载失败（curl=${rc}），改用直连重试..."
-		rc=0
-		if ss_download_file "-" "$url" 0 "v2ray_bin_lite-core-update" 15 60 /koolshare > "$output"; then
-			use_proxy=0
-			return 0
-		else
-			rc=$?
-		fi
+	ss_fetch_proxy_first "-" "$url" "$use_proxy" "v2ray_bin_lite-core-update" 15 60 /koolshare "" > "$output" || rc=$?
+	if [ "$SS_FETCH_FALLBACK_DIRECT" = 1 ]; then
+		echo_date "通过本机代理连续 ${SS_FETCH_PROXY_TRIES:-3} 次失败，已改用直连重试。"
+		use_proxy=0
 	fi
 	[ "$rc" = 0 ] || rm -f "$output" >/dev/null 2>&1
 	return "$rc"

@@ -799,6 +799,29 @@ get_dns_name() {
 	esac
 }
 
+ss_dns_mode_label(){
+	[ "$ss_basic_mode" = "6" ] && { echo "直连DNS"; return 0; }
+	case "$1" in
+		1) echo "cdns" ;;
+		2) echo "chinadns2" ;;
+		3) echo "dns2socks" ;;
+		4)
+			if [ "$ss_basic_type" = "1" ] || [ -n "$ss_basic_rss_obfs" ]; then
+				echo "ssr-tunnel"
+			else
+				echo "ss-tunnel"
+			fi
+			;;
+		5) echo "chinadns1" ;;
+		6) echo "https_dns_proxy" ;;
+		7) echo "v2ray_dns" ;;
+		8) echo "直连DNS" ;;
+		9) echo "SmartDNS" ;;
+		10) echo "ChinaDNS-NG" ;;
+		*) echo "dns2socks" ;;
+	esac
+}
+
 start_sslocal(){
 	[ "$SS_DNS_SOCKS_READY" != 1 ] || return 0
 	local status=0 pidfile=/var/run/sslocal1.pid
@@ -860,6 +883,9 @@ ss_dns_launch(){
 start_dns(){
 	local client_ip public_ip ss_real_server_ip dns_config
 	ss_dns_normalize_mode
+	if type ss_dns_mode_label >/dev/null 2>&1; then
+		dbus set ss_runtime_dns_mode="$(ss_dns_mode_label "$ss_foreign_dns")" >/dev/null 2>&1
+	fi
 	case "$ss_foreign_dns" in
 		1)
 			dns_config=/tmp/ss-cdns.json
@@ -2039,6 +2065,129 @@ ss_publish_quic_owner(){
 	return 1
 }
 
+ss_core_identity(){
+	local memlimit="" ver="" bin_dir="${SS_BIN_DIR:-/koolshare/bin}"
+	SS_CORE_LABEL="SS"
+	SS_CORE_BIN="ss-redir"
+	SS_CORE_VER="-"
+	SS_CORE_LIMIT_MB=0
+	SS_CORE_LOG="-"
+	case "$ss_basic_type:$ss_basic_trojan_binary" in
+		0:*)
+			if [ "$SS2022" = "Y" ]; then
+				SS_CORE_LABEL="Xray"; SS_CORE_BIN="xray"; SS_CORE_LOG="/tmp/v2ray_log.log"
+			else
+				SS_CORE_LABEL="SS"; SS_CORE_BIN="ss-redir"
+			fi
+			;;
+		1:*)
+			SS_CORE_LABEL="SSR"; SS_CORE_BIN="rss-redir"
+			;;
+		3:*|4:Trojan|4:Trojan-Go)
+			SS_CORE_LABEL="Xray"; SS_CORE_BIN="xray"; SS_CORE_LOG="/tmp/v2ray_log.log"
+			;;
+		4:Hysteria2)
+			SS_CORE_LABEL="HY2"; SS_CORE_BIN="hysteria"
+			;;
+		4:AnyTLS)
+			SS_CORE_LABEL="AnyTLS"; SS_CORE_BIN="anytls"; SS_CORE_LOG="/tmp/anytls.log"
+			;;
+		5:*)
+			SS_CORE_LABEL="Naive"; SS_CORE_BIN="naive"
+			;;
+	esac
+	if [ "$SS_CORE_LABEL" = "Xray" ]; then
+		memlimit=$(ss_xray_memlimit 2>/dev/null)
+		memlimit=${memlimit%MiB}
+		case "$memlimit" in ''|*[!0-9]*) memlimit=80 ;; esac
+		SS_CORE_LIMIT_MB="$memlimit"
+	fi
+	if type dbus >/dev/null 2>&1; then
+		case "$SS_CORE_BIN" in
+			xray|hysteria|naive|anytls)
+				ver=$(dbus get "ss_basic_${SS_CORE_BIN}_version" 2>/dev/null)
+				;;
+		esac
+	fi
+	if [ -z "$ver" ] && [ -x "$bin_dir/$SS_CORE_BIN" ]; then
+		case "$SS_CORE_BIN" in
+			xray|naive)
+				ver=$("$bin_dir/$SS_CORE_BIN" -version 2>/dev/null | head -n 1 | awk '{sub(/^v/, "", $2); print $2}')
+				;;
+			hysteria)
+				ver=$("$bin_dir/$SS_CORE_BIN" version 2>/dev/null | awk '/Version:/ {sub(/^v/, "", $2); print $2; exit}')
+				;;
+			anytls)
+				ver=$("$bin_dir/$SS_CORE_BIN" -version 2>/dev/null | head -n 1 | awk '{sub(/^v/, "", $NF); print $NF}')
+				;;
+			ss-redir|rss-redir)
+				ver=$("$bin_dir/$SS_CORE_BIN" -h 2>&1 | awk '/shadowsocks/ {print $2; exit}')
+				;;
+		esac
+		ver=${ver#v}
+		case "$ver" in
+			''|*[!0-9A-Za-z._-]*) ver="" ;;
+			*)
+				if type dbus >/dev/null 2>&1; then
+					case "$SS_CORE_BIN" in
+						xray|hysteria|naive|anytls)
+							dbus set "ss_basic_${SS_CORE_BIN}_version=$ver" >/dev/null 2>&1
+							;;
+					esac
+				fi
+				;;
+		esac
+	fi
+	ver=${ver#v}
+	case "$ver" in ''|*[!0-9A-Za-z._-]*) ver="-" ;; esac
+	SS_CORE_VER="$ver"
+}
+
+ss_publish_core_meta(){
+	local gen="$1" file="${SS_CORE_META_FILE:-/tmp/ss_core_meta.owner}"
+	local start_up=0 rss_kb="-" free_kb="-" log_err=0 socks_port=0 socks_ok=1 c_state="ok" now="" tx_init="-" rx_init="-"
+	[ -n "$SS_EXIT_CORE_PID" ] && [ -n "$SS_EXIT_CORE_TIME" ] || return 0
+	ss_core_identity
+	start_up=$(cut -d. -f1 "${SS_UPTIME_FILE:-/proc/uptime}" 2>/dev/null)
+	case "$start_up" in ''|*[!0-9]*) start_up=0 ;; esac
+	[ "${SS_EXIT_PORT:-0}" = "23456" ] && socks_port=23456
+	if (umask 077; printf '%s %s %s %s %s %s %s %s %s\n' \
+		"$gen" "$SS_EXIT_CORE_PID" "$SS_EXIT_CORE_TIME" \
+		"$SS_CORE_LABEL" "$SS_CORE_VER" "$SS_CORE_LIMIT_MB" \
+		"$start_up" "$SS_CORE_LOG" "$socks_port" >"$file.$$") && mv -f "$file.$$" "$file"; then
+		:
+	else
+		rm -f "$file.$$" >/dev/null 2>&1
+	fi
+	if [ -r "/proc/$SS_EXIT_CORE_PID/status" ]; then
+		rss_kb=$(awk '/^VmRSS:/ {print $2; exit}' "/proc/$SS_EXIT_CORE_PID/status" 2>/dev/null)
+		case "$rss_kb" in ''|*[!0-9]*) rss_kb="-" ;; esac
+	fi
+	if [ -r "${SS_MEMINFO_FILE:-/proc/meminfo}" ]; then
+		free_kb=$(awk '/^(MemFree|Buffers|Cached):/ {s+=$2; ok=1} END {if(ok) printf "%.0f", s}' "${SS_MEMINFO_FILE:-/proc/meminfo}" 2>/dev/null)
+		case "$free_kb" in ''|*[!0-9]*) free_kb="-" ;; esac
+	fi
+	if [ "$SS_CORE_LOG" != "-" ] && [ -s "$SS_CORE_LOG" ]; then
+		log_err=1
+	fi
+	if [ "$log_err" = 1 ]; then
+		c_state="warn"
+	elif [ "$SS_CORE_LIMIT_MB" -gt 0 ] && [ "$rss_kb" != "-" ]; then
+		if [ $((rss_kb * 100)) -ge $((SS_CORE_LIMIT_MB * 1024 * 80)) ]; then
+			c_state="warn"
+		fi
+	fi
+	if [ "$c_state" = "ok" ] && [ "$free_kb" != "-" ] && [ "$free_kb" -lt 30720 ]; then
+		c_state="warn"
+	fi
+	if [ "${SS_TRAFFIC_STATS_ACTIVE:-0}" = "1" ]; then
+		tx_init="0"
+		rx_init="0"
+	fi
+	now=$(date '+%H:%M:%S' 2>/dev/null || echo '--:--:--')
+	dbus set "ss_runtime_core_snapshot=v=1 gen=$gen core=$SS_CORE_LABEL ver=$SS_CORE_VER state=$c_state alive=1 tcp3333=1 socks=$socks_ok rss_kb=$rss_kb free_kb=$free_kb limit_mb=$SS_CORE_LIMIT_MB up_s=0 log_err=$log_err tcp_pkts=0 tx_b=$tx_init rx_b=$rx_init time=$now" >/dev/null 2>&1
+}
+
 start_xray() {
 	# xray start
 	cd /koolshare/bin
@@ -2487,6 +2636,7 @@ flush_nat(){
 	fi
 
 	iptables -t mangle -D QOSO0 -m mark --mark "$ip_prefix_hex" -j RETURN >/dev/null 2>&1
+	clear_traffic_stats
 	# 清理 filter/FORWARD 的兜底 guard 及其 ACL 模式链（IPv4）。
 	clear_forward_guard
 	clear_quic_guard
@@ -3770,6 +3920,109 @@ set_ss_trigger_job(){
 	fi
 }
 
+clear_traffic_stats(){
+	local n=0
+	SS_TRAFFIC_STATS_ACTIVE=0
+	while [ "$n" -lt 16 ] && iptables -t mangle -D INPUT -j SHADOWSOCKS_STAT_IN >/dev/null 2>&1; do n=$((n + 1)); done
+	n=0
+	while [ "$n" -lt 16 ] && iptables -t mangle -D OUTPUT -j SHADOWSOCKS_STAT_OUT >/dev/null 2>&1; do n=$((n + 1)); done
+	iptables -t mangle -F SHADOWSOCKS_STAT_IN >/dev/null 2>&1
+	iptables -t mangle -X SHADOWSOCKS_STAT_IN >/dev/null 2>&1
+	iptables -t mangle -F SHADOWSOCKS_STAT_OUT >/dev/null 2>&1
+	iptables -t mangle -X SHADOWSOCKS_STAT_OUT >/dev/null 2>&1
+	return 0
+}
+
+ss_stat_add_port_rules(){
+	local ip="$1" proto="$2" port_spec="$3" old_ifs="$IFS" seg="" ipt_seg="" p1="" p2="" added=0
+	if [ -z "$port_spec" ]; then
+		iptables -t mangle -A SHADOWSOCKS_STAT_OUT -d "$ip" -p "$proto" -j RETURN >/dev/null 2>&1 || return 1
+		iptables -t mangle -A SHADOWSOCKS_STAT_IN -s "$ip" -p "$proto" -j RETURN >/dev/null 2>&1 || return 1
+		return 0
+	fi
+	IFS=,
+	for seg in $port_spec; do
+		IFS="$old_ifs"
+		seg=$(printf '%s' "$seg" | tr -d ' 	')
+		[ -n "$seg" ] || { IFS=,; continue; }
+		ipt_seg=$(printf '%s' "$seg" | tr '-' ':')
+		case "$ipt_seg" in
+			*:*)
+				p1=${ipt_seg%%:*}; p2=${ipt_seg#*:}
+				case "$p1:$p2" in *[!0-9:]*|:*|*:) IFS="$old_ifs"; return 1 ;; esac
+				[ "$p1" -ge 1 ] && [ "$p2" -le 65535 ] && [ "$p1" -le "$p2" ] || { IFS="$old_ifs"; return 1; }
+				;;
+			*)
+				case "$ipt_seg" in ''|*[!0-9]*) IFS="$old_ifs"; return 1 ;; esac
+				[ "$ipt_seg" -ge 1 ] && [ "$ipt_seg" -le 65535 ] || { IFS="$old_ifs"; return 1; }
+				;;
+		esac
+		iptables -t mangle -A SHADOWSOCKS_STAT_OUT -d "$ip" -p "$proto" --dport "$ipt_seg" -j RETURN >/dev/null 2>&1 || { IFS="$old_ifs"; return 1; }
+		iptables -t mangle -A SHADOWSOCKS_STAT_IN -s "$ip" -p "$proto" --sport "$ipt_seg" -j RETURN >/dev/null 2>&1 || { IFS="$old_ifs"; return 1; }
+		added=1
+		IFS=,
+	done
+	IFS="$old_ifs"
+	[ "$added" = 1 ]
+}
+
+apply_traffic_stats(){
+	local raw_ips="" unique_ips="" ip="" count=0 stat_protos="" stat_ports="" proto="" added=0
+	clear_traffic_stats
+	raw_ips="${ss_basic_server_ip:-} ${SS_SERVER_BOOTSTRAP_IPS:-}"
+	for ip in $raw_ips; do
+		case "$ip" in
+			*[!0-9.]*|''|*..*|.*|*.) continue ;;
+		esac
+		printf '%s\n' "$ip" | awk -F . 'NF==4 {for(i=1;i<=4;i++) if($i !~ /^[0-9]+$/ || $i>255) exit 1; if($1>0 && $1<224) ok=1} END {exit !ok}' || continue
+		case " $unique_ips " in *" $ip "*) continue ;; esac
+		unique_ips="${unique_ips:+$unique_ips }$ip"
+		count=$((count + 1))
+		[ "$count" -ge 8 ] && break
+	done
+	[ -n "$unique_ips" ] || return 0
+	case "$ss_basic_type:$ss_basic_trojan_binary" in
+		4:Hysteria2)
+			stat_protos="udp"
+			stat_ports="${HY2_PROFILE_PORT:-$ss_basic_port}"
+			;;
+		3:*)
+			stat_protos="tcp udp"
+			if [ "$ss_basic_v2ray_use_json" = "1" ] && [ -r "$V2RAY_CONFIG_FILE" ] && type jq >/dev/null 2>&1; then
+				stat_ports=$(jq -r '(.outbounds // [] | map(select((.protocol // "") != "freedom" or (.tag // "") != "fragment")) | .[0] // {}) | (.settings.vnext[0].port // .settings.servers[0].port // empty)' "$V2RAY_CONFIG_FILE" 2>/dev/null)
+			else
+				stat_ports="$ss_basic_port"
+			fi
+			;;
+		*)
+			stat_protos="tcp udp"
+			stat_ports="$ss_basic_port"
+			;;
+	esac
+	if ! iptables -t mangle -N SHADOWSOCKS_STAT_OUT >/dev/null 2>&1 ||
+		! iptables -t mangle -N SHADOWSOCKS_STAT_IN >/dev/null 2>&1; then
+		clear_traffic_stats
+		return 1
+	fi
+	for ip in $unique_ips; do
+		for proto in $stat_protos; do
+			if ! ss_stat_add_port_rules "$ip" "$proto" "$stat_ports"; then
+				clear_traffic_stats
+				return 1
+			fi
+			added=1
+		done
+	done
+	if [ "$added" != 1 ] ||
+		! iptables -t mangle -I OUTPUT 1 -j SHADOWSOCKS_STAT_OUT >/dev/null 2>&1 ||
+		! iptables -t mangle -I INPUT 1 -j SHADOWSOCKS_STAT_IN >/dev/null 2>&1; then
+		clear_traffic_stats
+		return 1
+	fi
+	SS_TRAFFIC_STATS_ACTIVE=1
+	return 0
+}
+
 load_nat(){
 	nat_ready=$(iptables -t nat -L PREROUTING -v -n --line-numbers|grep -v PREROUTING|grep -v destination)
 	i=120
@@ -3792,6 +4045,8 @@ load_nat(){
 	apply_nat_rules || return 1
 	# DNS劫持是独立事务：失败状态必须保留，不能用关闭插件掩盖；TCP错误仍向上传播。
 	chromecast || echo_date "警告：DNS劫持未就绪，请查看DNS运行状态；已建立的代理规则保持运行。"
+	# 本次节点会话流量纯计数规则为可观测性附属项，失败不影响主代理。
+	apply_traffic_stats || true
 	return 0
 }
 
@@ -3943,10 +4198,12 @@ disable_ss(){
 	dbus remove ss_runtime_exit_report >/dev/null 2>&1
 	dbus remove ss_runtime_exit_meta >/dev/null 2>&1
 	dbus remove ss_runtime_exit_snapshot >/dev/null 2>&1
+	dbus remove ss_runtime_core_snapshot >/dev/null 2>&1
+	dbus remove ss_runtime_dns_mode >/dev/null 2>&1
 	dbus remove ss_runtime_quic_state >/dev/null 2>&1
 	dbus remove ss_runtime_quic_policy >/dev/null 2>&1
 	dbus remove ss_runtime_quic_meta >/dev/null 2>&1
-	rm -f "${SS_QUIC_OWNER_FILE:-/tmp/ss_quic_probe.owner}" >/dev/null 2>&1
+	rm -f "${SS_QUIC_OWNER_FILE:-/tmp/ss_quic_probe.owner}" "${SS_CORE_META_FILE:-/tmp/ss_core_meta.owner}" >/dev/null 2>&1
 	echo_date ======================= 梅林固件 - 【科学上网】 ========================
 	echo_date
 	echo_date ------------------------- 关闭【科学上网】 -----------------------------
@@ -3980,7 +4237,9 @@ disable_ss(){
 	dbus remove ss_runtime_dns_query_source >/dev/null 2>&1
 	dbus remove ss_runtime_dns_query_reason >/dev/null 2>&1
 	dbus remove ss_runtime_dns_snapshot >/dev/null 2>&1
-	rm -f "${SS_DNS_RECHECK_STAMP:-/tmp/ss_dns_recheck.last}" >/dev/null 2>&1
+	dbus remove ss_runtime_dns_mode >/dev/null 2>&1
+	dbus remove ss_runtime_core_snapshot >/dev/null 2>&1
+	rm -f "${SS_DNS_RECHECK_STAMP:-/tmp/ss_dns_recheck.last}" "${SS_CORE_META_FILE:-/tmp/ss_core_meta.owner}" >/dev/null 2>&1
 	# fastlookup 状态也要复位：上面已经卸载，界面不能继续显示已挂载。
 	dbus set ss_runtime_dns_fastlookup="off" >/dev/null 2>&1
 	ss_stage_elapsed "恢复 DNS 与停止任务"
@@ -4067,6 +4326,7 @@ ss_precheck_candidate_config(){
 apply_ss(){
 	HY2_APPLY_PROFILE=""
 	SS_DNS_SOCKS_READY=0
+	SS_TRAFFIC_STATS_ACTIVE=0
 	SS_XRAY_BIN_MD5_CACHE=1
 	SS_XRAY_BIN_MD5_PATH=""
 	SS_XRAY_BIN_MD5_VAL=""
@@ -4094,10 +4354,12 @@ apply_ss(){
 	dbus remove ss_runtime_exit_report >/dev/null 2>&1
 	dbus remove ss_runtime_exit_meta >/dev/null 2>&1
 	dbus remove ss_runtime_exit_snapshot >/dev/null 2>&1
+	dbus remove ss_runtime_core_snapshot >/dev/null 2>&1
+	dbus remove ss_runtime_dns_mode >/dev/null 2>&1
 	dbus remove ss_runtime_quic_state >/dev/null 2>&1
 	dbus remove ss_runtime_quic_policy >/dev/null 2>&1
 	dbus remove ss_runtime_quic_meta >/dev/null 2>&1
-	rm -f "${SS_QUIC_OWNER_FILE:-/tmp/ss_quic_probe.owner}" >/dev/null 2>&1
+	rm -f "${SS_QUIC_OWNER_FILE:-/tmp/ss_quic_probe.owner}" "${SS_CORE_META_FILE:-/tmp/ss_core_meta.owner}" >/dev/null 2>&1
 	dbus remove ss_runtime_dns_query_state >/dev/null 2>&1
 	dbus remove ss_runtime_dns_query_time >/dev/null 2>&1
 	dbus remove ss_runtime_dns_query_source >/dev/null 2>&1
@@ -4146,6 +4408,8 @@ apply_ss(){
 		dbus remove ss_runtime_dns_query_source >/dev/null 2>&1
 		dbus remove ss_runtime_dns_query_reason >/dev/null 2>&1
 		dbus remove ss_runtime_dns_snapshot >/dev/null 2>&1
+		dbus remove ss_runtime_dns_mode >/dev/null 2>&1
+		dbus remove ss_runtime_core_snapshot >/dev/null 2>&1
 		SS_START_ABORTED=1
 		SS_XRAY_BIN_MD5_CACHE=0
 		echo_date ------------------------ 【科学上网】 未启动 ------------------------
@@ -4237,6 +4501,7 @@ apply_ss(){
 	# network requests run outside the apply lock and the command log.
 	local exit_generation="$(date +%s)-$$" quic_owner_ok=0 qnow="" q_up=0
 	ss_publish_exit_owner "$exit_generation"
+	ss_publish_core_meta "$exit_generation"
 	if [ "${SS_QUIC_AUTO_ACTIVE:-0}" = "1" ] && [ "$mangle" = "1" ]; then
 		if ss_publish_quic_owner "$exit_generation" "$SS_CONFIG_REVISION" || ss_publish_quic_owner "$exit_generation" "$SS_CONFIG_REVISION"; then
 			quic_owner_ok=1

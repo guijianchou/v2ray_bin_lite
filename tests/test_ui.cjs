@@ -67,7 +67,7 @@ const hy2Rows=[...account.matchAll(/<tr id="(ss_basic_hy2_[^"]+)" class="ss-hy2-
 assert.equal(hy2Rows.length,9);
 for(const [,id,html] of hy2Rows){assert(html.includes('<th>'),id);assert(html.includes('<td>'),id);assert(!html.includes('<tr'),id);}
 assert(!account.includes('class="ss-hy2"'));
-assert.equal((source.match(/<colgroup><col class="ss-label-column"/g)||[]).length,6);
+assert.equal((source.match(/<colgroup><col class="ss-label-column"/g)||[]).length,5);
 assert.equal((source.match(/id="ss_basic_hy2_global_json"/g)||[]).length,1);
 assert(global.includes('id="ss_basic_ssh_port"'));
 assert(!global.includes('id="ss_basic_ssh_port_note"'));
@@ -75,6 +75,8 @@ assert(global.includes('onclick="openssHint(121)"'));
 assert(menu.includes('_caption = "SSH端口跳过";'));
 assert(source.includes('"ss_basic_dns_hijack", "ss_basic_ssh_bypass"'));
 assert(!source.includes('ss_online_action'));assert(!menu.includes('action == 13'));assert(!menu.includes('订阅'));
+assert(!source.includes('id="ss_basic_update_proxy"'));
+assert(source.includes('id="ss_status_shell"') && source.includes('id="ss_core_mem"') && source.includes('id="ss_core_tx"') && source.includes('id="ss_core_rx"'));
 assert(source.includes('id="ss_apply_plugin_update"'));assert(source.includes('function applySsPackageUpdate'));
 assert(source.includes('guijianchou/v2ray_bin_lite'));assert(!source.includes('cary-sas/v2ray_bin/main/380_armv5_packge'));
 assert(source.includes('function add_ss_node_conf'));assert(source.includes('function edit_ss_node_conf'));assert(source.includes('function remove_conf_table'));assert(source.includes('function download_SS_node'));
@@ -82,6 +84,6 @@ assert(/\b9:\s*"恢复配置"/.test(menu));
 assert(!source.includes('id="ss_state4_more"') && !source.includes('id="ss_state5_more"'));
 const css = fs.readFileSync('shadowsocks/res/shadowsocks.css', 'utf8');
 assert(css.includes('#FormTitle .apply_gen') && css.includes('background: transparent !important;'));
-assert(css.includes('#ss_status1[data-off="true"] .ss-connection-values .ss-probe-reading') && css.includes('display: flex;'));
+assert(css.includes('#ss_status1[data-off="true"] #ss_status_off') && css.includes('#ss_status1 .ss-p2a-grid'));
 assert(css.includes('#ss_status1 #ss_exit_foreign[data-state="ready"]') && css.includes('#ss_status1 #ss_exit_domestic[data-state="ready"]'));
-console.log(JSON.stringify({inlineScriptsCompiled:blocks,sshPortCases:14,udpForcedOffSave:'passed',hy2VisibilityAndSubforms:'passed',hy2SiblingRows:hy2Rows.length,sharedColumnTables:6}));
+console.log(JSON.stringify({inlineScriptsCompiled:blocks,sshPortCases:14,udpForcedOffSave:'passed',hy2VisibilityAndSubforms:'passed',hy2SiblingRows:hy2Rows.length,sharedColumnTables:5}));

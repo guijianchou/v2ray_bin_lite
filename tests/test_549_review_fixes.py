@@ -303,14 +303,16 @@ sys.exit(1)
                     "SS_UPDATE_VERSION_URL": "https://offline.invalid/version",
                     "SS_UPDATE_RELEASE_API": "https://offline.invalid/releases/latest",
                     "SS_UPDATE_DOWNLOAD_PREFIX": "https://offline.invalid/releases/download",
+                    "SS_PROXY_RETRY_DELAY": "0",
                 }
                 res = subprocess.run(["/bin/sh", str(SCRIPTS / "ss_update.sh")], env=env, text=True, capture_output=True, timeout=20)
                 self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-                self.assertIn("改用直连重试", res.stdout)
+                self.assertIn("改用直连", res.stdout)
                 self.assertIn("SS_TOOL_END 0", res.stdout)
                 calls = (folder / "calls.log").read_text(encoding="utf-8")
                 self.assertIn("-f", calls)
                 self.assertIn("--max-time", calls)
+                self.assertEqual(calls.count("--socks5-hostname"), 3, calls)
             finally:
                 sock.close()
 

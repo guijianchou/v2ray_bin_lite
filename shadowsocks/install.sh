@@ -191,9 +191,11 @@ dbus remove ss_runtime_dns_fallback >/dev/null 2>&1
 for key in game_prev game_prev_t tproxy_prev tproxy_prev_t; do
 	dbus remove "ss_runtime_udp_probe_$key" >/dev/null 2>&1
 done
-for key in ss_runtime_exit_snapshot ss_runtime_dns_query_reason ss_runtime_udp_socket_sample; do
+for key in ss_runtime_exit_snapshot ss_runtime_dns_query_reason ss_runtime_udp_socket_sample ss_runtime_core_snapshot ss_runtime_dns_mode ss_runtime_update_check ss_update_check_req; do
 	dbus remove "$key" >/dev/null 2>&1
 done
+rm -f /tmp/ss_core_meta.owner >/dev/null 2>&1
+rmdir /tmp/ss_update_check.lock >/dev/null 2>&1
 # Hysteria2 的透明UDP入站已在 5.3.0 结构性下线（本固件内核 2.6.36.4 的 xt_TPROXY 不做
 # UDP established 接管，hysteria 的 udpTProxy 会退化成一包一会话，见 README）。
 # 界面开关与日志级别档位一并移除，这里清掉历史遗留键，避免旧值留在 dbus 里造成误解。

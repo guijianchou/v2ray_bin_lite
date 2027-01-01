@@ -18,7 +18,7 @@ def function(name):
 class DnsCoreCompatibilityTests(unittest.TestCase):
     def start(self, node_type, ss2022="", dns="7", mode="2", extra_env=None, wait_rc=0):
         script = "\n".join(function(name) for name in (
-            "ss_dns_normalize_mode", "ss_dns_launch", "start_dns", "start_sslocal", "get_type_name",
+            "ss_dns_normalize_mode", "ss_dns_mode_label", "ss_dns_launch", "start_dns", "start_sslocal", "get_type_name",
         ))
         script += r'''
 declare -A DB
