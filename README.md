@@ -43,7 +43,7 @@
 
 当前包内主要组件：Xray **26.6.1**、Hysteria2 **2.14.1**、shadowsocks-libev **3.3.6**、Trojan-Go **0.10.10**、AnyTLS **0.0.13-merlin.1**、ss-curl **8.10.1**。完整 **26 个二进制**的来源、版本和 SHA-256 见清单；这里列的是包内版本。
 
-本项目基于 [cary-sas/v2ray_bin](https://github.com/cary-sas/v2ray_bin)，其上游衍生自 [fancyss_arm380](https://github.com/hq450/fancyss_history_package/tree/master/legacy/fancyss_arm380)。离线包仅适用于 koolshare 梅林 380 改版固件（上游标注最新 X7.9.1）、Linux 内核 2.6.36.4、ARMv7 的机型。参考上游支持机型如下：
+本项目基于 [cary-sas/v2ray_bin](https://github.com/cary-sas/v2ray_bin)，其上游衍生自 [fancyss_arm380](https://github.com/hq450/fancyss_history_package/tree/master/legacy/fancyss_arm380)。离线包仅适用于 koolshare 梅林 380 改版固件（X7.2-7.9.1）、Linux 内核 2.6.36.4、ARMv7 的机型。参考上游支持机型如下：
 
 | 系列 | 机型 |
 |---|---|
