@@ -4,14 +4,10 @@ echo_date(){
 	printf '【%s】: %s\n' "$(TZ=UTC-8 date '+%Y年%m月%d日 %X')" "$*"
 }
 
-# Unset or empty means the default: download updates through local SOCKS.
-# Only an explicit 0 keeps the old direct-download behavior.
+# Updates always try local SOCKS 127.0.0.1:23456 first when available,
+# retrying 3 times on transport errors before falling back to direct connection.
 ss_update_proxy_wanted(){
-	local value="${ss_basic_update_proxy-}"
-	if [ -z "$value" ] && type dbus >/dev/null 2>&1; then
-		value=$(dbus get ss_basic_update_proxy 2>/dev/null)
-	fi
-	[ "$value" != "0" ]
+	return 0
 }
 
 ss_update_proxy_ready(){
@@ -51,32 +47,136 @@ ss_curl_is_transport_error(){
 	esac
 }
 
-# Usage: ss_download_file OUTPUT URL [USE_PROXY] [USER_AGENT] [CONNECT_TIMEOUT] [MAX_TIME] [KSROOT]
+ss_url_is_github_api(){
+	case "$1" in
+		*://api.github.com/*|*/releases/latest|*/releases/latest\?*) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
+# Usage: ss_download_file OUTPUT URL [USE_PROXY] [USER_AGENT] [CONNECT_TIMEOUT] [MAX_TIME] [KSROOT] [RETRY]
 # Pass OUTPUT='-' to write to stdout instead of -o.
 # Always enforces -f (fail on HTTP >=400), -L (follow redirects), and --max-time even on firmware curl.
+# Sets SS_CURL_RC, SS_CURL_HTTP_CODE, and SS_CURL_ERR_KIND (""|transport|github_api|github_http|other).
 ss_download_file(){
 	local output="$1" url="$2" use_proxy="${3:-0}" ua="${4:-}"
-	local cto="${5:-15}" mto="${6:-300}" ksroot="${7:-/koolshare}" rc=0
+	local cto="${5:-15}" mto="${6:-300}" ksroot="${7:-/koolshare}" retry_opt="${8:-}" rc=0 http_code=""
+	SS_CURL_RC=0
+	SS_CURL_HTTP_CODE=""
+	SS_CURL_ERR_KIND=""
 	if [ -z "${CURL_BIN:-}" ]; then
-		ss_select_curl "$ksroot" || return 127
+		ss_select_curl "$ksroot" || { SS_CURL_RC=127; SS_CURL_ERR_KIND="other"; return 127; }
 	fi
 	if [ "$output" = "-" ]; then
 		set -- --connect-timeout "$cto" --max-time "$mto" -f -L -sS
 	else
-		set -- --connect-timeout "$cto" --max-time "$mto" -f -L -sS -o "$output"
+		set -- --connect-timeout "$cto" --max-time "$mto" -f -L -sS -o "$output" -w '%{http_code}'
 	fi
 	[ -n "${CURL_CA_FILE:-}" ] && set -- "$@" --cacert "$CURL_CA_FILE"
 	if [ "$use_proxy" = 1 ]; then
 		set -- "$@" --socks5-hostname 127.0.0.1:23456
 	fi
-	if [ "$CURL_TOOL" = "ss-curl" ] || [ -n "${SS_CURL_BIN:-}" ]; then
+	if [ "$retry_opt" != "0" ] && { [ "$CURL_TOOL" = "ss-curl" ] || [ -n "${SS_CURL_BIN:-}" ]; }; then
 		set -- "$@" --retry 2
 	fi
 	[ -n "$ua" ] && set -- "$@" -H "User-Agent: $ua"
-	"$CURL_BIN" "$@" "$url" || rc=$?
-	if [ "$rc" != 0 ] && [ "$output" != "-" ]; then
-		rm -f "$output" >/dev/null 2>&1
+	if [ "$output" = "-" ]; then
+		"$CURL_BIN" "$@" "$url" || rc=$?
+	else
+		http_code=$("$CURL_BIN" "$@" "$url") || rc=$?
+		http_code=$(printf '%s' "$http_code" | tr -d '\r\n' | sed 's/^[ 	]*//;s/[ 	]*$//')
+		case "$http_code" in
+			[0-9][0-9][0-9]) ;;
+			*) http_code="" ;;
+		esac
 	fi
+	SS_CURL_HTTP_CODE="$http_code"
+	if [ "$rc" = 0 ]; then
+		case "$http_code" in
+			4[0-9][0-9]|5[0-9][0-9]) rc=22 ;;
+		esac
+	fi
+	SS_CURL_RC="$rc"
+	if [ "$rc" != 0 ]; then
+		if [ "$output" != "-" ]; then
+			rm -f "$output" >/dev/null 2>&1
+		fi
+		case "$http_code" in
+			4[0-9][0-9]|5[0-9][0-9])
+				if ss_url_is_github_api "$url"; then
+					SS_CURL_ERR_KIND="github_api"
+				else
+					SS_CURL_ERR_KIND="github_http"
+				fi
+				;;
+			000)
+				SS_CURL_ERR_KIND="transport"
+				;;
+			*)
+				if [ "$rc" = 22 ]; then
+					if ss_url_is_github_api "$url"; then
+						SS_CURL_ERR_KIND="github_api"
+					else
+						SS_CURL_ERR_KIND="github_http"
+					fi
+				elif ss_curl_is_transport_error "$rc"; then
+					SS_CURL_ERR_KIND="transport"
+				else
+					SS_CURL_ERR_KIND="other"
+				fi
+				;;
+		esac
+	fi
+	return "$rc"
+}
+
+# Usage: ss_fetch_proxy_first OUTPUT URL USE_PROXY USER_AGENT CONNECT_TIMEOUT MAX_TIME KSROOT [EVENT_CB]
+# When USE_PROXY=1, tries up to SS_PROXY_RETRY_MAX (default 3) times through local SOCKS on
+# transport errors, then falls back to direct connection once.
+# Never retries or falls back to direct on GitHub API / HTTP errors (4xx/5xx).
+ss_fetch_proxy_first(){
+	local output="$1" url="$2" use_proxy="${3:-0}" ua="${4:-}"
+	local cto="${5:-15}" mto="${6:-300}" ksroot="${7:-/koolshare}" cb="${8:-}"
+	local max_tries="${SS_PROXY_RETRY_MAX:-3}" delay="${SS_PROXY_RETRY_DELAY:-1}" try=1 rc=0
+	case "$max_tries" in ''|0*|*[!0-9]*) max_tries=3 ;; esac
+	case "$delay" in ''|*[!0-9]*) delay=1 ;; esac
+	SS_FETCH_USED_PROXY=0
+	SS_FETCH_FALLBACK_DIRECT=0
+	SS_FETCH_PROXY_TRIES=0
+	if [ "$use_proxy" = 1 ]; then
+		while [ "$try" -le "$max_tries" ]; do
+			SS_FETCH_PROXY_TRIES="$try"
+			[ -n "$cb" ] && "$cb" proxy_try "$try" "$max_tries" "$url"
+			rc=0
+			if ss_download_file "$output" "$url" 1 "$ua" "$cto" "$mto" "$ksroot" 0; then
+				SS_FETCH_USED_PROXY=1
+				return 0
+			else
+				rc=$?
+			fi
+			if [ "$SS_CURL_ERR_KIND" != "transport" ]; then
+				SS_FETCH_USED_PROXY=1
+				return "$rc"
+			fi
+			[ -n "$cb" ] && "$cb" proxy_fail "$try" "$max_tries" "$rc"
+			try=$((try + 1))
+			if [ "$try" -le "$max_tries" ] && [ "$delay" -gt 0 ]; then
+				sleep "$delay"
+			fi
+		done
+		if [ "${SS_UPDATE_NO_DIRECT_FALLBACK:-0}" = 1 ]; then
+			SS_FETCH_USED_PROXY=1
+			return "$rc"
+		fi
+		SS_FETCH_FALLBACK_DIRECT=1
+		[ -n "$cb" ] && "$cb" direct_fallback "$rc" "$max_tries" "$url"
+		rc=0
+		ss_download_file "$output" "$url" 0 "$ua" "$cto" "$mto" "$ksroot" 0 || rc=$?
+		return "$rc"
+	fi
+	[ -n "$cb" ] && "$cb" direct_only 0 0 "$url"
+	rc=0
+	ss_download_file "$output" "$url" 0 "$ua" "$cto" "$mto" "$ksroot" 0 || rc=$?
 	return "$rc"
 }
 

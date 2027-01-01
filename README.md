@@ -2,12 +2,12 @@
 
 面向网件 **R7000 / koolshare 梅林 380 / ARMv7（Linux 2.6.36.4）** 的代理插件，重点维护 Xray、UDP 分流、DNS 与旧固件兼容性。本仓库是 v2ray_bin_lite 的稳定版分支，插件以 koolshare 软件中心的 `shadowsocks` 包名发布。
 
-[![版本](https://img.shields.io/badge/version-5.4.9-blue)](CHANGELOG.md)
+[![版本](https://img.shields.io/badge/version-5.5.1-blue)](CHANGELOG.md)
 ![平台](https://img.shields.io/badge/platform-R7000%20%2F%20Merlin%20380%20ARMv7-green)
 ![内核](https://img.shields.io/badge/kernel-Linux%202.6.36.4-lightgrey)
 ![支持范围](https://img.shields.io/badge/network-IPv4-orange)
 
-**当前版本 5.4.9** · 仅 IPv4 · [变更记录](CHANGELOG.md) · [修复与验收报告](docs/review-5.4.9.md) · [二进制来源清单](tools/binary-manifest.json)
+**当前版本 5.5.1** · 仅 IPv4 · [变更记录](CHANGELOG.md) · [二进制来源清单](tools/binary-manifest.json)
 
 > [!WARNING]
 > 升级前先看 [6. 停止维护和删减功能](#6-停止维护和删减功能)：订阅与链接导入、本地聚合、HAProxy 等已删减；整包升级只使用本项目发布包，不要用上游整包覆盖。
@@ -20,7 +20,7 @@
 - 五种使用模式（gfwlist、大陆白名单、游戏、全局代理、回国）按模式、黑白名单、客户端和目标端口分流，支持访问控制（ACL）。
 - 同步 UDP 与 TCP 四档策略，以及符合条件的 VLESS 节点 QUIC 优先探测。
 - 默认 LAN UDP/53 劫持、国内外 DNS 分流及可选 dnsmasq-fastlookup。
-- 国内外出口 IPv4、连通性、UDP 接管计数和详细运行诊断。
+- 主界面 P2-A 三段运行状态总览：展示代理核心状态/运行时间/内存占用与本次节点期间累计隧道流量、当前节点/模式与 DNS 状态及启用模式、国内外出口 IPv4/连通性、TCP/UDP/Game 转发计数及详细运行诊断。
 - Xray HTTP/TLS 域名嗅探、SSH 目的端口跳过、规则更新（可定时或立即更新），以及 Xray / NaiveProxy / Hysteria2 核心更新（更新时代理会短暂中断）。
 - 附加功能含定时/触发重启（实验）；另有独立账号的 SOCKS5 服务页，不在主导航暴露，需直达 `Main_SsLocal_Content.asp` 打开。
 
@@ -42,13 +42,13 @@
 ## 2. 安装与升级
 
 1. 备份节点和插件配置，保留可回退的安装包。
-2. 从 [Releases](https://github.com/guijianchou/v2ray_bin_lite/releases) 获取本项目离线包，或按下方方法构建；在 koolshare 软件中心选择对应版本安装包（本版名称为 `shadowsocks-5.4.9.tar.gz`）。安装前用 Release 附带的 `.sha256` 文件核对离线包的 SHA-256，校验不一致时不要安装，重新下载后再核对。
+2. 从 [Releases](https://github.com/guijianchou/v2ray_bin_lite/releases) 获取本项目离线包，或按下方方法构建；在 koolshare 软件中心选择对应版本安装包（本版名称为 `shadowsocks-5.5.1.tar.gz`）。安装前用 Release 附带的 `.sha256` 文件核对离线包的 SHA-256，校验不一致时不要安装，重新下载后再核对。
 3. 升级后强制刷新浏览器页面，检查节点、模式及 UDP/DNS 设置，再保存应用。
 4. 打开“详细状态”，核对实际运行节点、核心进程、DNS 与 UDP 生效状态。
 
-“检查更新”查询本项目版本和 Release 安装包。浏览器先读仓库版本文件；该地址失败时改查 `releases/latest`；若浏览器端因网络或 GitHub 限流无法读取，仍保留“在线更新”入口由路由器直接检查。路由器端下载 `guijianchou/v2ray_bin_lite` 的 `shadowsocks-<ver>.tar.gz`，用同名 `.sha256` 校验，通过后在生命周期锁保护下解压并运行 `install.sh`。也可继续下载离线包，到软件中心上传安装。不要用上游 `cary-sas/v2ray_bin` 整包覆盖；规则更新与 Xray / NaiveProxy / Hysteria2 核心更新仍保留各自来源，且三条更新路径统一复用带 TLS 证书校验的下载封装。
+“检查更新”由路由器端 `ss_update_check.sh` 执行，查询本项目版本和 Release 安装包；发现新版本后在顶栏直接给出“在线更新”和“离线包 ↗”入口。在线更新下载 `guijianchou/v2ray_bin_lite` 的 `shadowsocks-<ver>.tar.gz`，用同名 `.sha256` 校验，通过后在生命周期锁保护下解压并运行 `install.sh`。不要用上游 `cary-sas/v2ray_bin` 整包覆盖；规则更新与 Xray / NaiveProxy / Hysteria2 核心更新仍保留各自来源，且全部更新路径统一复用带 TLS 证书校验的下载封装。
 
-在线更新、规则更新和核心更新默认经本机 SOCKS `127.0.0.1:23456` 下载。开关未设置或为空时也按这个默认处理；在页面勾选/取消“更新时通过本机代理下载”后点击任一更新按钮会即时携带当前状态，切节点不再重置已保存的直连偏好。若代理未监听或经本机代理连接失败，会自动回退直连重试；工具脚本失败退出时日志弹窗会保留错误状态且不再自动倒计时刷新。
+检查更新、插件在线更新、规则更新与核心更新均默认优先经本机 SOCKS `127.0.0.1:23456` 下载：仅在连接/传输错误时经代理自动重试 3 次，3 次均失败后自动回退直连（若本机代理未监听则直接直连）；若遇到 GitHub API 限流/接口报错或 GitHub HTTP 错误，将明确提示错误原因且不回退直连。工具脚本失败退出时日志弹窗会保留错误状态且不再自动倒计时刷新。
 
 安装包顶层目录必须是 `shadowsocks/`。源码构建方法见下方“开发与打包”。
 
@@ -190,7 +190,7 @@ node tests/test_ui_socks5.cjs
 
 回归请串行运行：用例大量反复生成规则，慢机器上并行跑多个模块会因子进程超时误报。`verify`/`sync`/`build` 都依赖本地 Source 输入（见下），干净克隆里没有 `Source/` 时 `verify` 会直接报错，这不是包内二进制损坏。
 
-打包前先准备与 [来源清单](tools/binary-manifest.json) 对应的本地 Source 输入。拉取上游 [cary-sas/v2ray_bin](https://github.com/cary-sas/v2ray_bin) 时只拉清单中每个 binary 所在的文件夹，不必全量克隆：`380_armv5/` 下对应组件的版本目录（含 `latest.txt` 与 `md5sum.txt`），以及 `shadowsocks/bin/` 中清单列出的 16 个文件（base64_encode、cdns、chinadns、chinadns-ng、chinadns1、dns2socks、dnsmasq、haveged、httping、https_dns_proxy、jq、koolbox、resolveip、rss-local、rss-redir、smartdns）。版本以清单 `source` 字段为准，下例为 5.4.9 对应版本：
+打包前先准备与 [来源清单](tools/binary-manifest.json) 对应的本地 Source 输入。拉取上游 [cary-sas/v2ray_bin](https://github.com/cary-sas/v2ray_bin) 时只拉清单中每个 binary 所在的文件夹，不必全量克隆：`380_armv5/` 下对应组件的版本目录（含 `latest.txt` 与 `md5sum.txt`），以及 `shadowsocks/bin/` 中清单列出的 16 个文件（base64_encode、cdns、chinadns、chinadns-ng、chinadns1、dns2socks、dnsmasq、haveged、httping、https_dns_proxy、jq、koolbox、resolveip、rss-local、rss-redir、smartdns）。版本以清单 `source` 字段为准，下例为 5.5.1 对应版本：
 
 ```sh
 git clone --depth 1 --filter=blob:none --sparse \
@@ -221,7 +221,7 @@ cd ../..
 
 ```sh
 python3 tools/build_package.py verify
-python3 tools/build_package.py build --output dist/shadowsocks-5.4.9.tar.gz
+python3 tools/build_package.py build --output dist/shadowsocks-5.5.1.tar.gz
 ```
 
 `verify` 只做二进制来源、ARM ELF、哈希核验，并拒绝 `bin/` 中未列入分发清单的组件；`build` 会按 `binaries.list` 把 Source 二进制同步进 `shadowsocks/bin/` 并更新 manifest，再生成离线包及 `.sha256`、`.binaries.json`，脚本 LF/无 BOM、退役文件、归档权限与逐文件校验在 build 时执行。工具不下载或改写 Source。

@@ -203,9 +203,12 @@ dbus set ss_runtime_dns_query_state=off
             return re.search(r"(?ms)^function " + name + r"\([^\n]*\).*?^\}", UI)[0]
         program = '''
 const nodes = {};
-function E(id){ return nodes[id] || (nodes[id]={innerHTML:'',title:'',attrs:{},getAttribute(k){return this.attrs[k];},setAttribute(k,v){this.attrs[k]=v;}}); }
+function E(id){ return nodes[id] || (nodes[id]={innerHTML:'',title:'',className:'',attrs:{},getAttribute(k){return this.attrs[k];},setAttribute(k,v){this.attrs[k]=v;},removeAttribute(k){delete this.attrs[k];}}); }
 function tableText(v){return String(v);}
 var observedExitGeneration='',previousExitGeneration='',exitWaitingSince=Date.now(),exitPending=false;
+var p2aState={fgFailed:false,fgPending:false,fgReady:false};
+function update_p2a_connectors(){}
+function update_status_banner(){}
 '''
         program += "\n".join(function(n) for n in ("parseRuntimeMeta", "isValidHy2IPv4", "exitReasonLabel", "showExitAddresses"))
         program += "\nshowExitAddresses(" + json.dumps(snapshot) + ");\nconsole.log(JSON.stringify(nodes.ss_exit_foreign));"
