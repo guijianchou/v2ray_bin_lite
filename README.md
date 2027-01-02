@@ -2,15 +2,15 @@
 
 面向网件 **R7000 / koolshare 梅林 380 / ARMv7（Linux 2.6.36.4）** 的代理插件，重点维护 Xray、UDP 分流、DNS 与旧固件兼容性。本仓库是 v2ray_bin_lite 的稳定版分支，插件以 koolshare 软件中心的 `shadowsocks` 包名发布。
 
-[![版本](https://img.shields.io/badge/version-5.5.1-blue)](CHANGELOG.md)
+[![版本](https://img.shields.io/badge/version-27.1.2-blue)](CHANGELOG.md)
 ![平台](https://img.shields.io/badge/platform-R7000%20%2F%20Merlin%20380%20ARMv7-green)
 ![内核](https://img.shields.io/badge/kernel-Linux%202.6.36.4-lightgrey)
 ![支持范围](https://img.shields.io/badge/network-IPv4-orange)
 
-**当前版本 5.5.1** · 仅 IPv4 · [变更记录](CHANGELOG.md) · [二进制来源清单](tools/binary-manifest.json)
+**当前版本 27.1.2**（日历版本 `YY.M.D`） · 仅 IPv4 · [变更记录](CHANGELOG.md) · [二进制来源清单](tools/binary-manifest.json)
 
 > [!WARNING]
-> 升级前先看 [6. 停止维护和删减功能](#6-停止维护和删减功能)：订阅与链接导入、本地聚合、HAProxy 等已删减；整包升级只使用本项目发布包，不要用上游整包覆盖。
+> 升级前先看 [6. 停止维护和删减功能](#6-停止维护和删减功能)：在线订阅、本地聚合、HAProxy 等已删减（“添加节点”弹窗支持单条 `vless://` 与 `hy2://` 本地链接解析导入）；整包升级只使用本项目发布包，不要用上游整包覆盖。
 
 **目录：** [实机界面](#实机界面) · [1. 功能与适配](#1-功能与适配) · [2. 安装与升级](#2-安装与升级) · [3. UDP 分流策略](#3-udp-分流策略vless--reality) · [4. DNS、SSH 与状态解读](#4-dnsssh-与状态解读) · [5. 进阶：自定义 JSON 与 QUIC 探测原理](#5-进阶自定义-json-与-quic-探测原理) · [6. 停止维护和删减功能](#6-停止维护和删减功能) · [7. 开发与打包](#7-开发与打包)
 
@@ -18,11 +18,11 @@
 
 ![服务状态：代理开关、代理核心与累计流量、分流与 DNS、国内外出口](docs/images/ui-status.jpg)
 
-上图为 5.5.1 在 R7000 上的实机主界面（出口 IP 已替换为示例地址，其余为真实运行数据）：顶栏是代理开关、版本与路由器端「检查更新」反馈；下方三段总览从左到右依次是代理核心（Xray 运行时间、本次节点累计上传/下载流量、内存占用与空闲内存）、当前节点与分流模式及 DNS 状态（UDP/53 劫持、fastlookup、ChinaDNS-NG）、国内外出口 IPv4 与连通性延迟，以及 TCP / UDP QUIC 转发计数。各项指标怎么读、什么不算故障，见 [4. DNS、SSH 与状态解读](#4-dnsssh-与状态解读)。
+上图为 R7000 上的实机主界面（出口 IP 已替换为示例地址，其余为真实运行数据）：顶栏是代理开关、版本与路由器端「检查更新」反馈；下方三段总览从左到右依次是代理核心（Xray 运行时间、本次节点累计上传/下载流量、内存占用与空闲内存）、当前节点与分流模式及 DNS 状态（UDP/53 劫持、fastlookup、ChinaDNS-NG）、国内外出口 IPv4 与连通性延迟，以及 TCP / UDP QUIC 转发计数。各项指标怎么读、什么不算故障，见 [4. DNS、SSH 与状态解读](#4-dnsssh-与状态解读)。
 
 ## 1. 功能与适配
 
-- 节点手动添加、编辑、测速和备份恢复；存量 SSR 节点的分组名前缀保留显示。注意：「清空配置」会删除全部节点和插件设置并关闭代理，恢复配置会停插件并替换全部设置，操作前先备份。
+- 节点手动添加、编辑、测速、备份恢复，以及**单条协议链接本地解析导入**（首版支持 `vless://` 探测路由 Xray 版本自动生成 `flat`/`vnext` 自定义 JSON，及 `hy2://` / `hysteria2://` 回填节点表单）；存量 SSR 节点的分组名前缀保留显示。注意：「清空配置」会删除全部节点和插件设置并关闭代理，恢复配置会停插件并替换全部设置，操作前先备份。
 - 五种使用模式（gfwlist、大陆白名单、游戏、全局代理、回国）按模式、黑白名单、客户端和目标端口分流，支持访问控制（ACL）。
 - 同步 UDP 与 TCP 四档策略，以及符合条件的 VLESS 节点 QUIC 优先探测。
 - 默认 LAN UDP/53 劫持、国内外 DNS 分流及可选 dnsmasq-fastlookup。
@@ -33,9 +33,9 @@
 | 协议或核心 | 当前范围 |
 |---|---|
 | SS / SS2022 | 保留；传统 SS 使用 ss-libev，SS2022 与 method=none 使用 Xray |
-| VMess / VLESS | 使用 Xray；VLESS 支持符合条件的 Vision、TLS、Reality 组合 |
+| VMess / VLESS | 使用 Xray；VLESS 支持单条 `vless://` 解析为自定义 JSON（自动适配 `flat`/`vnext`）、支持符合条件的 Vision、TLS、Reality、XHTTP、HTTPUpgrade 组合 |
 | Trojan / Trojan-Go | 保留 Trojan / Trojan-Go 核心选项（Trojan-Go 可选 WS）；两者均由当前定制 Xray 承载，包内 trojan-go 二进制不作为节点运行时 |
-| Hysteria2 | 保留 TCP 透明代理及按节点保存的高级设置；本固件禁用其透明 UDP |
+| Hysteria2 | 保留 TCP 透明代理、单条 `hy2://`/`hysteria2://` 解析导入及按节点保存的高级设置；本固件禁用其透明 UDP |
 | AnyTLS | 保留，使用带证书验证补丁的构建 |
 | SSR / NaiveProxy | 保留存量节点运行与编辑，没有独立新增标签 |
 
@@ -57,7 +57,7 @@
 ## 2. 安装与升级
 
 1. 备份节点和插件配置，保留可回退的安装包。
-2. 从 [Releases](https://github.com/guijianchou/v2ray_bin_lite/releases) 获取本项目离线包，或按下方方法构建；在 koolshare 软件中心选择对应版本安装包（本版名称为 `shadowsocks-5.5.1.tar.gz`）。安装前用 Release 附带的 `.sha256` 文件核对离线包的 SHA-256，校验不一致时不要安装，重新下载后再核对。
+2. 从 [Releases](https://github.com/guijianchou/v2ray_bin_lite/releases) 获取本项目离线包，或按下方方法构建；在 koolshare 软件中心选择对应版本安装包（本版名称为 `shadowsocks-27.1.2.tar.gz`）。安装前用 Release 附带的 `.sha256` 文件核对离线包的 SHA-256，校验不一致时不要安装，重新下载后再核对。
 3. 升级后强制刷新浏览器页面，检查节点、模式及 UDP/DNS 设置，再保存应用。
 4. 打开“详细状态”，核对实际运行节点、核心进程、DNS 与 UDP 生效状态。
 
@@ -172,7 +172,7 @@ UDP 业务与 H3 探针 → 派生 agentout-udp，使用客户端 -udp443
 
 ### 6.1 已删减功能
 
-本分支已删减订阅与链接导入、本地聚合、HAProxy 负载均衡及旧 UDP 加速组件（含 koolgame 节点，存量节点只能删除）；保留节点管理、备份恢复、规则和核心更新。不要用旧版说明恢复已删减的入口。
+本分支已删减在线订阅、本地聚合、HAProxy 负载均衡及旧 UDP 加速组件（含 koolgame 节点，存量节点只能删除）；新增节点弹窗支持单条 `vless://`（探测路由 Xray 版本生成 `flat`/`vnext` 自定义 JSON）与 `hy2://` / `hysteria2://` 链接本地解析导入，保留节点管理、备份恢复、规则和核心更新。不要用旧版说明恢复已删减的入口。
 
 ## 7. 开发与打包
 
@@ -197,13 +197,14 @@ python3 -m unittest discover -s tests -v
 node tests/test_ui.cjs
 node tests/test_ui_save.cjs
 node tests/test_ui_socks5.cjs
+node tests/test_ui_uri_import.cjs
 ```
 
 测试环境、分组、模拟方式和已知 xfail 见 [docs/testing.md](docs/testing.md)。
 
 回归请串行运行：用例大量反复生成规则，慢机器上并行跑多个模块会因子进程超时误报。`verify`/`sync`/`build` 都依赖本地 Source 输入（见下），干净克隆里没有 `Source/` 时 `verify` 会直接报错，这不是包内二进制损坏。
 
-打包前先准备与 [来源清单](tools/binary-manifest.json) 对应的本地 Source 输入。拉取上游 [cary-sas/v2ray_bin](https://github.com/cary-sas/v2ray_bin) 时只拉清单中每个 binary 所在的文件夹，不必全量克隆：`380_armv5/` 下对应组件的版本目录（含 `latest.txt` 与 `md5sum.txt`），以及 `shadowsocks/bin/` 中清单列出的 16 个文件（base64_encode、cdns、chinadns、chinadns-ng、chinadns1、dns2socks、dnsmasq、haveged、httping、https_dns_proxy、jq、koolbox、resolveip、rss-local、rss-redir、smartdns）。版本以清单 `source` 字段为准，下例为 5.5.1 对应版本：
+打包前先准备与 [来源清单](tools/binary-manifest.json) 对应的本地 Source 输入。拉取上游 [cary-sas/v2ray_bin](https://github.com/cary-sas/v2ray_bin) 时只拉清单中每个 binary 所在的文件夹，不必全量克隆：`380_armv5/` 下对应组件的版本目录（含 `latest.txt` 与 `md5sum.txt`），以及 `shadowsocks/bin/` 中清单列出的 16 个文件（base64_encode、cdns、chinadns、chinadns-ng、chinadns1、dns2socks、dnsmasq、haveged、httping、https_dns_proxy、jq、koolbox、resolveip、rss-local、rss-redir、smartdns）。版本以清单 `source` 字段为准，下例为 27.1.2 对应版本：
 
 ```sh
 git clone --depth 1 --filter=blob:none --sparse \
@@ -234,7 +235,7 @@ cd ../..
 
 ```sh
 python3 tools/build_package.py verify
-python3 tools/build_package.py build --output dist/shadowsocks-5.5.1.tar.gz
+python3 tools/build_package.py build --output dist/shadowsocks-27.1.2.tar.gz
 ```
 
 `verify` 只做二进制来源、ARM ELF、哈希核验，并拒绝 `bin/` 中未列入分发清单的组件；`build` 会按 `binaries.list` 把 Source 二进制同步进 `shadowsocks/bin/` 并更新 manifest，再生成离线包及 `.sha256`、`.binaries.json`，脚本 LF/无 BOM、退役文件、归档权限与逐文件校验在 build 时执行。工具不下载或改写 Source。

@@ -129,7 +129,7 @@ get_latest_version(){
 	V2VERSION_BASE=${V2VERSION%-*}
 	CUR_VER=$(get_bin_version)
 	[ -n "$CUR_VER" ] || CUR_VER=0
-	if [ "$(versioncmp "$CUR_VER" "$V2VERSION_BASE")" = 1 ]; then
+	if [ "$(ss_versioncmp "$CUR_VER" "$V2VERSION_BASE")" = 1 ]; then
 		update_now "v$V2VERSION"
 	else
 		ss_lifecycle_lock || return 1

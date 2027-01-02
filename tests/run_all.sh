@@ -42,6 +42,7 @@ if command -v node >/dev/null 2>&1; then
 	node tests/test_ui.cjs
 	node tests/test_ui_save.cjs
 	node tests/test_ui_socks5.cjs
+	node tests/test_ui_uri_import.cjs
 else
 	echo "node not found; skipped UI checks"
 fi

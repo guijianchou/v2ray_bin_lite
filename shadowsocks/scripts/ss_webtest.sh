@@ -435,14 +435,14 @@ hy2_webtest_validate_global_json(){
 	fi
 	if jq -e 'has("congestion")' "$config_file" >/dev/null 2>&1; then
 		core_version=`hy2_webtest_core_version`
-		if [ -z "$core_version" ] || [ "`versioncmp "$core_version" 2.8.1`" == "1" ]; then
+		if [ -z "$core_version" ] || [ "`ss_versioncmp "$core_version" 2.8.1`" == "1" ]; then
 			echo_date "webtest: congestion 需要 Hysteria v2.8.1+，当前版本为 ${core_version:-未知}。"
 			return 1
 		fi
 	fi
 	if jq -e '.obfs.type == "gecko"' "$config_file" >/dev/null 2>&1; then
 		[ -n "$core_version" ] || core_version=`hy2_webtest_core_version`
-		if [ -z "$core_version" ] || [ "`versioncmp "$core_version" 2.9.2`" == "1" ]; then
+		if [ -z "$core_version" ] || [ "`ss_versioncmp "$core_version" 2.9.2`" == "1" ]; then
 			echo_date "webtest: gecko 需要 Hysteria v2.9.2+，当前版本为 ${core_version:-未知}。"
 			return 1
 		fi

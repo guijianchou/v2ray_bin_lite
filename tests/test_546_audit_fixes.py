@@ -564,14 +564,22 @@ if setup_udp_route; then echo BAD_OK; else printf 'RB_DEGRADE=%s\\n' "$SS_UDP_DE
         self.assertIn("ip route del local 0.0.0.0/0 dev lo table 310", log_rb)
 
     def test_r08_simplified_json_rejected_prestop_and_fragment_tag_unified(self):
-        """F546-R08 (P2): Simplified VLESS/Trojan JSON rejected pre-stop & in UI; vless tag=fragment resolves."""
-        simplified_vless = {
+        """F546-R08 / 27.1.2: Valid flat VLESS resolves end-to-end; malformed flat VLESS & simplified Trojan rejected pre-stop & in UI; vless tag=fragment resolves."""
+        valid_flat_vless = {
             "outbounds": [{
                 "tag": "proxy", "protocol": "vless",
                 "settings": {
                     "address": "198.51.100.10", "port": 443,
                     "id": "11111111-1111-4111-8111-111111111111",
                     "encryption": "none", "flow": "xtls-rprx-vision",
+                },
+            }]
+        }
+        malformed_flat_vless = {
+            "outbounds": [{
+                "tag": "proxy", "protocol": "vless",
+                "settings": {
+                    "address": "198.51.100.10",
                 },
             }]
         }
@@ -601,8 +609,8 @@ if setup_udp_route; then echo BAD_OK; else printf 'RB_DEGRADE=%s\\n' "$SS_UDP_DE
             ]
         }
 
-        # 1) Pre-stop apply_ss rejects simplified JSON BEFORE hold or kill_process!
-        for label, cfg in (("vless", simplified_vless), ("trojan", simplified_trojan)):
+        # 1) Pre-stop apply_ss rejects malformed flat VLESS & simplified Trojan BEFORE hold or kill_process!
+        for label, cfg in (("malformed_flat_vless", malformed_flat_vless), ("trojan", simplified_trojan)):
             with self.subTest(precheck=label):
                 encoded = base64.b64encode(json.dumps(cfg).encode()).decode()
                 out, _ = run_shell(f"""
@@ -623,8 +631,9 @@ printf 'APPLY_RC=%s\\n' "$?"
                 self.assertNotIn("KILL_CALLED", out)
                 self.assertNotIn("CORE_TEST_CALLED", out)
 
-        # 2) Unified fragment selector: vless with tag="fragment" resolves; freedom with tag="fragment" skips to vless.
+        # 2) Unified fragment selector + valid flat VLESS resolve consistently in bootstrap & reboot helper.
         for label, cfg, expect_ip in (
+            ("valid_flat_vless", valid_flat_vless, "198.51.100.10"),
             ("vless_tag_fragment", vless_tagged_fragment, "198.51.100.30"),
             ("freedom_fragment_first", helper_fragment_first, "198.51.100.40"),
         ):
@@ -647,7 +656,7 @@ printf 'REBOOT_IP=%s\\n' "$reb_ip"
                 self.assertIn(f"BOOT_IP={expect_ip}", out)
                 self.assertIn(f"REBOOT_IP={expect_ip}", out)
 
-        # 3) Production UI readXrayForm rejects simplified JSON and accepts vless tag="fragment".
+        # 3) Production UI readXrayForm accepts valid flat VLESS & vless tag="fragment", rejects malformed flat VLESS & simplified Trojan.
         node = find_node()
         self.assertIsNotNone(node, "Node.js required for production readXrayForm check")
         prog = f"""
@@ -662,7 +671,8 @@ const els = {{
 function E(id) {{ return els[id]; }}
 {extract_js_fn("readXrayForm")}
 const cases = {json.dumps({
-    "simplified_vless": json.dumps(simplified_vless),
+    "valid_flat_vless": json.dumps(valid_flat_vless),
+    "malformed_flat_vless": json.dumps(malformed_flat_vless),
     "simplified_trojan": json.dumps(simplified_trojan),
     "vless_tag_fragment": json.dumps(vless_tagged_fragment),
     "freedom_fragment_first": json.dumps(helper_fragment_first),
@@ -679,8 +689,9 @@ console.log(JSON.stringify(results));
         ui_res = subprocess.run([node, "-e", prog], text=True, capture_output=True, timeout=10)
         self.assertEqual(ui_res.returncode, 0, ui_res.stderr)
         ui_out = json.loads(ui_res.stdout)
-        self.assertFalse(ui_out["simplified_vless"]["ok"])
-        self.assertIn("vnext", ui_out["simplified_vless"]["alert"])
+        self.assertTrue(ui_out["valid_flat_vless"]["ok"])
+        self.assertFalse(ui_out["malformed_flat_vless"]["ok"])
+        self.assertIn("flat", ui_out["malformed_flat_vless"]["alert"])
         self.assertFalse(ui_out["simplified_trojan"]["ok"])
         self.assertIn("servers", ui_out["simplified_trojan"]["alert"])
         self.assertTrue(ui_out["vless_tag_fragment"]["ok"])
@@ -692,20 +703,25 @@ console.log(JSON.stringify(results));
         if qemu and arm_jq.is_file():
             with tempfile.TemporaryDirectory() as tmp:
                 bad_p = Path(tmp) / "bad.json"
+                flat_p = Path(tmp) / "flat.json"
                 good_p = Path(tmp) / "good.json"
-                bad_p.write_text(json.dumps(simplified_vless))
+                bad_p.write_text(json.dumps(malformed_flat_vless))
+                flat_p.write_text(json.dumps(valid_flat_vless))
                 good_p.write_text(json.dumps(vless_tagged_fragment))
                 arm_script = f"""
 jq(){{ {shlex.quote(qemu)} {shlex.quote(str(arm_jq))} "$@"; }}
 . {shlex.quote(str(SCRIPTS / "ss_xray_config.sh"))}
 ss_xray_validate_custom_outbounds {shlex.quote(str(bad_p))}
 printf 'ARM_BAD=%s\\n' "$?"
+ss_xray_validate_custom_outbounds {shlex.quote(str(flat_p))}
+printf 'ARM_FLAT=%s\\n' "$?"
 ss_xray_validate_custom_outbounds {shlex.quote(str(good_p))}
 printf 'ARM_GOOD=%s\\n' "$?"
 """
                 arm_res = subprocess.run(["sh"], input=arm_script, text=True, capture_output=True, timeout=15)
                 self.assertEqual(arm_res.returncode, 0, arm_res.stderr)
                 self.assertIn("ARM_BAD=1", arm_res.stdout)
+                self.assertIn("ARM_FLAT=0", arm_res.stdout)
                 self.assertIn("ARM_GOOD=0", arm_res.stdout)
 
     def test_r09_curl_rc27_classified_as_resource_pressure_not_path_failed(self):

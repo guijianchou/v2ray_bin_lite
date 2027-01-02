@@ -53,6 +53,16 @@
 		max-width: calc(100% - 4px);
 		box-sizing: border-box;
 	}
+	#ss_uri_import_tr .ss-uri-import-bar { display: flex; flex-direction: column; gap: 6px; }
+	#ss_uri_import_tr .ss-uri-import-input { width: 100% !important; min-height: 44px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; line-height: 1.4; padding: 4px 6px; }
+	#ss_uri_import_tr .ss-uri-import-actions { display: flex; gap: 6px; align-items: center; }
+	#ss_uri_import_tr .ss-uri-import-actions .button_gen { height: 24px; line-height: 22px; padding: 0 10px; font-size: 11.5px; }
+	#ss_uri_import_tr .ss-uri-import-feedback { margin-top: 6px; font-size: 11.5px; line-height: 1.45; word-break: break-word; }
+	#ss_uri_import_tr .ss-uri-import-feedback.is-ok .ss-uri-fb-main { color: #6ad392; font-weight: 600; }
+	#ss_uri_import_tr .ss-uri-import-feedback.is-warn .ss-uri-fb-main { color: #e5b74e; font-weight: 600; }
+	#ss_uri_import_tr .ss-uri-import-feedback.is-err .ss-uri-fb-main { color: #f07c7c; font-weight: 600; }
+	#ss_uri_import_tr .ss-uri-import-feedback.is-info .ss-uri-fb-main { color: #9eb0b8; }
+	#ss_uri_import_tr .ss-uri-fb-note { color: #c7d4da; margin-top: 2px; }
 	/* 同步保证浏览器缓存旧 shadowsocks.css 时，新版 P2-A 三段拓扑状态栏与检查更新样式仍完整对齐 */
 	#ss_status_shell { background: #37464d; border: 1px solid rgba(255,255,255,.085); border-radius: 10px; box-shadow: inset 0 1px 0 rgba(255,255,255,.045), 0 8px 24px rgba(0,0,0,.20); overflow: hidden; box-sizing: border-box; margin-bottom: 10px; }
 	#ss_switch_show .ss-p2a-head { display: flex; align-items: center; justify-content: space-between; background: #2b3940; padding: 8px 14px; border-bottom: 1px solid rgba(107,143,163,.55); }
@@ -281,7 +291,7 @@ var HY2_NODE_FIELDS = ["hy2_json", "hy2_cc_mode", "hy2_fast_open", "hy2_lazy"];
 var mainNodeBaseline = null;
 var ssWriteQueue = [], ssWriteBusy = false, ssWriteEpoch = 0, nodeEditorSession = 0;
 function isEphemeralActionKey(key) {
-	return key == "ss_binary_update" || key == "ss_basic_update_action" || key == "ss_basic_reboot_action" || key == "ss_update_check_req";
+	return key == "ss_binary_update" || key == "ss_basic_update_action" || key == "ss_basic_reboot_action" || key == "ss_update_check_req" || key == "ss_xray_probe_req";
 }
 function configurationDelta(settings) {
 	var delta = {};
@@ -1041,12 +1051,28 @@ function readXrayForm(prefix) {
 			var pProto = primary.protocol || "";
 			var pSet = (primary.settings && typeof primary.settings == "object" && !Array.isArray(primary.settings)) ? primary.settings : {};
 			var pAddr = "";
-			if (pProto === "vless" || pProto === "vmess") {
+			if (pProto === "vless") {
 				var vnext0 = (Array.isArray(pSet.vnext) && pSet.vnext.length && pSet.vnext[0] && typeof pSet.vnext[0] == "object") ? pSet.vnext[0] : null;
-				if (!vnext0 || typeof vnext0.address != "string" || !$.trim(vnext0.address)) {
-					throw new Error("自定义 JSON 的 " + pProto + " 主出站缺少标准 settings.vnext[0].address 结构（暂不支持简式 settings.address 写法），请改用标准 vnext/users 结构。");
+				if (vnext0 && typeof vnext0.address == "string" && $.trim(vnext0.address)) {
+					pAddr = $.trim(vnext0.address);
+				} else {
+					var hasVnextKey = Object.prototype.hasOwnProperty.call(pSet, "vnext");
+					var flatAddr = typeof pSet.address == "string" ? $.trim(pSet.address) : "";
+					var flatPort = pSet.port;
+					var flatPortOk = typeof flatPort == "number" && isFinite(flatPort) && Math.floor(flatPort) === flatPort && flatPort >= 1 && flatPort <= 65535;
+					var flatId = typeof pSet.id == "string" ? $.trim(pSet.id) : "";
+					if (!hasVnextKey && flatAddr && flatPortOk && flatId) {
+						pAddr = flatAddr;
+					} else {
+						throw new Error("自定义 JSON 的 vless 主出站缺少有效节点结构（需要标准 settings.vnext[0].address 或 flat settings.address/port/id），请检查配置。");
+					}
 				}
-				pAddr = $.trim(vnext0.address);
+			} else if (pProto === "vmess") {
+				var vnext0m = (Array.isArray(pSet.vnext) && pSet.vnext.length && pSet.vnext[0] && typeof pSet.vnext[0] == "object") ? pSet.vnext[0] : null;
+				if (!vnext0m || typeof vnext0m.address != "string" || !$.trim(vnext0m.address)) {
+					throw new Error("自定义 JSON 的 vmess 主出站缺少标准 settings.vnext[0].address 结构（暂不支持简式 settings.address 写法），请改用标准 vnext/users 结构。");
+				}
+				pAddr = $.trim(vnext0m.address);
 			} else if (pProto === "socks" || pProto === "trojan" || pProto === "trojan-go" || pProto === "shadowsocks") {
 				var srv0 = (Array.isArray(pSet.servers) && pSet.servers.length && pSet.servers[0] && typeof pSet.servers[0] == "object") ? pSet.servers[0] : null;
 				if (!srv0 || typeof srv0.address != "string" || !$.trim(srv0.address)) {
@@ -2963,8 +2989,10 @@ function nodeSaveError(session) {
 }
 
 function Add_profile() { //点击节点页面内添加节点动作
+	poped = 1;
 	beginNodeEditor("add_ss_node");
 	loadHy2NodeForm("", "ss_node_table_");
+	if (E("ss_node_table_v2ray_use_json")) E("ss_node_table_v2ray_use_json").checked = false;
 	tabclickhandler(0); //默认显示添加ss节点
 	E("ss_node_table_name").value = "";
 	E("ss_node_table_server").value = "";
@@ -3015,16 +3043,868 @@ function Add_profile() { //点击节点页面内添加节点动作
 	$("#ss_node_table_fragment").prop("checked",false);
 	$("#continue_add_box").prop("checked",false);
 	E("ss_node_table_v2ray_mux_concurrency").value = "";
+	ssUriResetImportUI(true);
 	E("ss_node_table_name").focus();
 }
 
 function cancel_add_rule() { //点击添加节点面板上的返回
 	maskEditorSecrets();
 	nodeEditorSession++;
+	ssUriResetImportUI(false);
 	E("ss_node_table_v2ray_json").value = "";
 	E("vpnc_settings").style.display = "none";
 	var opener = nodeEditorOpener && (E(nodeEditorOpener) || E("add_ss_node"));
 	if (opener) opener.focus();
+}
+
+// Single-URI protocol import (v1: vless:// -> Xray JSON with version-probed flat/vnext; hy2:// / hysteria2:// -> HY2 form).
+var SS_XRAY_FLAT_MIN_VERSION = "25.9.11";
+var ssUriProbeSeq = 0;
+var ssUriProbeTimer = null;
+
+function ssUriSetFeedback(tone, summary, details) {
+	var box = E("ss_uri_import_feedback");
+	if (!box) return;
+	box.className = "ss-uri-import-feedback" + (tone ? (" is-" + tone) : "");
+	if (!summary && (!details || !details.length)) {
+		box.innerHTML = "";
+		return;
+	}
+	var parts = [];
+	if (summary) parts.push('<div class="ss-uri-fb-main">' + tableText(summary) + '</div>');
+	if (details && details.length) {
+		for (var i = 0; i < details.length; i++) {
+			if (details[i]) parts.push('<div class="ss-uri-fb-note">• ' + tableText(details[i]) + '</div>');
+		}
+	}
+	box.innerHTML = parts.join("");
+}
+
+function ssUriCancelProbe() {
+	ssUriProbeSeq++;
+	if (ssUriProbeTimer) {
+		clearTimeout(ssUriProbeTimer);
+		ssUriProbeTimer = null;
+	}
+	if (E("ss_uri_import_btn")) E("ss_uri_import_btn").disabled = false;
+}
+
+function ssUriResetImportUI(showRow) {
+	ssUriCancelProbe();
+	if (E("ss_uri_import_tr")) E("ss_uri_import_tr").style.display = showRow ? "" : "none";
+	if (E("ss_uri_import_input")) E("ss_uri_import_input").value = "";
+	ssUriSetFeedback("", "", []);
+}
+
+function ssUriClearImport() {
+	ssUriCancelProbe();
+	if (E("ss_uri_import_input")) {
+		E("ss_uri_import_input").value = "";
+		E("ss_uri_import_input").focus();
+	}
+	ssUriSetFeedback("", "", []);
+}
+
+function ssUriNormalizeVersion(raw) {
+	var s = $.trim(String(raw || ""));
+	if (!s || s === "null" || s === "-" || s === "unknown") return "";
+	var m = s.match(/(?:^|[\s/vV])(\d+(?:\.\d+)+)/);
+	return m ? m[1] : "";
+}
+
+function ssUriCompareVersion(a, b) {
+	var pa = String(a || "0").split(".");
+	var pb = String(b || "0").split(".");
+	var n = pa.length > pb.length ? pa.length : pb.length;
+	for (var i = 0; i < n; i++) {
+		var va = i < pa.length && pa[i] !== "" ? parseInt(pa[i], 10) : 0;
+		var vb = i < pb.length && pb[i] !== "" ? parseInt(pb[i], 10) : 0;
+		if (isNaN(va)) va = 0;
+		if (isNaN(vb)) vb = 0;
+		if (va !== vb) return va > vb ? 1 : -1;
+	}
+	return 0;
+}
+
+function ssUriSelectVlessSchema(rawVersion) {
+	var ver = ssUriNormalizeVersion(rawVersion);
+	if (!ver) return { schema: "vnext", version: "", probed: false };
+	var useFlat = ssUriCompareVersion(ver, SS_XRAY_FLAT_MIN_VERSION) >= 0;
+	return { schema: useFlat ? "flat" : "vnext", version: ver, probed: true };
+}
+
+function ssUriCachedXrayVersion() {
+	if (typeof db_ss !== "undefined" && db_ss) {
+		var cached = ssUriNormalizeVersion(db_ss.ss_basic_xray_version);
+		if (cached) return cached;
+	}
+	if (typeof udp_rt === "function" && typeof parseRuntimeMeta === "function") {
+		var snap = udp_rt("ss_runtime_core_snapshot") || "";
+		if (snap) {
+			var meta = parseRuntimeMeta(snap);
+			if (meta && meta.v === "1" && meta.core === "Xray") {
+				var snapVer = ssUriNormalizeVersion(meta.ver);
+				if (snapVer) return snapVer;
+			}
+		}
+	}
+	return "";
+}
+
+function ssUriResolveXrayVersion(callback) {
+	var cached = ssUriCachedXrayVersion();
+	if (cached) {
+		callback(cached, "cache");
+		return;
+	}
+	ssUriCancelProbe();
+	var seq = ssUriProbeSeq;
+	var savedSession = nodeEditorSession;
+	var btn = E("ss_uri_import_btn");
+	if (btn) btn.disabled = true;
+	ssUriSetFeedback("info", "正在探测路由器 Xray 版本…", []);
+
+	function done(ver, source) {
+		if (seq !== ssUriProbeSeq || savedSession !== nodeEditorSession) return;
+		if (ssUriProbeTimer) {
+			clearTimeout(ssUriProbeTimer);
+			ssUriProbeTimer = null;
+		}
+		if (btn) btn.disabled = false;
+		var norm = ssUriNormalizeVersion(ver);
+		if (norm && typeof db_ss !== "undefined" && db_ss) {
+			db_ss.ss_basic_xray_version = norm;
+		}
+		callback(norm, norm ? source : "fallback");
+	}
+
+	function triggerRouterProbe() {
+		if (seq !== ssUriProbeSeq || savedSession !== nodeEditorSession) return;
+		var reqId = String(Date.now()) + "-" + String(seq);
+		var deadline = Date.now() + 4000;
+		function poll() {
+			if (seq !== ssUriProbeSeq || savedSession !== nodeEditorSession) return;
+			$.ajax({
+				url: "/dbconf?p=ss_runtime", dataType: "script", cache: false, timeout: 2500,
+				success: function() {
+					if (seq !== ssUriProbeSeq || savedSession !== nodeEditorSession) return;
+					var raw = typeof db_ss_runtime !== "undefined" && db_ss_runtime ? db_ss_runtime.ss_runtime_xray_probe : "";
+					var m = raw && typeof parseRuntimeMeta === "function" ? parseRuntimeMeta(raw) : {};
+					if (m && m.v === "1" && m.req === reqId) {
+						done(m.ver === "unknown" ? "" : m.ver, "probed");
+						return;
+					}
+					if (Date.now() >= deadline) done("", "fallback");
+					else ssUriProbeTimer = setTimeout(poll, 300);
+				},
+				error: function() {
+					if (seq !== ssUriProbeSeq || savedSession !== nodeEditorSession) return;
+					if (Date.now() >= deadline) done("", "fallback");
+					else ssUriProbeTimer = setTimeout(poll, 300);
+				}
+			});
+		}
+		$.ajax({
+			type: "POST", url: "/applydb.cgi?p=ss", contentType: "application/x-www-form-urlencoded",
+			dataType: "text", timeout: 4000,
+			data: $.param({
+				SystemCmd: "ss_proc_status.sh",
+				action_mode: " Refresh ",
+				current_page: "Main_Ss_Content.asp",
+				ss_xray_probe_req: reqId
+			}),
+			success: function() {
+				if (seq !== ssUriProbeSeq || savedSession !== nodeEditorSession) return;
+				ssUriProbeTimer = setTimeout(poll, 250);
+			},
+			error: function() { done("", "fallback"); }
+		});
+	}
+
+	if (typeof $ === "undefined" || typeof $.ajax !== "function") {
+		done("", "fallback");
+		return;
+	}
+	$.ajax({
+		url: "/dbconf?p=ss_basic_xray_version", dataType: "script", cache: false, timeout: 3000,
+		success: function() {
+			if (seq !== ssUriProbeSeq || savedSession !== nodeEditorSession) return;
+			var fresh = (typeof db_ss_basic_xray_version !== "undefined" && db_ss_basic_xray_version) ?
+				ssUriNormalizeVersion(db_ss_basic_xray_version.ss_basic_xray_version) : "";
+			if (fresh) done(fresh, "dbconf");
+			else triggerRouterProbe();
+		},
+		error: function() { triggerRouterProbe(); }
+	});
+}
+
+function ssUriHexVal(code) {
+	if (code >= 48 && code <= 57) return code - 48;
+	if (code >= 65 && code <= 70) return code - 55;
+	if (code >= 97 && code <= 102) return code - 87;
+	return -1;
+}
+
+function ssUriPercentDecode(str) {
+	var input = String(str == null ? "" : str);
+	var out = "";
+	var i = 0, len = input.length;
+	while (i < len) {
+		if (input.charCodeAt(i) !== 37) {
+			out += input.charAt(i);
+			i++;
+			continue;
+		}
+		var bytes = [];
+		var rawSeqs = [];
+		var j = i;
+		while (j + 2 < len && input.charCodeAt(j) === 37) {
+			var hi = ssUriHexVal(input.charCodeAt(j + 1));
+			var lo = ssUriHexVal(input.charCodeAt(j + 2));
+			if (hi < 0 || lo < 0) break;
+			bytes.push((hi << 4) | lo);
+			rawSeqs.push(input.substring(j, j + 3));
+			j += 3;
+		}
+		if (!bytes.length) {
+			out += "%";
+			i++;
+			continue;
+		}
+		var k = 0;
+		while (k < bytes.length) {
+			var b0 = bytes[k];
+			if (b0 < 0x80) {
+				out += String.fromCharCode(b0);
+				k++;
+			} else if ((b0 & 0xE0) === 0xC0 && k + 1 < bytes.length) {
+				var b1 = bytes[k + 1];
+				var cp2 = ((b0 & 0x1F) << 6) | (b1 & 0x3F);
+				if ((b1 & 0xC0) === 0x80 && cp2 >= 0x80) {
+					out += String.fromCharCode(cp2);
+					k += 2;
+				} else {
+					out += rawSeqs[k];
+					k++;
+				}
+			} else if ((b0 & 0xF0) === 0xE0 && k + 2 < bytes.length) {
+				var c1 = bytes[k + 1], c2 = bytes[k + 2];
+				var cp3 = ((b0 & 0x0F) << 12) | ((c1 & 0x3F) << 6) | (c2 & 0x3F);
+				if ((c1 & 0xC0) === 0x80 && (c2 & 0xC0) === 0x80 && cp3 >= 0x800 && (cp3 < 0xD800 || cp3 > 0xDFFF)) {
+					out += String.fromCharCode(cp3);
+					k += 3;
+				} else {
+					out += rawSeqs[k];
+					k++;
+				}
+			} else if ((b0 & 0xF8) === 0xF0 && k + 3 < bytes.length) {
+				var d1 = bytes[k + 1], d2 = bytes[k + 2], d3 = bytes[k + 3];
+				var cp4 = ((b0 & 0x07) << 18) | ((d1 & 0x3F) << 12) | ((d2 & 0x3F) << 6) | (d3 & 0x3F);
+				if ((d1 & 0xC0) === 0x80 && (d2 & 0xC0) === 0x80 && (d3 & 0xC0) === 0x80 && cp4 >= 0x10000 && cp4 <= 0x10FFFF) {
+					var off = cp4 - 0x10000;
+					out += String.fromCharCode(0xD800 + (off >> 10), 0xDC00 + (off & 0x3FF));
+					k += 4;
+				} else {
+					out += rawSeqs[k];
+					k++;
+				}
+			} else {
+				out += rawSeqs[k];
+				k++;
+			}
+		}
+		i = j;
+	}
+	return out;
+}
+
+function ssUriTruncateCodePoints(str, maxLen) {
+	var s = String(str == null ? "" : str);
+	var count = 0, i = 0, len = s.length;
+	while (i < len) {
+		var c = s.charCodeAt(i);
+		var step = (c >= 0xD800 && c <= 0xDBFF && i + 1 < len && s.charCodeAt(i + 1) >= 0xDC00 && s.charCodeAt(i + 1) <= 0xDFFF) ? 2 : 1;
+		if (count + 1 > maxLen) return s.substring(0, i);
+		count++;
+		i += step;
+	}
+	return s;
+}
+
+function ssUriUtf8ByteLength(str) {
+	var s = String(str == null ? "" : str);
+	var bytes = 0, i = 0, len = s.length;
+	while (i < len) {
+		var c = s.charCodeAt(i);
+		if (c < 0x80) {
+			bytes += 1;
+			i += 1;
+		} else if (c < 0x800) {
+			bytes += 2;
+			i += 1;
+		} else if (c >= 0xD800 && c <= 0xDBFF && i + 1 < len && s.charCodeAt(i + 1) >= 0xDC00 && s.charCodeAt(i + 1) <= 0xDFFF) {
+			bytes += 4;
+			i += 2;
+		} else {
+			bytes += 3;
+			i += 1;
+		}
+	}
+	return bytes;
+}
+
+function ssUriIsIpv4(host) {
+	var parts = String(host || "").split(".");
+	if (parts.length !== 4) return false;
+	for (var i = 0; i < 4; i++) {
+		if (!/^(?:0|[1-9][0-9]*)$/.test(parts[i])) return false;
+		var n = parseInt(parts[i], 10);
+		if (n < 0 || n > 255) return false;
+	}
+	return true;
+}
+
+function ssUriIsValidDomain(host) {
+	var h = String(host || "");
+	if (!h || h.indexOf(":") !== -1 || /[\s/]/.test(h)) return false;
+	var domain = h.charAt(h.length - 1) === "." ? h.substring(0, h.length - 1) : h;
+	if (!domain || domain.length > 253 || /^[0-9.]+$/.test(domain)) return false;
+	var labels = domain.split(".");
+	for (var i = 0; i < labels.length; i++) {
+		if (labels[i].length < 1 || labels[i].length > 63 || !/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(labels[i])) {
+			return false;
+		}
+	}
+	return true;
+}
+
+function ssUriValidatePortNumber(portStr) {
+	if (!/^[1-9][0-9]*$/.test(String(portStr || ""))) return 0;
+	var n = parseInt(portStr, 10);
+	return (n >= 1 && n <= 65535) ? n : 0;
+}
+
+function ssUriValidateHy2PortSpec(spec) {
+	var s = $.trim(String(spec || ""));
+	if (!/^[0-9]+(?:-[0-9]+)?(?:,[0-9]+(?:-[0-9]+)?)*$/.test(s)) return false;
+	var ranges = s.split(",");
+	for (var i = 0; i < ranges.length; i++) {
+		var bounds = ranges[i].split("-");
+		var start = ssUriValidatePortNumber(bounds[0]);
+		var end = bounds.length === 2 ? ssUriValidatePortNumber(bounds[1]) : start;
+		if (!start || !end || end < start) return false;
+	}
+	return true;
+}
+
+function ssUriParseGeneric(rawInput) {
+	var trimmed = $.trim(String(rawInput == null ? "" : rawInput));
+	if (!trimmed) throw new Error("请先粘贴单条节点链接。");
+	var rawLines = trimmed.split(/[\r\n]+/);
+	var lines = [];
+	for (var li = 0; li < rawLines.length; li++) {
+		var line = $.trim(rawLines[li]);
+		if (line) lines.push(line);
+	}
+	if (lines.length > 1) throw new Error("首版仅支持单条节点链接，请每次粘贴一条。");
+	var uri = lines[0];
+	var schemeMatch = uri.match(/^([A-Za-z][A-Za-z0-9+.-]*):\/\//);
+	if (!schemeMatch) throw new Error("链接格式无效，需要以 vless://、hy2:// 或 hysteria2:// 开头。");
+	var scheme = schemeMatch[1].toLowerCase();
+	if (scheme === "http" || scheme === "https") {
+		throw new Error("本插件不支持在线订阅链接，请直接粘贴单条 vless:// 或 hy2:// 节点链接。");
+	}
+	if (scheme !== "vless" && scheme !== "hy2" && scheme !== "hysteria2") {
+		throw new Error("首版链接导入仅支持 vless:// 与 hy2://（hysteria2://）；其余协议请手动填写，或在 Xray JSON 框直接粘贴 vmess://。");
+	}
+	var rest = uri.substring(schemeMatch[0].length);
+	var fragment = "";
+	var hashIdx = rest.indexOf("#");
+	if (hashIdx !== -1) {
+		fragment = ssUriPercentDecode(rest.substring(hashIdx + 1));
+		rest = rest.substring(0, hashIdx);
+	}
+	var query = {}, queryRawNames = {};
+	var qIdx = rest.indexOf("?");
+	if (qIdx !== -1) {
+		var qStr = rest.substring(qIdx + 1);
+		rest = rest.substring(0, qIdx);
+		if (qStr) {
+			var pairs = qStr.split("&");
+			for (var qi = 0; qi < pairs.length; qi++) {
+				if (!pairs[qi]) continue;
+				var eqIdx = pairs[qi].indexOf("=");
+				var rawKey = eqIdx === -1 ? pairs[qi] : pairs[qi].substring(0, eqIdx);
+				var rawVal = eqIdx === -1 ? "" : pairs[qi].substring(eqIdx + 1);
+				var decKey = ssUriPercentDecode(rawKey);
+				if (!decKey) continue;
+				var lowKey = decKey.toLowerCase();
+				query[lowKey] = ssUriPercentDecode(rawVal);
+				if (!queryRawNames[lowKey]) queryRawNames[lowKey] = decKey;
+			}
+		}
+	}
+	var slashIdx = rest.indexOf("/");
+	var authority = slashIdx === -1 ? rest : rest.substring(0, slashIdx);
+	var path = slashIdx === -1 ? "" : ssUriPercentDecode(rest.substring(slashIdx));
+	var atIdx = authority.lastIndexOf("@");
+	if (atIdx === -1) throw new Error("链接缺少认证/用户标识（缺少 @ 分隔符）。");
+	var rawUserinfo = authority.substring(0, atIdx);
+	var hostport = authority.substring(atIdx + 1);
+	if (!hostport) throw new Error("链接缺少服务器地址。");
+	if (hostport.charAt(0) === "[") {
+		throw new Error("本插件不支持 IPv6 节点地址，请改用域名或 IPv4。");
+	}
+	var firstColon = hostport.indexOf(":");
+	var lastColon = hostport.lastIndexOf(":");
+	if (firstColon !== lastColon) {
+		throw new Error("本插件不支持 IPv6 节点地址，请改用域名或 IPv4。");
+	}
+	var rawHost = firstColon === -1 ? hostport : hostport.substring(0, firstColon);
+	var portStr = firstColon === -1 ? "" : $.trim(hostport.substring(firstColon + 1));
+	var host = $.trim(ssUriPercentDecode(rawHost));
+	if (!host) throw new Error("链接缺少服务器地址。");
+	if (!ssUriIsIpv4(host) && !ssUriIsValidDomain(host)) {
+		throw new Error("服务器地址无效（必须是合法域名或 IPv4）：" + host);
+	}
+	return {
+		scheme: scheme,
+		rawUserinfo: rawUserinfo,
+		userinfo: ssUriPercentDecode(rawUserinfo),
+		host: host,
+		portStr: portStr,
+		path: path,
+		query: query,
+		queryRawNames: queryRawNames,
+		fragment: fragment
+	};
+}
+
+function ssUriParseVless(parsed, schemaInfo) {
+	var id = $.trim(parsed.userinfo);
+	if (!id) throw new Error("VLESS 链接缺少用户 ID（UUID）。");
+	var portNum = ssUriValidatePortNumber(parsed.portStr);
+	if (!portNum) throw new Error("VLESS 链接缺少有效端口（需为 1–65535 整数）。");
+
+	var usedKeys = {};
+	var warnings = [];
+	function q(name) {
+		var k = name.toLowerCase();
+		usedKeys[k] = true;
+		return Object.prototype.hasOwnProperty.call(parsed.query, k) ? parsed.query[k] : "";
+	}
+
+	var encryption = $.trim(q("encryption")) || "none";
+	var flow = $.trim(q("flow"));
+	if (flow && flow !== "xtls-rprx-vision" && flow !== "xtls-rprx-vision-udp443") {
+		throw new Error("不支持的 VLESS flow 参数：" + flow + "（仅支持 xtls-rprx-vision 或 xtls-rprx-vision-udp443）。");
+	}
+
+	var rawType = $.trim(q("type")).toLowerCase() || "tcp";
+	var network = rawType;
+	if (network === "raw") network = "tcp";
+	else if (network === "splithttp") network = "xhttp";
+	if (network === "h2" || network === "http") {
+		throw new Error("包内 Xray 26.x 已移除 HTTP/2 (h2) 传输，请改用 xhttp / grpc / ws / tcp。");
+	}
+	if (network === "kcp" || network === "mkcp") {
+		throw new Error("本插件不支持 mKCP (kcp) 传输，请改用 tcp / ws / grpc / xhttp / httpupgrade。");
+	}
+	if (network === "quic") {
+		throw new Error("包内 Xray 26.x 已移除 QUIC 传输，请改用 tcp / ws / grpc / xhttp / httpupgrade。");
+	}
+	if (network !== "tcp" && network !== "ws" && network !== "grpc" && network !== "xhttp" && network !== "httpupgrade") {
+		throw new Error("不支持的 VLESS 传输协议：" + rawType + "。");
+	}
+
+	var headerType = $.trim(q("headertype")).toLowerCase();
+	if (network === "tcp" && headerType && headerType !== "none" && headerType !== "http") {
+		throw new Error("不支持的 TCP 伪装类型 headerType：" + headerType + "（仅支持 none 或 http）。");
+	}
+
+	var security = $.trim(q("security")).toLowerCase() || "none";
+	if (security === "xtls") {
+		throw new Error("Xray 已移除旧版 xtls 安全层，请改用 tls 或 reality + xtls-rprx-vision。");
+	}
+	if (security !== "none" && security !== "tls" && security !== "reality") {
+		throw new Error("不支持的 VLESS 传输安全类型：" + security + "。");
+	}
+
+	if (security === "reality") {
+		if (network === "ws") throw new Error("REALITY 不支持与 WebSocket (ws) 组合使用。");
+		if (network === "httpupgrade") throw new Error("REALITY 不支持与 HTTPUpgrade 组合使用。");
+		if (network === "tcp" && headerType === "http") throw new Error("REALITY 不支持与 TCP HTTP 伪装组合使用。");
+	}
+	if (flow && !(network === "tcp" && headerType !== "http" && (security === "tls" || security === "reality"))) {
+		throw new Error("VLESS flow（" + flow + "）仅支持搭配 tcp（无 HTTP 伪装）+ tls/reality 使用。");
+	}
+
+	var hostParam = $.trim(q("host"));
+	var pathParam = $.trim(q("path"));
+	var streamSettings = { network: network, security: security };
+
+	if (network === "tcp") {
+		if (headerType === "http") {
+			var pathList = [];
+			if (pathParam) {
+				var rawPaths = pathParam.split(",");
+				for (var pi = 0; pi < rawPaths.length; pi++) {
+					var pItem = $.trim(rawPaths[pi]);
+					if (pItem) pathList.push(pItem);
+				}
+			}
+			if (!pathList.length) pathList.push("/");
+			var reqObj = { path: pathList };
+			if (hostParam) {
+				var hostList = [];
+				var rawHosts = hostParam.split(",");
+				for (var hi = 0; hi < rawHosts.length; hi++) {
+					var hItem = $.trim(rawHosts[hi]);
+					if (hItem) hostList.push(hItem);
+				}
+				if (hostList.length) reqObj.headers = { Host: hostList };
+			}
+			streamSettings.tcpSettings = { header: { type: "http", request: reqObj } };
+		}
+	} else if (network === "ws") {
+		var wsSet = {};
+		if (pathParam) wsSet.path = pathParam;
+		if (hostParam) wsSet.host = hostParam;
+		if (Object.keys(wsSet).length) streamSettings.wsSettings = wsSet;
+	} else if (network === "grpc") {
+		var svcName = $.trim(q("servicename")) || pathParam.replace(/^\/+/, "");
+		var grpcMode = $.trim(q("mode")).toLowerCase();
+		var authority = $.trim(q("authority")) || hostParam;
+		var grpcSet = { serviceName: svcName };
+		if (grpcMode === "multi") grpcSet.multiMode = true;
+		else if (grpcMode && grpcMode !== "gun") warnings.push("gRPC mode=" + grpcMode + " 未识别，已按默认 gun 处理。");
+		if (authority) grpcSet.authority = authority;
+		streamSettings.grpcSettings = grpcSet;
+	} else if (network === "xhttp") {
+		var xMode = $.trim(q("mode"));
+		var xExtra = $.trim(q("extra"));
+		var xSet = {};
+		if (hostParam) xSet.host = hostParam;
+		if (pathParam) xSet.path = pathParam;
+		if (xMode) xSet.mode = xMode;
+		if (xExtra) {
+			var parsedExtra;
+			try {
+				parsedExtra = JSON.parse(xExtra);
+			} catch (e) {
+				throw new Error("xhttp extra 参数不是合法 JSON 对象。");
+			}
+			if (!parsedExtra || typeof parsedExtra !== "object" || Array.isArray(parsedExtra)) {
+				throw new Error("xhttp extra 参数必须是 JSON 对象。");
+			}
+			xSet.extra = parsedExtra;
+		}
+		if (Object.keys(xSet).length) streamSettings.xhttpSettings = xSet;
+	} else if (network === "httpupgrade") {
+		var huSet = {};
+		if (hostParam) huSet.host = hostParam;
+		if (pathParam) huSet.path = pathParam;
+		if (Object.keys(huSet).length) streamSettings.httpupgradeSettings = huSet;
+	}
+
+	if (security === "tls") {
+		var tlsSni = $.trim(q("sni"));
+		if (!tlsSni) {
+			if (network === "ws" && hostParam) {
+				tlsSni = hostParam;
+				warnings.push("TLS 未指定 sni，已回退使用 WS host（" + tlsSni + "）。");
+			} else if (!ssUriIsIpv4(parsed.host)) {
+				tlsSni = parsed.host;
+				warnings.push("TLS 未指定 sni，已回退使用服务器域名（" + tlsSni + "）。");
+			} else {
+				throw new Error("TLS 节点使用 IPv4 地址且未提供 sni 参数，请补全后再导入。");
+			}
+		}
+		var tlsSet = { serverName: tlsSni };
+		var tlsFp = $.trim(q("fp"));
+		if (tlsFp && tlsFp.toLowerCase() !== "none") tlsSet.fingerprint = tlsFp;
+		var alpnRaw = $.trim(q("alpn"));
+		if (alpnRaw) {
+			var alpnArr = [];
+			var alpnParts = alpnRaw.split(",");
+			for (var ai = 0; ai < alpnParts.length; ai++) {
+				var aItem = $.trim(alpnParts[ai]);
+				if (aItem) alpnArr.push(aItem);
+			}
+			if (alpnArr.length) tlsSet.alpn = alpnArr;
+		}
+		var allowInsec = ($.trim(q("allowinsecure")) || $.trim(q("insecure"))).toLowerCase();
+		if (allowInsec === "1" || allowInsec === "true") {
+			tlsSet.allowInsecure = true;
+			warnings.push("已开启 allowInsecure（跳过 TLS 证书校验），存在中间人风险。");
+		}
+		var pcs = $.trim(q("pcs"));
+		if (pcs) tlsSet.pinnedPeerCertSha256 = pcs;
+		streamSettings.tlsSettings = tlsSet;
+	} else if (security === "reality") {
+		var realSni = $.trim(q("sni"));
+		if (!realSni) throw new Error("REALITY 链接缺少必填参数 sni。");
+		var pbk = $.trim(q("pbk"));
+		if (!/^[A-Za-z0-9_-]{43}$/.test(pbk)) {
+			throw new Error("REALITY 缺少有效公钥 pbk（需为 43 位无填充 Base64URL）。");
+		}
+		var sid = $.trim(q("sid"));
+		if (sid && !/^(?:[0-9a-fA-F]{2}){1,8}$/.test(sid)) {
+			throw new Error("REALITY shortId (sid) 格式无效（需为偶数位十六进制，最多 16 位）。");
+		}
+		var realFp = $.trim(q("fp"));
+		if (!realFp || realFp.toLowerCase() === "none") {
+			realFp = "chrome";
+			warnings.push("REALITY 未指定有效指纹 fp，已自动设为 chrome。");
+		}
+		var realSet = {
+			serverName: realSni,
+			fingerprint: realFp,
+			publicKey: pbk,
+			shortId: sid
+		};
+		var spx = q("spx");
+		if (spx) realSet.spiderX = spx;
+		var pqv = $.trim(q("pqv"));
+		if (pqv) realSet.mldsa65Verify = pqv;
+		streamSettings.realitySettings = realSet;
+	}
+
+	var unknownKeys = [];
+	for (var qk in parsed.query) {
+		if (!Object.prototype.hasOwnProperty.call(parsed.query, qk)) continue;
+		if (!usedKeys[qk]) unknownKeys.push(parsed.queryRawNames[qk] || qk);
+	}
+	if (unknownKeys.length) {
+		warnings.push("已忽略未映射参数：" + unknownKeys.join(", ") + "。");
+	}
+
+	var schema = (schemaInfo && schemaInfo.schema === "flat") ? "flat" : "vnext";
+	var settings;
+	if (schema === "flat") {
+		settings = {
+			address: parsed.host,
+			port: portNum,
+			id: id,
+			encryption: encryption,
+			level: 0
+		};
+		if (flow) settings.flow = flow;
+	} else {
+		var userObj = {
+			id: id,
+			encryption: encryption,
+			level: 0
+		};
+		if (flow) userObj.flow = flow;
+		settings = {
+			vnext: [{
+				address: parsed.host,
+				port: portNum,
+				users: [userObj]
+			}]
+		};
+	}
+
+	var config = {
+		outbounds: [{
+			tag: "proxy",
+			protocol: "vless",
+			settings: settings,
+			streamSettings: streamSettings
+		}]
+	};
+	var name = ssUriTruncateCodePoints($.trim(parsed.fragment) || (parsed.host + ":" + portNum), 64);
+	return {
+		kind: "vless",
+		name: name,
+		host: parsed.host,
+		port: String(portNum),
+		schema: schema,
+		xrayVersion: schemaInfo ? (schemaInfo.version || "") : "",
+		probed: schemaInfo ? !!schemaInfo.probed : false,
+		jsonText: JSON.stringify(config, null, 2),
+		warnings: warnings
+	};
+}
+
+function ssUriParseHy2(parsed) {
+	var auth = parsed.userinfo;
+	if (!auth || !$.trim(auth)) {
+		throw new Error("Hysteria2 链接缺少认证密码（auth）。");
+	}
+	var usedKeys = {};
+	var warnings = [];
+	function q(name) {
+		var k = name.toLowerCase();
+		usedKeys[k] = true;
+		return Object.prototype.hasOwnProperty.call(parsed.query, k) ? parsed.query[k] : "";
+	}
+
+	var pinSha = $.trim(q("pinsha256"));
+	if (pinSha) {
+		throw new Error("当前插件暂不支持 Hysteria2 pinSHA256 证书指纹钉扎，为避免证书校验降级已阻止导入。");
+	}
+
+	var mport = $.trim(q("mport"));
+	var portSpec = "";
+	if (parsed.portStr && !ssUriValidatePortNumber(parsed.portStr)) {
+		throw new Error("Hysteria2 链接端口无效（需为 1–65535 整数）。");
+	}
+	if (mport) {
+		if (!ssUriValidateHy2PortSpec(mport)) {
+			throw new Error("Hysteria2 mport 端口跳跃格式无效（需为 1–65535 端口或递增端口段，如 20000-50000）。");
+		}
+		portSpec = mport;
+		if (parsed.portStr) warnings.push("已采用 mport 端口跳跃规格（" + mport + "），替代链接默认端口 " + parsed.portStr + "。");
+	} else {
+		portSpec = parsed.portStr || "443";
+	}
+
+	var sni = $.trim(q("sni")) || $.trim(q("peer"));
+	if (!sni) {
+		if (!ssUriIsIpv4(parsed.host)) {
+			sni = parsed.host;
+			warnings.push("未指定 sni，已回退使用服务器域名（" + sni + "）。");
+		} else {
+			throw new Error("Hysteria2 使用 IPv4 地址且未提供 sni 参数，请补全后再导入。");
+		}
+	}
+
+	var insecRaw = ($.trim(q("insecure")) || $.trim(q("allowinsecure"))).toLowerCase();
+	var allowInsecure = (insecRaw === "1" || insecRaw === "true");
+	if (allowInsecure) {
+		warnings.push("已开启跳过 TLS 证书校验（insecure=1），存在中间人风险。");
+	}
+
+	var obfsType = $.trim(q("obfs")).toLowerCase();
+	var obfsPwd = q("obfs-password") || q("obfs_password");
+	if (!obfsType || obfsType === "none") {
+		obfsType = "";
+		obfsPwd = "";
+	} else if (obfsType === "salamander" || obfsType === "gecko") {
+		if (!obfsPwd || ssUriUtf8ByteLength(obfsPwd) < 4) {
+			throw new Error("Hysteria2 " + obfsType + " 混淆密码至少需要 4 字节。");
+		}
+	} else {
+		throw new Error("不支持的 Hysteria2 混淆类型：" + obfsType + "（仅支持 salamander 或 gecko）。");
+	}
+
+	var hopInterval = $.trim(q("hopinterval"));
+	if (hopInterval) {
+		warnings.push("已忽略 hopInterval（" + hopInterval + "），插件将使用默认跳跃间隔。");
+	}
+
+	var unknownKeys = [];
+	for (var qk in parsed.query) {
+		if (!Object.prototype.hasOwnProperty.call(parsed.query, qk)) continue;
+		if (!usedKeys[qk]) unknownKeys.push(parsed.queryRawNames[qk] || qk);
+	}
+	if (unknownKeys.length) {
+		warnings.push("已忽略未映射参数：" + unknownKeys.join(", ") + "。");
+	}
+	warnings.push("提示：Merlin 380 固件已禁用 HY2 透明 UDP 转发（仅代理 TCP），默认 Brutal 100/200 Mbps、fastOpen=开、lazy=开，保存前可调整。");
+
+	var name = ssUriTruncateCodePoints($.trim(parsed.fragment) || (parsed.host + ":" + portSpec), 64);
+	return {
+		kind: "hy2",
+		name: name,
+		host: parsed.host,
+		port: portSpec,
+		auth: auth,
+		sni: sni,
+		allowInsecure: allowInsecure,
+		obfsType: obfsType,
+		obfsPwd: obfsPwd,
+		warnings: warnings
+	};
+}
+
+function ssUriApplyVlessResult(res) {
+	tabclickhandler(3);
+	if (E("ss_node_table_v2ray_protocol")) E("ss_node_table_v2ray_protocol").value = "vless";
+	if (E("ss_node_table_v2ray_use_json")) {
+		E("ss_node_table_v2ray_use_json").checked = true;
+		verifyFields(E("ss_node_table_v2ray_use_json"), 1);
+	}
+	E("ss_node_table_name").value = res.name;
+	E("ss_node_table_server").value = res.host;
+	E("ss_node_table_port").value = res.port;
+	E("ss_node_table_v2ray_json").value = res.jsonText;
+	var details = res.warnings.slice();
+	var tone = details.length ? "warn" : "ok";
+	var summary;
+	if (res.probed && res.xrayVersion) {
+		summary = "已导入 VLESS 自定义 JSON（已探测 Xray v" + res.xrayVersion + " → " + res.schema + " 格式），核对后点击「添加」保存。";
+	} else {
+		tone = "warn";
+		summary = "已导入 VLESS 自定义 JSON（未能探测路由器 Xray 版本，已按兼容格式 vnext 生成），核对后点击「添加」保存。";
+	}
+	ssUriSetFeedback(tone, summary, details);
+}
+
+function ssUriApplyHy2Result(res) {
+	loadHy2NodeForm("", "ss_node_table_");
+	tabclickhandler(4);
+	if (E("ss_node_table_trojan_binary")) {
+		E("ss_node_table_trojan_binary").value = "Hysteria2";
+		trojan_change_off("Hysteria2");
+	}
+	E("ss_node_table_name").value = res.name;
+	E("ss_node_table_server").value = res.host;
+	E("ss_node_table_port").value = res.port;
+	E("ss_node_table_password").value = res.auth;
+	E("ss_node_table_trojan_sni").value = res.sni;
+	if (E("ss_node_table_allowinsecure")) E("ss_node_table_allowinsecure").checked = !!res.allowInsecure;
+	if (E("ss_node_table_hy2_obfs_type")) E("ss_node_table_hy2_obfs_type").value = res.obfsType;
+	if (E("ss_node_table_hy2_obfs_password")) E("ss_node_table_hy2_obfs_password").value = res.obfsPwd;
+	if (E("ss_node_table_hy2_cc_mode")) E("ss_node_table_hy2_cc_mode").value = "brutal";
+	if (E("ss_node_table_hy2_bandwidth_up_value")) E("ss_node_table_hy2_bandwidth_up_value").value = HY2_DEFAULT_BANDWIDTH_UP;
+	if (E("ss_node_table_hy2_bandwidth_down_value")) E("ss_node_table_hy2_bandwidth_down_value").value = HY2_DEFAULT_BANDWIDTH_DOWN;
+	if (E("ss_node_table_hy2_fast_open")) E("ss_node_table_hy2_fast_open").value = "1";
+	if (E("ss_node_table_hy2_lazy")) E("ss_node_table_hy2_lazy").value = "1";
+	updateHy2GlobalForm("ss_node_table_");
+	ssUriSetFeedback(res.allowInsecure ? "warn" : "ok", "已导入 Hysteria2 节点配置，核对后点击「添加」保存。", res.warnings);
+}
+
+function ssUriImportFromInput() {
+	if (savingEditorSession == nodeEditorSession) return false;
+	var input = E("ss_uri_import_input");
+	var raw = input ? input.value : "";
+	var parsed;
+	try {
+		parsed = ssUriParseGeneric(raw);
+	} catch (err) {
+		ssUriSetFeedback("err", "解析失败：" + err.message, []);
+		return false;
+	}
+	if (parsed.scheme === "hy2" || parsed.scheme === "hysteria2") {
+		try {
+			var hy2Res = ssUriParseHy2(parsed);
+			ssUriApplyHy2Result(hy2Res);
+			return true;
+		} catch (hy2Err) {
+			ssUriSetFeedback("err", "解析失败：" + hy2Err.message, []);
+			return false;
+		}
+	}
+	// Pre-validate VLESS link synchronously before kicking off any router version probe.
+	try {
+		ssUriParseVless(parsed, { schema: "vnext", version: "", probed: false });
+	} catch (preErr) {
+		ssUriSetFeedback("err", "解析失败：" + preErr.message, []);
+		return false;
+	}
+	ssUriResolveXrayVersion(function(ver) {
+		try {
+			var schemaInfo = ssUriSelectVlessSchema(ver);
+			var vlessRes = ssUriParseVless(parsed, schemaInfo);
+			ssUriApplyVlessResult(vlessRes);
+		} catch (vErr) {
+			ssUriSetFeedback("err", "解析失败：" + vErr.message, []);
+		}
+	});
+	return true;
 }
 
 var save_flag = ""; //type of Saving profile
@@ -3398,8 +4278,15 @@ function add_ss_node_conf(flag) { //点击添加按钮动作
 			setNodeEditorState(false, "已添加节点。");
 			$("#ss_node_status").text("已添加节点。");
 			E("ss_node_table_server").value = "";
-			if (E("continue_add_box").checked) E("ss_node_table_server").focus();
-			else cancel_add_rule();
+			if (E("continue_add_box").checked) {
+				ssUriResetImportUI(true);
+				if (E("ss_node_table_v2ray_use_json") && E("ss_node_table_v2ray_use_json").checked) {
+					E("ss_node_table_v2ray_json").value = "";
+					if (E("ss_uri_import_input")) E("ss_uri_import_input").focus();
+				} else if (E("ss_node_table_server")) {
+					E("ss_node_table_server").focus();
+				}
+			} else cancel_add_rule();
 		}
 	});
 }
@@ -3630,6 +4517,7 @@ for (var i = 0; i < params1_input.length; i++) {
 	E("add_node").style.display = "none";
 	E("edit_node").style.display = "";
 	E("continue_add").style.display = "none";
+	ssUriResetImportUI(false);
 
     E("ssTitle").style.display = "none";
     E("ssrTitle").style.display = "none";
@@ -5263,6 +6151,19 @@ function set_cron(action) {
 														<!-- vpnc_pptp/l2tp start  -->
 														<div>
 														<table width="100%" border="1" align="center" cellpadding="4" cellspacing="0" class="FormTable">
+															<tr id="ss_uri_import_tr" style="display: none;">
+																<th width="35%"><label for="ss_uri_import_input">链接导入（单条）</label></th>
+																<td>
+																	<div class="ss-uri-import-bar">
+																		<textarea id="ss_uri_import_input" rows="2" class="input_ss_table ss-uri-import-input" placeholder="粘贴单条 vless:// 或 hy2:// / hysteria2:// 节点链接" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" onkeydown="if (event.keyCode == 13 && !event.shiftKey) { event.preventDefault(); ssUriImportFromInput(); }"></textarea>
+																		<div class="ss-uri-import-actions">
+																			<button type="button" id="ss_uri_import_btn" class="button_gen" onclick="ssUriImportFromInput();">解析导入</button>
+																			<button type="button" id="ss_uri_import_clear" class="button_gen" onclick="ssUriClearImport();">清空</button>
+																		</div>
+																	</div>
+																	<div id="ss_uri_import_feedback" class="ss-uri-import-feedback" aria-live="polite"></div>
+																</td>
+															</tr>
 															<tr id="ss_node_table_mode_tr">
 																<th>使用模式</th>
 																<td>
@@ -5322,13 +6223,13 @@ function set_cron(action) {
 															<tr id="ss_server_support_tr" style="display: none;">
 																<th>服务器地址</th>
 																<td>
-																	<input type="text" maxlength="64" id="ss_node_table_server" name="ss_node_table_server" value="" class="input_ss_table" style="width:342px;float:left;" autocorrect="off" autocapitalize="off"/>
+																	<input type="text" maxlength="253" id="ss_node_table_server" name="ss_node_table_server" value="" class="input_ss_table" style="width:342px;float:left;" autocorrect="off" autocapitalize="off"/>
 																</td>
 															</tr>
 															<tr id="ss_port_support_tr" style="display: none;">
 																<th>服务器端口</th>
 																<td>
-																	<input type="text" maxlength="64" id="ss_node_table_port" name="ss_node_table_port" value="" class="input_ss_table" style="width:342px;float:left;" autocomplete="off" autocorrect="off" autocapitalize="off"/>
+																	<input type="text" maxlength="128" id="ss_node_table_port" name="ss_node_table_port" value="" class="input_ss_table" style="width:342px;float:left;" autocomplete="off" autocorrect="off" autocapitalize="off"/>
 																</td>
 															</tr>
 															<tr id="naive_user_tr" style="display: none;">
@@ -5340,7 +6241,7 @@ function set_cron(action) {
 															<tr id="ss_passwd_support_tr" style="display: none;">
 																<th>密码</th>
 																<td>
-																	<div class="ss-secret-field"><input type="password" maxlength="64" aria-label="节点密码" id="ss_node_table_password" name="ss_node_table_password" value="" class="input_ss_table" autocomplete="off" autocorrect="off" autocapitalize="off"/><button type="button" class="button_gen ss-secret-toggle" id="ss_node_table_password_visibility" aria-label="显示节点密码" aria-controls="ss_node_table_password" aria-pressed="false" onclick="setSecretVisibility(this, this.getAttribute('aria-pressed') !== 'true')">显示</button></div>
+																	<div class="ss-secret-field"><input type="password" maxlength="256" aria-label="节点密码" id="ss_node_table_password" name="ss_node_table_password" value="" class="input_ss_table" autocomplete="off" autocorrect="off" autocapitalize="off"/><button type="button" class="button_gen ss-secret-toggle" id="ss_node_table_password_visibility" aria-label="显示节点密码" aria-controls="ss_node_table_password" aria-pressed="false" onclick="setSecretVisibility(this, this.getAttribute('aria-pressed') !== 'true')">显示</button></div>
 																</td>
 															</tr>
 															<tr id="trojan_network_tr" style="display: none;">
@@ -5805,13 +6706,13 @@ function set_cron(action) {
 												<tr id="server_tr">
 													<th id="server_th" width="35%"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(2)">服务器</a></th>
 													<td>
-														<input aria-label="服务器" type="text" class="input_ss_table" id="ss_basic_server" name="ss_basic_server" maxlength="100" value=""/>
+														<input aria-label="服务器" type="text" class="input_ss_table" id="ss_basic_server" name="ss_basic_server" maxlength="253" value=""/>
 													</td>
 												</tr>
 												<tr id="port_tr">
 													<th id="port_th" width="35%"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(3)">服务器端口</a></th>
 													<td>
-														<input aria-label="服务器端口" type="text" class="input_ss_table" id="ss_basic_port" name="ss_basic_port" maxlength="100" value="" />
+														<input aria-label="服务器端口" type="text" class="input_ss_table" id="ss_basic_port" name="ss_basic_port" maxlength="128" value="" />
 													</td>
 												</tr>
 												<tr id="ss_naive_user_tr" style="display: none;">
@@ -5823,7 +6724,7 @@ function set_cron(action) {
 												<tr id="pass_tr">
 													<th id="pass_th" width="35%"><a class="hintstyle" href="javascript:void(0);" onclick="openssHint(4)">密码</a></th>
 													<td>
-														<div class="ss-secret-field"><input aria-label="密码" type="password" name="ss_basic_password" id="ss_basic_password" class="input_ss_table" autocomplete="off" autocorrect="off" autocapitalize="off" maxlength="100" value=""/><button type="button" class="button_gen ss-secret-toggle" id="ss_basic_password_visibility" aria-label="显示节点密码" aria-controls="ss_basic_password" aria-pressed="false" onclick="setSecretVisibility(this, this.getAttribute('aria-pressed') !== 'true')">显示</button></div>
+														<div class="ss-secret-field"><input aria-label="密码" type="password" name="ss_basic_password" id="ss_basic_password" class="input_ss_table" autocomplete="off" autocorrect="off" autocapitalize="off" maxlength="256" value=""/><button type="button" class="button_gen ss-secret-toggle" id="ss_basic_password_visibility" aria-label="显示节点密码" aria-controls="ss_basic_password" aria-pressed="false" onclick="setSecretVisibility(this, this.getAttribute('aria-pressed') !== 'true')">显示</button></div>
 													</td>
 												</tr>											
 												<tr id="method_tr">

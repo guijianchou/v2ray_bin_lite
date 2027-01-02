@@ -1292,7 +1292,8 @@ resolve_node_ip4json(){
 	local SS_BOOTSTRAP_IP="" SS_BOOTSTRAP_IPS="" SS_BOOTSTRAP_RESOLVER=""
 	node_protocol=$(jq -r '(.outbounds // [] | map(select((.protocol // "") != "freedom" or (.tag // "") != "fragment")) | .[0] // {}).protocol // empty' "$V2RAY_CONFIG_FILE") || return 1
 	case "$node_protocol" in
-		vmess|vless) node_server=$(jq -r '(.outbounds // [] | map(select((.protocol // "") != "freedom" or (.tag // "") != "fragment")) | .[0] // {}).settings.vnext[0].address // empty' "$V2RAY_CONFIG_FILE") ;;
+		vless) node_server=$(jq -r '(.outbounds // [] | map(select((.protocol // "") != "freedom" or (.tag // "") != "fragment")) | .[0] // {}).settings | (.vnext[0].address // .address // empty)' "$V2RAY_CONFIG_FILE") ;;
+		vmess) node_server=$(jq -r '(.outbounds // [] | map(select((.protocol // "") != "freedom" or (.tag // "") != "fragment")) | .[0] // {}).settings.vnext[0].address // empty' "$V2RAY_CONFIG_FILE") ;;
 		socks|trojan|trojan-go|shadowsocks) node_server=$(jq -r '(.outbounds // [] | map(select((.protocol // "") != "freedom" or (.tag // "") != "fragment")) | .[0] // {}).settings.servers[0].address // empty' "$V2RAY_CONFIG_FILE") ;;
 		*) echo_date "自定义出站无可自动解析的节点，请确保其出口地址已加入白名单。"; return 0 ;;
 	esac
@@ -1726,14 +1727,14 @@ hy2_validate_global_json(){
 
 	if jq -e 'has("congestion")' "$config_file" >/dev/null 2>&1; then
 		core_version=`hy2_core_version`
-		if [ -z "$core_version" ] || [ "`versioncmp "$core_version" 2.8.1`" == "1" ]; then
+		if [ -z "$core_version" ] || [ "`ss_versioncmp "$core_version" 2.8.1`" == "1" ]; then
 			echo_date "Hysteria2 设定校验失败：congestion 需要 Hysteria v2.8.1+，当前版本为 ${core_version:-未知}。"
 			return 1
 		fi
 	fi
 	if jq -e '.obfs.type == "gecko"' "$config_file" >/dev/null 2>&1; then
 		[ -n "$core_version" ] || core_version=`hy2_core_version`
-		if [ -z "$core_version" ] || [ "`versioncmp "$core_version" 2.9.2`" == "1" ]; then
+		if [ -z "$core_version" ] || [ "`ss_versioncmp "$core_version" 2.9.2`" == "1" ]; then
 			echo_date "Hysteria2 设定校验失败：gecko 需要 Hysteria v2.9.2+，当前版本为 ${core_version:-未知}。"
 			return 1
 		fi
@@ -3989,7 +3990,7 @@ apply_traffic_stats(){
 		3:*)
 			stat_protos="tcp udp"
 			if [ "$ss_basic_v2ray_use_json" = "1" ] && [ -r "$V2RAY_CONFIG_FILE" ] && type jq >/dev/null 2>&1; then
-				stat_ports=$(jq -r '(.outbounds // [] | map(select((.protocol // "") != "freedom" or (.tag // "") != "fragment")) | .[0] // {}) | (.settings.vnext[0].port // .settings.servers[0].port // empty)' "$V2RAY_CONFIG_FILE" 2>/dev/null)
+				stat_ports=$(jq -r '(.outbounds // [] | map(select((.protocol // "") != "freedom" or (.tag // "") != "fragment")) | .[0] // {}) | (.settings.vnext[0].port // .settings.servers[0].port // .settings.port // empty)' "$V2RAY_CONFIG_FILE" 2>/dev/null)
 			else
 				stat_ports="$ss_basic_port"
 			fi

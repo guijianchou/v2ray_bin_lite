@@ -92,7 +92,8 @@ versioncmp(){ echo 0; }
 class Hy2NodeTests(unittest.TestCase):
     def run_script(self, values, body, *, sources="", folder=None):
         assignments = "\n".join(f"DB[{shlex.quote(key)}]={shlex.quote(str(value))}" for key, value in values.items())
-        script = sources + "\n" + MOCK + f'\n. {shlex.quote(str(HELPER))}\n' + assignments + "\n" + body
+        compat = ROOT / "shadowsocks/scripts/ss_compat.sh"
+        script = f'. {shlex.quote(str(compat))}\n' + sources + "\n" + MOCK + f'\n. {shlex.quote(str(HELPER))}\n' + assignments + "\n" + body
         script += '\nprintf "\\nDATABASE\\n"\ndbus list ss | sort\n'
         result = subprocess.run(["bash"], input=script, capture_output=True, text=True, timeout=20,
                                 cwd=folder or ROOT)
