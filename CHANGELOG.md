@@ -1,5 +1,21 @@
 # 变更记录
 
+## 27.1.2 — 2027-01-02
+
+本版起采用日历版本号（`YY.M.D`，兼容既有三段版本比较与在线更新检测：`27.1.2 > 5.5.1`），基于 koolshare Merlin 380 ARMv7 **X7.2–7.9.1** 固件基线，新增浏览器端单条协议链接解析导入（首版支持 `vless://` 与 `hy2://` / `hysteria2://`），补齐 VLESS `vnext` / `flat` 自定义 JSON 全链路双格式支持，并加固 X7.2 版本比较兜底。包内二进制保持不变（Xray 26.6.1、Hysteria2 2.14.1）。
+
+### 27.1.2 主要更新
+
+- **新增单条协议链接本地解析导入（首版 `vless://` 与 `hy2://` / `hysteria2://`）。** 在“添加节点”弹窗顶部增加单条链接导入入口（编辑存量节点时隐藏，不恢复在线订阅或任何已退役 `ss_online_*` 入口），全量以 ES5 实现 UTF-8 / Emoji 安全解码、码点安全 64 字符截断与不 trim 密码约束；放宽节点及主面板服务器（253）、端口（128）与密码（256）输入长度上限，避免长域名、端口跳跃段或 HY2 auth 被截断。
+- **`vless://` 自动探测路由 Xray 版本生成 `flat` / `vnext` 自定义 JSON。** 点击解析 `vless://` 时优先读取 `ss_basic_xray_version` / 运行快照（零额外内存开销，避免 R7000 UPX 峰值内存抖动）；全新安装尚无缓存时通过 `ss_proc_status.sh` 轻量探针快路径（`ss_xray_probe_req`）实时探测 `/koolshare/bin/xray -version` 而不触碰诊断日志；探测到 `>= 25.9.11`（含包内 `26.6.1` 及移除 `vnext` 的 `26.12.22+`）自动输出新版 `flat` 结构，`< 25.9.11` 或探测失败兜底输出传统 `vnext` 结构。支持 `tcp`/`raw`（含 HTTP 伪装）、`ws`（含 `?ed=...`）、`grpc`、`xhttp`/`splithttp`（含 `extra` JSON）、`httpupgrade`、非 `none` VLESS Encryption（后量子加密）、REALITY `spx`/`pqv` 与 TLS `alpn`/`pcs`，并拒收已移除的 `h2`/`kcp`/`quic` 及 IPv6 / 非法组合。
+- **全链路 9 处自定义 JSON 消费点统一双支持 `vnext` 与 `flat`。** 同步升级 `Main_Ss_Content.asp`（`readXrayForm`）、`ss_xray_config.sh`（入站前校验、普通 Vision 判定、QUIC 自动探测资格判定、Mux 剥离与 `agentout-udp` 派生，且保持 `packetEncoding: "xudp"` 仅注入旧版 `vnext` 不污染 `flat`）、`ssconfig.sh`（IPv4 引导解析与 `mangle` 会话流量端口统计）、`ss_reboot_job.sh`（DDNS 节点地址读取）及 `ss_proc_status.sh`（脱敏出站摘要补充 `schema=[flat|vnext]`）；`ss_webtest.sh` 复写自定义配置自动继承 `flat` 测速支持。
+- **`hy2://` / `hysteria2://` 解析回填节点级独立表单。** 支持 `auth`（保留 `user:pass` 与首尾空格）、`mport` 端口跳跃、域名 SNI 回退、`insecure=1` 风险提示、`obfs=salamander`/`gecko` 与 4 字节混淆密码校验；明确拒收暂未支持的 `pinSHA256` 防止证书校验降级，默认 Brutal 100/200 Mbps、`fastOpen=开`、`lazy=开` 并提示本固件禁用 HY2 透明 UDP。
+- **X7.2 固件基线 `ss_versioncmp()` 加固。** 在 `ss_compat.sh` 新增 `ss_versioncmp()`（优先调用固件 `versioncmp`，缺失时回退 POSIX `awk` 数值逐段比较），替换 `install.sh`、`ssconfig.sh`、`ss_webtest.sh` 与 `ss_v2ray_xray.sh` 四处调用。
+
+### 验证与适用边界
+
+- 目标仍为 koolshare Merlin 380 X7.2–7.9.1 / ARMv7 / Linux 2.6.36.4 / BusyBox 1.17，支持范围仍为 IPv4。本地自动化回归通过不等于 Merlin 380 真机已经验收。
+
 ## 5.5.1 — 2026-12-31
 
 本文件仅保留当前及近期版本的合并记录。5.5.1 围绕主界面体验与可观测性完成两项重构：一是将“检查更新”迁移至路由器端并统一三条更新路径的代理优先策略（默认经本机代理、传输错误重试 3 次后回退直连、GitHub API/HTTP 错误不回退直连），移除主界面代理下载复选框并采用风格 1 圆点反馈；二是采用 P2-A 三段式桌面平铺运行状态总览，新增代理核心状态/运行时间/内存占用（`xx.xM / xxM 空闲`）、本次节点期间累计隧道流量统计（基于内核 `iptables -t mangle` 零依赖计数）以及 DNS 启用模式展示。包内二进制保持不变（Xray 26.6.1、Hysteria2 2.14.1）。

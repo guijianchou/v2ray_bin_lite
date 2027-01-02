@@ -244,3 +244,27 @@ ss_find_bin(){
 	IFS="$old_ifs"
 	return 1
 }
+
+# Compare dotted numeric versions with Merlin versioncmp semantics:
+# prints 1 when left < right, 0 when equal, -1 when left > right.
+# Delegates to firmware versioncmp when present and falls back to POSIX awk on X7.2 ports lacking it.
+ss_versioncmp(){
+	if ss_has_cmd versioncmp; then
+		versioncmp "$1" "$2"
+		return $?
+	fi
+	awk -v a="${1:-0}" -v b="${2:-0}" 'BEGIN {
+		sub(/^[vV]/, "", a); sub(/^[vV]/, "", b)
+		sub(/[^0-9.].*$/, "", a); sub(/[^0-9.].*$/, "", b)
+		na = split(a, pa, "."); nb = split(b, pb, ".")
+		n = (na > nb ? na : nb)
+		for (i = 1; i <= n; i++) {
+			va = (i <= na && pa[i] != "" ? pa[i] + 0 : 0)
+			vb = (i <= nb && pb[i] != "" ? pb[i] + 0 : 0)
+			if (va < vb) { print 1; exit 0 }
+			if (va > vb) { print -1; exit 0 }
+		}
+		print 0
+	}'
+}
+

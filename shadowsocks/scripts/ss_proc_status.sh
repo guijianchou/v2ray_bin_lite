@@ -686,6 +686,9 @@ EOF
 			[ -n "$xlog" ] || xlog="error"
 			xsummary=$("$xjq" -r '
 				def non_empty($d): if (. // "") == "" then $d else . end;
+				def vless_flow($x):
+					if ($x.settings.vnext | type) == "array" then ($x.settings.vnext[0].users[0].flow | non_empty("none"))
+					else ($x.settings.flow | non_empty("none")) end;
 				(.outbounds // [] | map(select((.tag // "") != "fragment")) | .[0] // {}) as $o
 				| ((.outbounds // [] | map(select(.tag == "agentout-udp")) | .[0]) // {}) as $ou
 				| ((.inbounds // [] | map(select(.tag == "in-redir")) | .[0])
@@ -693,12 +696,13 @@ EOF
 				   // (.inbounds // [] | map(select(.port == 3333)) | .[0])
 				   // {}) as $in
 				| "protocol=[" + ($o.protocol | non_empty("unknown")) + "] "
+				  + (if ($o.protocol // "") == "vless" then "schema=[" + (if ($o.settings.vnext | type) == "array" then "vnext" else "flat" end) + "] " else "" end)
 				  + "network=[" + ($o.streamSettings.network | non_empty("tcp")) + "] "
 				  + (if ($o.streamSettings.tcpSettings.header.type // "") != "" then "tcpHeader=[" + $o.streamSettings.tcpSettings.header.type + "] " else "" end)
 				  + "security=[" + ($o.streamSettings.security | non_empty("none")) + "] "
-				  + "flow=[" + ($o.settings.vnext[0].users[0].flow | non_empty("none")) + "] "
-				  + (if ($o.protocol // "") == "vless" then "packetEncoding=[" + ($o.settings.vnext[0].users[0].packetEncoding | non_empty("none")) + "] " else "" end)
-				  + (if ($ou.tag // "") == "agentout-udp" then "udp_flow=[" + ($ou.settings.vnext[0].users[0].flow | non_empty("none")) + "] " else "" end)
+				  + "flow=[" + vless_flow($o) + "] "
+				  + (if ($o.protocol // "") == "vless" and (($o.settings.vnext | type) == "array") then "packetEncoding=[" + ($o.settings.vnext[0].users[0].packetEncoding | non_empty("none")) + "] " else "" end)
+				  + (if ($ou.tag // "") == "agentout-udp" then "udp_flow=[" + vless_flow($ou) + "] " else "" end)
 				  + "mux=[" + (if $o.mux.enabled == true then "on" else "off" end) + "] "
 				  + "sniffing=[" + (if $in.sniffing.enabled == true then "on" else "off" end) + "] "
 				  + "loglevel=[" + (.log.loglevel | non_empty("error")) + "]"
@@ -720,6 +724,21 @@ EOF
 	fi
 	echo -----------------------------------------------------------------------------------------------------------------------------------
 	echo
+}
+
+probe_xray_version(){
+	local req="$1" bin="${SS_XRAY_BIN:-/koolshare/bin/xray}" ver=""
+	dbus remove ss_xray_probe_req >/dev/null 2>&1
+	if [ -x "$bin" ]; then
+		ver=$("$bin" -version 2>/dev/null | head -n 1 | awk '{sub(/^v/, "", $2); print $2}')
+		ver=${ver#v}
+		case "$ver" in
+			''|*[!0-9A-Za-z._-]*) ver="" ;;
+		esac
+	fi
+	[ -n "$ver" ] && dbus set "ss_basic_xray_version=$ver" >/dev/null 2>&1
+	dbus set "ss_runtime_xray_probe=v=1 req=$req ver=${ver:-unknown}" >/dev/null 2>&1
+	return 0
 }
 
 diagnostic_report(){
@@ -745,6 +764,15 @@ diagnostic_report(){
 	fi
 	[ -z "$token" ] || printf 'SS_DIAG_END %s\n' "$token"
 }
+
+probe_req=$(dbus get ss_xray_probe_req 2>/dev/null)
+case "$probe_req" in
+	''|*[!0-9-]*) ;;
+	*)
+		probe_xray_version "$probe_req"
+		exit 0
+		;;
+esac
 
 # The firmware streams command output to /cmdRet_check.htm. Keep the last report
 # in its existing file for command-line users and cached versions of the page.
